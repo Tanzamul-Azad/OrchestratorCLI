@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.14 · 14 December 2026
+
+- The installed Windows app now opens the standalone Orchestrator repository for releases, credits and changes. Settings also links to the download site and issue form.
+- Build checks and the clean Windows install test verify the packaged links and updater destination.
+- The README now starts with a first task and a short guide to choosing a mode. Detailed routing and handoff instructions live in the [team guide](docs/TEAM_GUIDE.md).
+
 ## 0.9.2-beta.13 · 14 December 2026
 
 - Auto keeps bounded work and its tests together. Independent file assignments can run in parallel with a final check when capacity, isolation and budget allow.

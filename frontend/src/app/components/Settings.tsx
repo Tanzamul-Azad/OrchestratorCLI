@@ -1691,7 +1691,7 @@ function AboutPanel() {
   >("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.13";
+  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.14";
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -1749,7 +1749,7 @@ function AboutPanel() {
           {appVersion.includes("-") ? (
             <a href="https://github.com/Tanzamul-Azad/Orchestrator/releases" target="_blank" rel="noopener noreferrer"
               className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
-              Check for beta releases ↗
+              View beta releases ↗
             </a>
           ) : isDesktop ? (
             <button
@@ -1781,6 +1781,10 @@ function AboutPanel() {
           )}
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
+          <a href="https://tanzamul-azad.github.io/Orchestrator/" target="_blank" rel="noopener noreferrer"
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Download page</a>
+          <a href="https://github.com/Tanzamul-Azad/Orchestrator/issues/new" target="_blank" rel="noopener noreferrer"
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Report an issue</a>
           <a href="https://github.com/Tanzamul-Azad/Orchestrator#credits" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Credits &amp; license</a>
           <a
