@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SIGNAL SNAKE</title>
+<style>
+:root { --ink: #0a1122; --panel: #101b36; --bezel: #1a2a4e; --grid: rgba(188,255,47,0.08); --lime: #bcff2f; --lime-glow: rgba(188,255,47,0.45); --coral: #ff5a4e; --text: #eef4ff; }
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+body { background: radial-gradient(circle at 50% 25%, #152344 0%, #060b16 100%); color: var(--text); font-family: ui-monospace, 'Cascadia Code', 'Courier New', monospace; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 8px; overflow-x: hidden; }
+.cabinet { background: var(--panel); border: 3px solid var(--bezel); border-radius: 18px; box-shadow: 0 20px 50px rgba(0,0,0,0.75), inset 0 1px 0 rgba(255,255,255,0.12); padding: 12px 14px; width: min(100%, 468px); display: flex; flex-direction: column; gap: 10px; }
+.header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--bezel); padding-bottom: 8px; }
+.brand { font-size: 1.25rem; font-weight: 900; letter-spacing: 0.12em; color: var(--lime); text-shadow: 0 0 12px var(--lime-glow); }
+.brand span { color: var(--coral); }
+.hud { display: flex; gap: 12px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; }
+.stat { background: var(--ink); border: 1px solid var(--bezel); border-radius: 6px; padding: 4px 8px; text-align: right; min-width: 66px; }
+.stat small { display: block; font-size: 0.6rem; color: #7f95c4; }
+.stat b { font-size: 1rem; color: var(--text); }
+.screen-wrap { position: relative; width: min(100%, max(246px, 100dvh - 264px)); aspect-ratio: 1; touch-action: none; margin: 0 auto; background: var(--ink); border: 3px solid #243966; border-radius: 10px; overflow: hidden; box-shadow: inset 0 0 24px rgba(0,0,0,0.9); }
+canvas { width: 100%; height: 100%; display: block; }
+.overlay { position: absolute; inset: 0; background: rgba(10,17,34,0.82); backdrop-filter: blur(2px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 16px; }
+.overlay.hidden { display: none; }
+.msg { font-size: 1.35rem; font-weight: 900; letter-spacing: 0.14em; color: var(--lime); text-shadow: 0 0 14px var(--lime-glow); }
+.sub { font-size: 0.75rem; color: #9bb1df; letter-spacing: 0.05em; }
+.btn { background: var(--lime); color: var(--ink); border: none; border-radius: 8px; cursor: pointer; font: inherit; font-weight: 900; font-size: 0.9rem; letter-spacing: 0.1em; padding: 9px 20px; box-shadow: 0 0 16px var(--lime-glow); transition: transform 0.08s; }
+.btn:active { transform: scale(0.96); }
+.controls-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.sm-btn { background: var(--ink); color: var(--text); border: 1.5px solid var(--bezel); border-radius: 6px; font: inherit; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; padding: 6px 10px; cursor: pointer; }
+.sm-btn:active { border-color: var(--lime); color: var(--lime); }
+.dpad { display: grid; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(2, 40px); gap: 5px; justify-content: center; margin-top: 2px; }
+.dpad button { background: #142242; color: var(--text); border: 1.5px solid #294073; border-radius: 8px; font-size: 1rem; font-weight: 900; cursor: pointer; box-shadow: 0 3px 0 #080e1c; }
+.dpad button:active { transform: translateY(2px); box-shadow: 0 1px 0 #080e1c; border-color: var(--lime); color: var(--lime); }
+button:focus-visible { outline: 2px solid var(--coral); outline-offset: 3px; }
+button { touch-action: manipulation; }
+button:disabled { opacity: .55; cursor: default; }
+.brand { font: italic 1000 clamp(15px,4vw,24px)/1 Arial,sans-serif; letter-spacing:-.06em; white-space:nowrap; }
+.brand span { margin:0 .18em; }
+.hud { gap:5px; }
+.stat { min-width:clamp(46px,13vw,65px); padding:4px 6px; }
+.cabinet { background:linear-gradient(145deg,#1b2c50,#0f1931 60%); border-top-color:#39517b; }
+.overlay.ready { justify-content:flex-end; padding:0 8px 8%; background:linear-gradient(transparent 50%,#071022 95%); backdrop-filter:none; }
+.ready .msg { position:absolute; top:13%; color:#b8c9ed; font-size:.72rem; letter-spacing:.28em; }
+.ready .sub { order:1; font-size:clamp(.55rem,2.3vw,.72rem); }
+.btn { min-width:45%; padding:12px 8px; }
+.sm-btn { min-height:36px; }
+.dpad { grid-template-columns: repeat(3,56px); grid-template-rows: repeat(2,44px); }
+.dpad button { font: bold 22px Arial,sans-serif; }
+@media(max-height:550px) and (min-width:610px) {
+  .cabinet { display:grid; grid-template-columns:auto 216px; width:auto; align-items:center; }
+  .screen-wrap { grid-column:1; grid-row:1/4; width:clamp(244px,100dvh - 50px,440px); }
+  .header { flex-direction:column; gap:8px; }
+}
+</style>
+</head>
+<body>
+<main class="cabinet" aria-label="Signal Snake Arcade">
+  <header class="header">
+    <div class="brand">SIGNAL<span>//</span>SNAKE</div>
+    <div class="hud">
+      <div class="stat"><small>SCORE</small><b id="score">0</b></div>
+      <div class="stat"><small>BEST</small><b id="best">0</b></div>
+    </div>
+  </header>
+  <div class="screen-wrap" id="board">
+    <canvas id="cv" width="400" height="400"></canvas>
+    <div class="overlay" id="ov">
+      <div class="msg" id="ov-title" role="status">SIGNAL READY</div>
+      <div class="sub" id="ov-sub">ARROWS / WASD / SWIPE &bull; SPACE PAUSE</div>
+      <button class="btn" id="main-btn" type="button">START</button>
+    </div>
+  </div>
+  <div class="controls-bar">
+    <button class="sm-btn" id="pause-btn" type="button">PAUSE [SPACE]</button>
+    <button class="sm-btn" id="restart-btn" type="button">RESTART</button>
+  </div>
+  <div class="dpad" aria-label="Directional Controls">
+    <div></div><button type="button" data-dir="up" aria-label="Up">&uarr;</button><div></div>
+    <button type="button" data-dir="left" aria-label="Left">&larr;</button>
+    <button type="button" data-dir="down" aria-label="Down">&darr;</button>
+    <button type="button" data-dir="right" aria-label="Right">&rarr;</button>
+  </div>
+</main>
+<script src="engine.js"></script>
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best');
+  const ov = document.getElementById('ov'), ovTitle = document.getElementById('ov-title'), ovSub = document.getElementById('ov-sub');
+  const mainBtn = document.getElementById('main-btn'), pauseBtn = document.getElementById('pause-btn'), restartBtn = document.getElementById('restart-btn');
+  let memBest = 0, state = Snake.create(), mode = 'idle', timer = null, tx = 0, ty = 0;
+  const KEY = 'signal_snake_best';
+  const loadBest = () => { try { return Math.max(0, parseInt(localStorage.getItem(KEY), 10) || 0); } catch { return memBest; } };
+  const saveBest = v => { memBest = Math.max(memBest, v); try { localStorage.setItem(KEY, String(memBest)); } catch {} bestEl.textContent = memBest; };
+  saveBest(loadBest());
+  function draw() {
+    ctx.fillStyle = '#0a1122'; ctx.fillRect(0, 0, 400, 400);
+    ctx.strokeStyle = 'rgba(188,255,47,0.08)'; ctx.lineWidth = 1;
+    for (let i = 1; i < 20; i++) {
+      ctx.beginPath(); ctx.moveTo(i * 20, 0); ctx.lineTo(i * 20, 400); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i * 20); ctx.lineTo(400, i * 20); ctx.stroke();
+    }
+    const preview = mode === 'idle';
+    const food = preview ? {x:16,y:8} : state.food;
+    const segments = preview ? [[13,8],[12,8],[11,8],[10,8],[10,9],[10,10],[9,10],[8,10],[7,10],[7,9],[7,8],[7,7],[6,7],[5,7],[4,7],[4,8],[4,9]].map(([x,y])=>({x,y})) : state.snake;
+    if (food) {
+      const fx = food.x * 20 + 10, fy = food.y * 20 + 10;
+      ctx.save(); ctx.shadowColor = '#ff5a4e'; ctx.shadowBlur = 12;
+      ctx.fillStyle = '#ff5a4e'; ctx.beginPath(); ctx.arc(fx, fy, 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd2ce'; ctx.beginPath(); ctx.arc(fx - 2, fy - 2, 2, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    ctx.save(); ctx.shadowColor = 'rgba(188,255,47,0.55)'; ctx.shadowBlur = 10;
+    segments.forEach((s, idx) => {
+      const x = s.x * 20 + 2, y = s.y * 20 + 2;
+      ctx.fillStyle = idx === 0 ? '#d8ff78' : '#bcff2f';
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, 16, 16, 4) : ctx.rect(x, y, 16, 16); ctx.fill();
+      if (idx === 0) {
+        ctx.shadowBlur = 0; ctx.fillStyle = '#0a1122';
+        const d = state.dir, e1 = d === 'left' ? [5,5] : d === 'right' ? [11,5] : d === 'up' ? [5,5] : [5,11];
+        const e2 = d === 'left' ? [5,11] : d === 'right' ? [11,11] : d === 'up' ? [11,5] : [11,11];
+        ctx.fillRect(x + e1[0], y + e1[1], 2.5, 2.5); ctx.fillRect(x + e2[0], y + e2[1], 2.5, 2.5);
+      }
+    });
+    ctx.restore();
+    scoreEl.textContent = state.score;
+    if (state.score > memBest) saveBest(state.score);
+  }
+  function syncUI() {
+    ov.classList.toggle('ready', mode === 'idle'); pauseBtn.disabled = mode === 'idle' || mode === 'ended';
+    if (mode === 'running') { ov.classList.add('hidden'); pauseBtn.textContent = 'PAUSE [SPACE]'; return; }
+    ov.classList.remove('hidden');
+    if (mode === 'paused') { ovTitle.textContent = 'PAUSED'; ovSub.textContent = 'PRESS SPACE OR RESUME'; mainBtn.textContent = 'RESUME'; pauseBtn.textContent = 'RESUME [SPACE]'; }
+    else if (mode === 'ended') {
+      ovTitle.textContent = state.status === 'won' ? 'BOARD CLEARED!' : 'SIGNAL LOST';
+      ovSub.textContent = `FINAL SCORE: ${state.score}`; mainBtn.textContent = 'PLAY AGAIN'; pauseBtn.textContent = 'PAUSE [SPACE]';
+    } else { ovTitle.textContent = 'SIGNAL READY'; ovSub.textContent = 'ARROWS / WASD / SWIPE • SPACE PAUSE'; mainBtn.textContent = '▶ START'; }
+  }
+  function stopLoop() { if (timer) { clearInterval(timer); timer = null; } }
+  function tick() {
+    state = Snake.step(state); draw();
+    if (state.status !== 'playing') { mode = 'ended'; stopLoop(); syncUI(); }
+  }
+  function startRun(fresh) {
+    if (fresh) state = Snake.create();
+    mode = 'running'; stopLoop(); draw(); syncUI(); timer = setInterval(tick, 115);
+  }
+  function togglePause() {
+    if (mode === 'running') { mode = 'paused'; stopLoop(); syncUI(); }
+    else if (mode === 'paused') startRun(false);
+  }
+  function steer(dir) {
+    if (mode === 'idle') startRun(false);
+    if (mode === 'running') state = Snake.turn(state, dir);
+  }
+  mainBtn.addEventListener('click', () => mode === 'paused' ? startRun(false) : startRun(mode === 'ended'));
+  pauseBtn.addEventListener('click', togglePause);
+  restartBtn.addEventListener('click', () => startRun(true));
+  document.querySelectorAll('[data-dir]').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); steer(b.dataset.dir); }));
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'running') togglePause(); });
+  window.addEventListener('keydown', e => {
+    const map = { ArrowUp:'up', KeyW:'up', ArrowDown:'down', KeyS:'down', ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right' };
+    if (map[e.code]) { e.preventDefault(); steer(map[e.code]); }
+    else if (e.code === 'Space') { e.preventDefault(); if (e.repeat) return; mode === 'idle' || mode === 'ended' ? startRun(mode === 'ended') : togglePause(); }
+  });
+  const bd = document.getElementById('board');
+  bd.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+  bd.addEventListener('touchend', e => {
+    if (mode === 'paused' || mode === 'ended') return;
+    const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+    if (Math.hypot(dx, dy) > 22) steer(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+  }, { passive: true });
+  draw(); syncUI();
+})();
+</script>
+</body>
+</html>

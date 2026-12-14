@@ -1,0 +1,15 @@
+name: Windows first run
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  first-run:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test public installer in a fresh Windows profile
+        shell: pwsh
+        run: ./desktop/scripts/windows-first-run.ps1

@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'); const test=require('node:test');
+const {reconcile}=require('./reconcile'),{allocate}=require('./allocate');
+const e=(id,order,cents,kind='sale')=>({id,order,cents,kind});
+const req=(id,priority,...items)=>({id,priority,items:items.map(([sku,qty])=>({sku,qty}))});
+test('empty',()=>assert.deepEqual(reconcile([]),{net:0,ignored:0,orders:[]}));
+test('balances and sorting',()=>assert.deepEqual(reconcile([e('a','Z',120),e('b','A',100),e('c','Z',20,'refund'),e('d','A',100,'refund')]),{net:100,ignored:0,orders:[{order:'A',balance:0},{order:'Z',balance:100}]}));
+test('dedup before validation',()=>assert.deepEqual(reconcile([e('x','A',-5),e('x','A',20),e('a','Z',1),e('a','B',3)]),{net:1,ignored:3,orders:[{order:'Z',balance:1}]}));
+test('invalid events',()=>assert.equal(reconcile([e('','A',20),e('1','',13),e('2','A',1.2),e('3','B',2,'bad'),e('4','C',50,'refund')]).ignored,5));
+test('over-refund',()=>assert.equal(reconcile([e('a','A',15),e('b','A',16,'refund'),e('c','A',5,'refund')]).net,10));
+test('tie order',()=>assert.deepEqual(allocate({a:3},[req('one',1,['a',2]),req('two',1,['a',2]),req('vip',3,['a',1])]),{accepted:['vip','one'],rejected:['two'],remaining:{a:0}}));
+test('atomic stock and duplicate lines',()=>assert.deepEqual(allocate({a:5,b:3},[req(1,1,['a',5],['b',2],['b',2]), req(2,0,['a',3],['a',2])]),{accepted:[2],rejected:[1],remaining:{a:0,b:3}}));
+test('invalid orders',()=>assert.deepEqual(allocate({a:5},[req(1,0),req(2,0,['a',0]),req(3,0,['a',1.3]),req(4,0,['z',1])]),{accepted:[],rejected:[1,2,3,4],remaining:{a:5}}));
+test('inputs preserved',()=>{const a={x:2},b=[req(1,0,['x',1]),req(2,2,['x',1])],c=[e('1','o',10)];const before=JSON.stringify([a,b,c]);allocate(a,b);reconcile(c);assert.equal(JSON.stringify([a,b,c]),before)});
+test('combined compute',()=>{const r=reconcile([e('a','o',100),e('b','p',1)]);assert.deepEqual(allocate({a:1},r.orders.map(o=>req(o.order,o.balance,['a',1]))).accepted,['o'])});

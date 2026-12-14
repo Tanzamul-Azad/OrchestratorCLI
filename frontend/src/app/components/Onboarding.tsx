@@ -1,0 +1,1002 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  KeyRound,
+  Loader2,
+  Moon,
+  RefreshCw,
+  Sun,
+  Terminal as TerminalIcon,
+  X,
+} from "lucide-react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+
+import { useStore } from "./store";
+import { useTheme } from "./theme";
+import { OrchestratorLogo } from "./OrchestratorLogo";
+import { apiFetch, isAbortError, readSseJsonStream, wsPath } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
+
+type CliAuthItem = {
+  id: string;
+  installer_slug: string;
+  name: string;
+  plan_label: string;
+  specialty: string;
+  login_command: string;
+  auth_hint: string;
+  installed: boolean;
+  version: string | null;
+  logged_in: boolean;
+  auth_method: string | null;
+  auth_detail: string;
+};
+
+export type ActiveLoginTerm = {
+  slug: string;
+  name: string;
+  runtimeId: number;
+  wsUrl: string;
+  authHint: string;
+};
+
+const STEPS = [
+  { id: 0, label: "Accounts" },
+  { id: 1, label: "Project folder" },
+  { id: 2, label: "Launch" },
+] as const;
+
+const ACCOUNT_NAMES: Record<string, string> = {
+  claude: "Claude", codex: "ChatGPT", gemini: "Google",
+};
+
+const BRAIN_CHOICES = [
+  { id: "auto", label: "Automatic", desc: "Uses an eligible connected account." },
+  { id: "claude-cli", label: "Claude Code", desc: "Use Claude Code as your preferred planner." },
+  { id: "gemini-cli", label: "Antigravity", desc: "Use your signed-in Google account." },
+  { id: "codex-cli", label: "Codex CLI", desc: "Use your signed-in ChatGPT account." },
+] as const;
+
+export function InlineLoginTerminal({
+  session,
+  onClose,
+  onVerified,
+  onRetry,
+  verification,
+  checking,
+}: {
+  session: ActiveLoginTerm;
+  onClose: () => void;
+  onVerified: () => void;
+  onRetry?: () => void;
+  verification: string;
+  checking: boolean;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [ended, setEnded] = useState(false);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily: '"JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace',
+      fontSize: 11.5,
+      lineHeight: 1.28,
+      rows: 11,
+      theme: {
+        background: "#0B0D11",
+        foreground: "#E4E4E7",
+        cursor: "#E4E4E7",
+      },
+      allowProposedApi: true,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(containerRef.current);
+    queueMicrotask(() => {
+      try {
+        fit.fit();
+      } catch {}
+    });
+
+    const ws = new WebSocket(wsPath(session.wsUrl));
+
+    let disposable: { dispose: () => void } | undefined;
+    ws.onopen = () => {
+      setConnected(true);
+      disposable = term.onData((data) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "input", data }));
+        }
+      });
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "output" && msg.data) term.write(msg.data);
+      } catch {}
+    };
+    ws.onclose = () => {
+      setConnected(false);
+      setEnded(true);
+    };
+
+    return () => {
+      try {
+        disposable?.dispose();
+      } catch {}
+      try {
+        ws.onclose = null;
+        ws.close();
+      } catch {}
+      term.dispose();
+    };
+  }, [session.wsUrl]);
+
+  return (
+    <div className="mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-[#0B0D11] dark:border-zinc-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-[#12151C] px-3 py-1.5">
+        <div className="flex items-center gap-2 font-mono text-[10.5px] text-zinc-300">
+          <TerminalIcon className="h-3 w-3 text-emerald-400" />
+          <span>{session.name} sign-in</span>
+          <span className="text-zinc-500">· {connected ? "open" : ended ? "closed" : "opening…"}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onVerified}
+            disabled={checking}
+            className="rounded bg-emerald-600 px-2 py-0.5 font-mono text-[10px] font-medium text-white hover:bg-emerald-500"
+          >
+            {checking ? "Checking…" : "Check sign-in"}
+          </button>
+          {onRetry && <button type="button" onClick={onRetry} disabled={checking}
+            className="rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50">
+            Restart sign-in
+          </button>}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            aria-label="Cancel sign-in"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+      <div className="px-3 py-2 text-xs leading-relaxed text-zinc-300">
+        {session.authHint} Return here after signing in. If the browser did not open or the page expired, restart sign-in.
+        {verification && <p role="status" className="mt-1 text-amber-300">{verification}</p>}
+      </div>
+      <div ref={containerRef} className="h-[200px] px-2 pb-2" />
+    </div>
+  );
+}
+
+export function Onboarding({ onDone }: { onDone: () => void }) {
+  const { workspace, setWorkspace, setProviders, setOrchestrator, orchestrator, setOnboarded } =
+    useStore();
+  const { theme, toggle } = useTheme();
+
+  const [step, setStep] = useState(0);
+  const [folderPath, setFolderPath] = useState(workspace?.path || "");
+  const [folderValid, setFolderValid] = useState<{
+    checked: boolean;
+    exists: boolean;
+    isGit?: boolean;
+    branch?: string;
+  }>({ checked: false, exists: false });
+  const [recentFolders, setRecentFolders] = useState<string[]>([]);
+
+  const [cliItems, setCliItems] = useState<CliAuthItem[]>([]);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const selected = cliItems.filter((item) => item.logged_in && !excluded.includes(item.id)).map((item) => item.id);
+  const authRequest = useRef(0);
+  const folderRequest = useRef(0);
+  const [validatingFolder, setValidatingFolder] = useState(false);
+  const [installError, setInstallError] = useState("");
+  const [installingSlug, setInstallingSlug] = useState<string | null>(null);
+  const [installMsg, setInstallMsg] = useState("");
+  const [loginTerm, setLoginTerm] = useState<ActiveLoginTerm | null>(null);
+  const activeLogin = useRef<ActiveLoginTerm | null>(null);
+  const pendingCheck = useRef<object | null>(null);
+  const [checkingLogin, setCheckingLogin] = useState(false);
+  const [loginFeedback, setLoginFeedback] = useState("");
+  const [startingLogin, setStartingLogin] = useState<string | null>(null);
+
+  const [showApiKeys, setShowApiKeys] = useState(false);
+  const [apiKeys, setApiKeys] = useState<Record<string, string>>({
+    grok: "",
+    "gemini-api": "",
+    "deepseek-api": "",
+  });
+
+  const [preferredPlanner, setPreferredPlanner] = useState<string>(orchestrator.model || "auto");
+  const availablePlanners = BRAIN_CHOICES.filter(
+    (planner) => planner.id === "auto" || selected.includes(planner.id.replace(/-cli$/, "")),
+  );
+  const brainChoice = availablePlanners.some((planner) => planner.id === preferredPlanner)
+    ? preferredPlanner
+    : "auto";
+  const [saving, setSaving] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const accountSetupBusy = Boolean(installingSlug || startingLogin || loginTerm);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("orch.recent_workspaces");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecentFolders(parsed);
+      }
+    } catch {}
+  }, []);
+
+  // Load current backend active workspace as a smart default so beginners don't hunt for paths
+  useEffect(() => {
+    if (folderPath) return;
+    let ignore = false;
+    void apiFetch("/workspace/git")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.workspace_path && !ignore) {
+          setFolderPath(data.workspace_path);
+          setFolderValid({
+            checked: true,
+            exists: true,
+            isGit: Boolean(data.is_repo),
+            branch: data.branch,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => { ignore = true; };
+  }, [folderPath]);
+
+  const fetchCliAuthStatus = useCallback(async (fresh = false) => {
+    const request = ++authRequest.current;
+    setLoadingAuth(true);
+    setAuthError("");
+    try {
+      const res = await apiFetch("/onboarding/cli-auth-status" + (fresh ? "?fresh=true" : ""), { timeoutMs: 35_000 });
+      if (!res.ok) throw new Error("Account checks unavailable");
+      const data = (await res.json()) as { clis?: CliAuthItem[] };
+      const list = (data.clis ?? []).filter((item) => ["claude", "gemini", "codex"].includes(item.id));
+      if (request === authRequest.current) {
+        setCliItems(list);
+        setInstallError("");
+      }
+      return list;
+    } catch {
+      if (request === authRequest.current) setAuthError("Account checks are unavailable. Try Refresh.");
+      return [];
+    } finally {
+      if (request === authRequest.current) setLoadingAuth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchCliAuthStatus();
+  }, [fetchCliAuthStatus]);
+
+  const validateFolder = async (pathToCheck: string) => {
+    const request = ++folderRequest.current;
+    const trimmed = pathToCheck.trim();
+    if (!trimmed) {
+      setFolderValid({ checked: false, exists: false });
+      setValidatingFolder(false);
+      return false;
+    }
+    setValidatingFolder(true);
+    try {
+      const res = await apiFetch(
+        `/workspace/validate-path?path=${encodeURIComponent(trimmed)}&require_existing=true`,
+        { timeoutMs: 10_000 },
+      );
+      if (res.ok) {
+        const d = await res.json();
+        if (request !== folderRequest.current) return false;
+        const exists = Boolean(d.valid ?? d.exists);
+        setFolderValid({
+          checked: true,
+          exists,
+          isGit: Boolean(d.is_git_repo),
+          branch: d.branch,
+        });
+        return exists;
+      }
+    } catch {
+      // Backend errors and invalid paths both keep the user on the folder step.
+    } finally {
+      if (request === folderRequest.current) setValidatingFolder(false);
+    }
+    if (request === folderRequest.current) setFolderValid({ checked: true, exists: false });
+    return false;
+  };
+
+  const pickFolder = async () => {
+    const selectWorkspaceFolder = window.electronAPI?.selectWorkspaceFolder;
+    if (selectWorkspaceFolder) {
+      const picked = await selectWorkspaceFolder();
+      if (picked) {
+        setFolderPath(picked);
+        void validateFolder(picked);
+      }
+      return;
+    }
+    const entered = window.prompt("Paste the full path to your project folder:", folderPath);
+    if (entered?.trim()) {
+      setFolderPath(entered.trim());
+      void validateFolder(entered.trim());
+    }
+  };
+
+  const toggleSelect = (id: string) => {
+    setExcluded((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleInstallCli = async (item: CliAuthItem) => {
+    if (installingSlug) return;
+    setInstallError("");
+    setInstallingSlug(item.id);
+    setInstallMsg(`Installing ${item.name}…`);
+    try {
+      const res = await apiFetch(`/installer/install/${item.installer_slug}`, {
+        method: "POST",
+        timeoutMs: 180_000,
+      });
+      if (!res.ok) {
+        setInstallError("Setup could not start. Check the local engine and try again.");
+        return;
+      }
+      let completed = false;
+      let failure = "";
+      await readSseJsonStream(res, (ev) => {
+        if (typeof ev.message === "string" && ev.message) setInstallMsg(ev.message);
+        if (ev.status === "error" && !failure) failure = String(ev.message || "Installation failed.");
+        if (ev.slug === item.installer_slug && (ev.status === "done" || ev.status === "already_installed")) completed = true;
+      });
+      const detected = (await fetchCliAuthStatus(true)).find((account) => account.id === item.id && account.installed);
+      if (completed && detected && !failure) {
+        if (!detected.logged_in) await handleStartLogin(detected);
+        else toast.success("Connected. Choose your project folder to continue.");
+      } else {
+        setInstallError(failure || "The CLI could not be verified. Click Refresh or try installing again.");
+      }
+    } catch (err) {
+      setInstallError("Setup was interrupted. Check your network, then click Refresh before retrying.");
+    } finally {
+      setInstallingSlug(null);
+      setInstallMsg("");
+    }
+  };
+
+  const handleStartLogin = async (item: CliAuthItem) => {
+    if (startingLogin || activeLogin.current) return;
+    setInstallError("");
+    setStartingLogin(item.id);
+    try {
+      const res = await apiFetch(`/onboarding/cli-login/${item.id}`, {
+        method: "POST",
+        timeoutMs: 20_000,
+      });
+      if (!res.ok) {
+        toast.error(await parseApiError(res));
+        return;
+      }
+      const data = await res.json();
+      const session = {
+        slug: item.id,
+        name: data.name || item.name,
+        runtimeId: data.runtime_id,
+        wsUrl: data.ws_url,
+        authHint: data.auth_hint || item.auth_hint,
+      };
+      activeLogin.current = session;
+      setLoginFeedback("");
+      setLoginTerm(session);
+    } catch (err) {
+      toast.error(`Sign-in error: ${err}`);
+    } finally {
+      setStartingLogin(null);
+    }
+  };
+
+  const closeLogin = useCallback(async (session: ActiveLoginTerm) => {
+    if (activeLogin.current?.runtimeId !== session.runtimeId) return;
+    activeLogin.current = null;
+    pendingCheck.current = null;
+    setLoginTerm(null);
+    setCheckingLogin(false);
+    await apiFetch(`/runtimes/${session.runtimeId}`, { method: "DELETE" }).catch(() => {});
+  }, []);
+
+  const verifyLogin = useCallback(async (session: ActiveLoginTerm, manual = false) => {
+    if (activeLogin.current?.runtimeId !== session.runtimeId || pendingCheck.current) return;
+    const check = {};
+    pendingCheck.current = check;
+    if (manual) setCheckingLogin(true);
+    try {
+      const res = await apiFetch(`/onboarding/cli-auth-status?provider=${session.slug}&fresh=true`, { timeoutMs: 26_000 });
+      if (!res.ok) throw new Error("Account check unavailable");
+      const data = (await res.json()) as { clis: CliAuthItem[] };
+      const account = data.clis[0];
+      if (activeLogin.current?.runtimeId !== session.runtimeId) return;
+      if (account?.logged_in) {
+        setCliItems((items) => items.map((item) => item.id === session.slug ? { ...item, ...account } : item));
+        setExcluded((ids) => ids.filter((id) => id !== session.slug));
+        closeLogin(session);
+        toast.success(`${ACCOUNT_NAMES[session.slug]} connected.`);
+      } else if (manual) {
+        setLoginFeedback("Finish in your browser. If the page closed or expired, choose Restart sign-in.");
+      }
+    } catch {
+      if (manual && activeLogin.current?.runtimeId === session.runtimeId) {
+        setLoginFeedback("Could not verify the connection yet. Check again when the local engine is ready.");
+      }
+    } finally {
+      if (pendingCheck.current === check) {
+        pendingCheck.current = null;
+        setCheckingLogin(false);
+      }
+    }
+  }, [closeLogin]);
+
+  useEffect(() => {
+    if (!loginTerm) return;
+    const timer = window.setInterval(() => void verifyLogin(loginTerm), 4000);
+    const onFocus = () => void verifyLogin(loginTerm);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [loginTerm, verifyLogin]);
+
+  const finish = async () => {
+    if (saving) return;
+    setFinishError(null);
+    const trimmed = folderPath.trim();
+    if (!trimmed) {
+      setFinishError("Choose a project folder first.");
+      setStep(1);
+      return;
+    }
+
+    setSaving(true);
+    const workspaceName = trimmed.split(/[/\\]/).filter(Boolean).pop() || "workspace";
+
+    try {
+      const cli_configs: Record<string, any> = {};
+      for (const id of selected) {
+        const item = cliItems.find((c) => c.id === id);
+        cli_configs[id] = {
+          method: item?.auth_method === "api_key" ? "api_key" : "account",
+          accountPlan: item?.plan_label,
+        };
+      }
+      for (const [k, v] of Object.entries(apiKeys)) {
+        if (v.trim()) {
+          cli_configs[k] = { method: "api_key", secret: v.trim() };
+        }
+      }
+
+      const res = await apiFetch("/onboarding/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        timeoutMs: 15_000,
+        body: JSON.stringify({
+          workspace: { path: trimmed, name: workspaceName },
+          selected,
+          cli_configs,
+          preferred_planner: brainChoice,
+        }),
+      });
+
+      if (!res.ok) {
+        setFinishError(await parseApiError(res));
+        return;
+      }
+
+      setWorkspace({ path: trimmed, name: workspaceName });
+      setOrchestrator((prev) => ({ ...prev, model: brainChoice }));
+      setProviders((prev) =>
+        prev.map((p) => ({
+          ...p,
+          enabled: selected.includes(p.id) || ["grok", "gemini-api", "deepseek-api"].includes(p.id),
+          configured:
+            selected.includes(p.id)
+              ? Boolean(cliItems.find((c) => c.id === p.id)?.logged_in)
+              : p.configured,
+        })),
+      );
+      try {
+        const raw = localStorage.getItem("orch.recent_workspaces");
+        const list = raw ? JSON.parse(raw) : [];
+        const nextList = [trimmed, ...list.filter((x: string) => x !== trimmed)].slice(0, 5);
+        localStorage.setItem("orch.recent_workspaces", JSON.stringify(nextList));
+      } catch {}
+
+      setOnboarded(true);
+      onDone();
+    } catch (err) {
+      setFinishError(
+        isAbortError(err)
+          ? "Setup timed out. Make sure the backend is running."
+          : "Could not reach the local engine. Retry when it reconnects.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    if (step !== 0 || accountSetupBusy) return;
+    const onFocus = () => void fetchCliAuthStatus(true);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [step, accountSetupBusy, fetchCliAuthStatus]);
+
+  return (
+    <div className="flex h-full w-full flex-col overflow-y-auto bg-[#f8f7fc] px-4 py-7 dark:bg-[#101119] sm:px-8">
+      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center">
+        {/* Top bar */}
+        <div className="mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <OrchestratorLogo size={28} />
+            <div>
+              <div className="text-[14px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                Orchestrator
+              </div>
+              <div className="font-mono text-[10px] text-zinc-500">
+                Quick setup · 3 steps
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggle}
+              className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+              title="Toggle theme"
+            >
+              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Clean 3-step indicator */}
+        <nav aria-label="Setup progress" className="mb-4 grid grid-cols-3 gap-2 border-b border-zinc-200 dark:border-zinc-800">
+          {STEPS.map((s) => {
+            const done = step > s.id;
+            const current = step === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setStep(s.id)}
+                disabled={s.id > step || accountSetupBusy || saving}
+                aria-current={current ? "step" : undefined}
+                className={`flex items-center gap-2 border-b-2 px-2 py-3 text-left text-[12px] transition ${
+                  current
+                    ? "border-violet-600 font-semibold text-violet-800 dark:border-violet-400 dark:text-violet-200"
+                    : done
+                    ? "border-transparent text-zinc-700 dark:text-zinc-300"
+                    : "border-transparent text-zinc-500 dark:text-zinc-400"
+                }`}
+              >
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] ${
+                    done
+                      ? "bg-emerald-500 text-white"
+                      : current
+                      ? "bg-violet-700 text-white dark:bg-violet-300 dark:text-[#221738]"
+                      : "border border-zinc-300 dark:border-zinc-700"
+                  }`}
+                >
+                  {done ? <Check className="h-3 w-3" /> : s.id + 1}
+                </span>
+                <span className="truncate">{s.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Main Card */}
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#191a25] sm:p-6">
+          {step === 1 && (
+            <div>
+              <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                Choose your project folder
+              </h2>
+              <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+                Select Browse and choose a project folder. For your first task, use a copy or create an empty folder. Keep personal files and passwords outside it.
+              </p>
+
+              <div className="mt-5 space-y-3">
+                <div className="flex gap-2">
+                  <div className="flex flex-1 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-3 focus-within:border-zinc-500 focus-within:bg-white dark:border-zinc-700 dark:bg-[#0B0D11] dark:focus-within:border-zinc-500">
+                    <Folder className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <input
+                      value={folderPath}
+                      onChange={(e) => {
+                        folderRequest.current++;
+                        setValidatingFolder(false);
+                        setFolderPath(e.target.value);
+                        setFolderValid({ checked: false, exists: false });
+                      }}
+                      onBlur={() => void validateFolder(folderPath)}
+                      aria-label="Workspace folder"
+                      placeholder="Path to your project folder"
+                      className="w-full bg-transparent py-2.5 font-mono text-[12.5px] text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void pickFolder()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Browse
+                  </button>
+                </div>
+
+                {folderValid.checked && (
+                  <div
+                    className={`flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-[11px] ${
+                      folderValid.exists
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    {folderValid.exists
+                      ? folderValid.isGit
+                        ? `Valid Git repository · branch ${folderValid.branch || "main"}`
+                        : "Folder ready"
+                      : "Folder not found — check the path"}
+                  </div>
+                )}
+
+                {recentFolders.length > 0 && (
+                  <div className="pt-1">
+                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                      Recent folders
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentFolders.map((rf) => (
+                        <button
+                          key={rf}
+                          type="button"
+                          onClick={() => {
+                            setFolderPath(rf);
+                            void validateFolder(rf);
+                          }}
+                          className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-[11px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                          {rf}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 flex items-center justify-between border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1.5 text-[12.5px] text-zinc-600 dark:text-zinc-300">
+                  <ArrowLeft className="h-3.5 w-3.5" /> Accounts
+                </button>
+                <button
+                  type="button"
+                  disabled={!folderPath.trim()}
+                  onClick={async () => {
+                    if (await validateFolder(folderPath)) setStep(2);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                >
+                  {validatingFolder ? "Checking folder…" : "Review setup"}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === 0 && (
+            <div>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                    Start with one account
+                  </h2>
+                  <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+                    Choose an account you already use. Finish signing in through your browser, then come back here. You can add others later.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchCliAuthStatus(true)}
+                  disabled={loadingAuth || accountSetupBusy}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[10.5px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingAuth ? "animate-spin" : ""}`} />
+                  Refresh
+                </button>
+              </div>
+
+              {installError && <p role="alert" className="mt-3 text-sm text-amber-700 dark:text-amber-200">{installError}</p>}
+              {authError && <p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-200">{authError}</p>}
+              <div aria-busy={loadingAuth} className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+                {loadingAuth && cliItems.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 py-10 font-mono text-[12px] text-zinc-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Looking for accounts already signed in…
+                  </div>
+                ) : cliItems.length === 0 ? (
+                  <p className="py-4 text-sm text-zinc-500">Account status is unavailable. Use Refresh to retry.</p>
+                ) : (
+                  cliItems.map((item) => {
+                    const isChecked = selected.includes(item.id);
+                    const isInstalling = installingSlug === item.id;
+                    const isSigningIn = loginTerm?.slug === item.id;
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="py-3.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex cursor-pointer items-center gap-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Use ${ACCOUNT_NAMES[item.id]} in this workspace`}
+                              checked={isChecked}
+                              disabled={!item.logged_in}
+                              onChange={() => toggleSelect(item.id)}
+                              className="h-4 w-4 rounded border-zinc-300 accent-zinc-900 dark:accent-zinc-100"
+                            />
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                                  {ACCOUNT_NAMES[item.id]}
+                                </span>
+                                <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+                                  {item.name}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                                {item.logged_in ? "Ready to use in this project" : item.installed ? "Ready for browser sign-in" : item.id === "gemini" ? "Requires the Google installer" : "Installs the local helper, then opens sign-in"}
+                              </div>
+                            </div>
+                          </label>
+
+                          <div className="flex items-center gap-2">
+                            {!item.installed && item.id === "gemini" ? (
+                              <a
+                                href="https://antigravity.google/docs/cli/tutorial/"
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={() => setAuthError("After installing Antigravity, return here and click Refresh.")}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 px-2.5 py-1 text-[11.5px] font-medium dark:border-zinc-700"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                Install Antigravity CLI
+                              </a>
+                            ) : !item.installed ? (
+                              <button
+                                type="button"
+                                disabled={accountSetupBusy}
+                                onClick={() => void handleInstallCli(item)}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                              >
+                                {isInstalling ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Download className="h-3 w-3" />
+                                )}
+                                {isInstalling ? "Installing…" : "Install & sign in"}
+                              </button>
+                            ) : item.logged_in ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Connected
+                              </span>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={accountSetupBusy || loadingAuth}
+                                onClick={() => void handleStartLogin(item)}
+                                className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                              >
+                                {startingLogin === item.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <ExternalLink className="h-3 w-3" />
+                                )}
+                                {isSigningIn || startingLogin === item.id ? "Signing in…" : `Sign in with ${ACCOUNT_NAMES[item.id]}`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isInstalling && installMsg && (
+                          <div className="mt-2 font-mono text-[10.5px] text-zinc-500">
+                            {installMsg}
+                          </div>
+                        )}
+
+                        {isSigningIn && loginTerm && (
+                          <InlineLoginTerminal
+                            key={loginTerm.runtimeId}
+                            session={loginTerm}
+                            onClose={() => closeLogin(loginTerm)}
+                            onVerified={() => void verifyLogin(loginTerm, true)}
+                            onRetry={async () => {
+                              if (activeLogin.current !== loginTerm) return;
+                              setStartingLogin(item.id);
+                              await closeLogin(loginTerm);
+                              await handleStartLogin(item);
+                            }}
+                            verification={loginFeedback}
+                            checking={checkingLogin}
+                          />
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Quiet collapsible optional API key section */}
+              <div className="mt-4 rounded-lg border border-zinc-200 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setShowApiKeys((v) => !v)}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[12px] text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                >
+                  <span className="flex items-center gap-2">
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Optional API providers
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition ${showApiKeys ? "rotate-180" : ""}`}
+                  />
+                </button>
+                {showApiKeys && (
+                  <div className="grid gap-2 border-t border-zinc-200 p-3.5 dark:border-zinc-800 sm:grid-cols-3">
+                    {(
+                      [
+                        ["grok", "Grok (xAI) key"],
+                        ["gemini-api", "Gemini API key"],
+                        ["deepseek-api", "DeepSeek key"],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <div key={k}>
+                        <label className="mb-1 block font-mono text-[10px] text-zinc-500">
+                          {label}
+                        </label>
+                        <input
+                          type="password"
+                          value={apiKeys[k]}
+                          onChange={(e) => setApiKeys((p) => ({ ...p, [k]: e.target.value }))}
+                          placeholder="Optional"
+                          className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 flex items-center justify-end border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-[11px] text-zinc-500">
+                    {selected.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    disabled={accountSetupBusy || loadingAuth}
+                    onClick={() => setStep(1)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                  >
+                    {selected.length || Object.values(apiKeys).some((key) => key.trim()) ? "Choose project folder" : "Continue without accounts"}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: BRAIN & LAUNCH */}
+          {step === 2 && (
+            <div>
+              <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                Review and open workspace
+              </h2>
+              <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+                Leave Automatic selected to start. Try Plan only in chat before allowing edits. Selected providers may receive your instructions and project files.
+              </p>
+              {!selected.length && !Object.values(apiKeys).some((key) => key.trim()) && (
+                <p className="mt-3 text-sm text-amber-700 dark:text-amber-200">
+                  You can open this workspace now and connect an account later from Settings → Providers.
+                </p>
+              )}
+
+              <label className="mt-4 block text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                Preferred planner
+                <select value={brainChoice} onChange={(event) => setPreferredPlanner(event.target.value)}
+                  className="mt-1.5 block w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 dark:border-zinc-700 dark:bg-[#101119]">
+                  {availablePlanners
+                    .map((brain) => <option key={brain.id} value={brain.id}>{brain.label}</option>)}
+                </select>
+              </label>
+
+              {/* Clean summary box */}
+              <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-3.5 font-mono text-[11px] dark:border-zinc-800 dark:bg-[#0E1014]">
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="text-zinc-500">Workspace</span>
+                  <span className="truncate text-zinc-900 dark:text-zinc-200">{folderPath}</span>
+                </div>
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="text-zinc-500">Connected accounts</span>
+                  <span className="text-zinc-900 dark:text-zinc-200">
+                    {selected.map((id) => ACCOUNT_NAMES[id]).join(", ") || "None selected"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="text-zinc-500">Shared Context</span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    Stored locally
+                  </span>
+                </div>
+              </div>
+
+              {finishError && (
+                <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-700 dark:text-rose-300">
+                  {finishError}
+                </div>
+              )}
+
+              <div className="mt-6 flex items-center justify-between border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-2 text-[12px] text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void finish()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                >
+                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {saving ? "Saving setup…" : "Open Workspace"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

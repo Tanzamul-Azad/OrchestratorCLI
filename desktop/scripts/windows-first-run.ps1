@@ -1,0 +1,123 @@
+# Disposable hosted Windows runners only. Do not install over a developer's desktop.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
+$version = '0.9.2-beta.13'
+$expected = '7539cc88537b9f9a0eee82c9f23cbeaeb4df0000da634af1adf6c618c541745e'
+$index = Invoke-WebRequest 'https://tanzamul-azad.github.io/Orchestrator/' -TimeoutSec 30
+$link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
+if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/Orchestrator/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
+$root = Join-Path $env:RUNNER_TEMP 'Windows Beta Check'
+New-Item -Type Directory $root | Out-Null
+$setup = Join-Path $root 'Setup.exe'
+$install = Join-Path $root 'Installed App'
+$profilePath = Join-Path $root 'New profile'
+$project = Join-Path $root 'Demo project'
+New-Item -Type Directory $project | Out-Null
+curl.exe -fsSL --retry 2 --max-time 150 -o $setup $link[0]
+if ($LASTEXITCODE -or (Get-FileHash $setup).Hash -ne $expected -or $index.Content -notmatch $expected) { throw 'Unverified download' }
+Write-Host 'PASS public download and pinned checksum'
+function Read-Registration {
+  Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'AI Orchestrator Beta'
+}
+if ((Read-Registration) -or (Test-Path $profilePath)) { throw 'Expected no previous installation' }
+$env:ORCHESTRATOR_QA_USER_DATA_DIR = $profilePath
+$env:ORCHESTRATOR_QA_SESSION_KEY = [Guid]::NewGuid().ToString('N')
+$auth = @{'X-Orchestrator-Session'=$env:ORCHESTRATOR_QA_SESSION_KEY}
+$installer = Start-Process $setup -WindowStyle Hidden -ArgumentList @('/S','/currentuser',"/D=$install") -Wait -PassThru
+$exe = Join-Path $install 'AI Orchestrator Beta.exe'
+if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $version) { throw 'First install failed' }
+Write-Host 'PASS per-user setup in a path with spaces'
+$log = Join-Path $profilePath 'logs\main.log'
+function Start-Beta {
+  $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
+  # Hide the hosted runner's development toolchain from this process only.
+  $original = $env:Path
+  try {
+    $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+    $script:app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+  } finally {
+    $env:Path = $original
+  }
+  for ($i=0; $i -lt 90; $i++) {
+    Start-Sleep 1
+    if (Test-Path $log) {
+      $lines = (Get-Content $log | Select-Object -Skip $before) -join ' '
+      if ($lines -match '\[ui\] (http://127.0.0.1:\d+)') {
+        $script:url = $Matches[1]
+        if ((Invoke-RestMethod -Headers $auth -Uri "$url/api/health").status -ne 'healthy') { throw 'Unhealthy backend' }
+        if ((Invoke-WebRequest $url).Content -notmatch 'id="root"') { throw 'Missing UI' }
+        return
+      }
+    }
+    if ($app.HasExited) { throw "App exited $($app.ExitCode)" }
+  }
+  throw 'App startup timed out'
+}
+function Stop-Beta {
+  if ($app -and !$app.HasExited) { taskkill.exe /PID $app.Id /T /F | Out-Null; $app.WaitForExit(10000) | Out-Null }
+}
+function Post-Json($route, $payload) {
+  Invoke-RestMethod -Headers $auth -Uri "$url/api/$route" -Method Post -ContentType 'application/json' -Body (ConvertTo-Json -Depth 5 -InputObject $payload) -TimeoutSec 45
+}
+try {
+  Start-Beta
+  $denied = Invoke-WebRequest "$url/api/installer/status" -SkipHttpErrorCheck
+  if ($denied.StatusCode -ne 403) { throw 'Unverified API request accepted' }
+  Write-Host 'PASS desktop API requires session key'
+  $node = (Invoke-RestMethod -Headers $auth -Uri "$url/api/installer/status").node
+  if ($node.installed) { throw "Expected no Node on initial PATH" }
+  Write-Host "Node installed=$($node.installed) version=$($node.version)"
+  $status = Invoke-RestMethod -Headers $auth -Uri "$url/api/onboarding/cli-auth-status"
+  foreach ($cli in $status.clis) { Write-Host "$($cli.id) installed=$($cli.installed) signedIn=$($cli.logged_in)" }
+  if ($status.ready_count -ne 0) { throw 'Unexpected signed-in CLI' }
+  Write-Host 'PASS first launch, backend and no inherited sign-ins'
+  try { Post-Json 'onboarding/complete' @{workspace=@{path="$root\missing"}}; throw 'Accepted missing project' }
+  catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+  $workspace = Post-Json 'onboarding/complete' @{workspace=@{path=$project};selected=@()}
+  if (!$workspace.workspace_id -or $workspace.enabled_providers -contains 'codex') { throw 'Invalid onboarding result' }
+  $chat = Post-Json 'sessions' @{workspace_id=$workspace.workspace_id; user_id=1; title='First run'}
+  if (!$chat.id) { throw 'No session' }
+  $teamRoute = "workspace/projects/$($workspace.workspace_id)/team"
+  $teamConfig = @{budget=42000; inline_small_files=$true; isolated=$true; share_new_sources=$true; instructions='Use the local checks'; decisions='Keep the form accessible'; routes=@{debugging=@{agent='codex'; effort='low'}}}
+  $saved = Invoke-RestMethod -Headers $auth -Uri "$url/api/$teamRoute" -Method Put -ContentType 'application/json' -Body (ConvertTo-Json -Depth 5 -InputObject $teamConfig)
+  if ($saved.budget -ne 42000) { throw 'Project budget missing' }
+  Write-Host 'PASS invalid folder rejected, setup without accounts and new chat'
+  Stop-Beta
+  Start-Beta
+  $restored = Invoke-RestMethod -Headers $auth -Uri "$url/api/sessions/$($chat.id)"
+  if ($restored.title -ne 'First run') { throw 'Session missing after restart' }
+  Write-Host 'PASS session survived restart'
+  $againTeam = Invoke-RestMethod -Headers $auth -Uri "$url/api/$teamRoute"
+  $againInstructions = Invoke-RestMethod -Headers $auth -Uri "$url/api/workspace/projects/$($workspace.workspace_id)/instructions"
+  if ($againTeam.inline_small_files -ne $true -or $againTeam.isolated -ne $true -or $againTeam.share_new_sources -ne $true -or $againTeam.budget -ne 42000 -or $againTeam.routes.debugging.agent -ne 'codex' -or $againTeam.routes.debugging.effort -ne 'low' -or $againTeam.decisions -ne $teamConfig.decisions -or $againInstructions.text -ne $teamConfig.instructions) { throw 'Project team missing after restart' }
+  Write-Host 'PASS roles, effort, instructions, decisions, small file preference and budget survived restart'
+  $result = Invoke-WebRequest -Headers $auth -Uri "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
+  foreach ($line in ($result.Content -split "\n")) {
+    if ($line.StartsWith("data: ")) {
+      $event = ConvertFrom-Json $line.Substring(6)
+      Write-Host "$($event.slug) $($event.status) $($event.progress_pct)"
+    }
+  }
+  if ($result.Content -match '"status": "error"' -or $result.Content -notmatch 'stream_end') { throw 'In-app CLI installer failed' }
+  $provider = (Invoke-RestMethod -Headers $auth -Uri "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  Write-Host "Codex installed=$($provider.installed) signedIn=$($provider.logged_in) version=$($provider.version)"
+  $bin = Join-Path $env:USERPROFILE '.ai-clis\node_modules\.bin\codex.cmd'
+  if (!(Test-Path $bin)) { throw 'Codex launcher missing' }
+  $runtime = (Invoke-RestMethod -Headers $auth -Uri "$url/api/installer/status").node
+  if (!$runtime.meets_requirement) { throw 'Node unavailable after setup' }
+  Write-Host "PASS private Node.js $($runtime.version) with no global install"
+  Stop-Beta
+  Start-Beta
+  $again = (Invoke-RestMethod -Headers $auth -Uri "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  if (!$again.installed -or $again.logged_in -or !$again.version) { throw 'CLI detection failed after app restart' }
+  Write-Host 'PASS CLI and runtime survived restart'
+  if (!$provider.installed -or $provider.logged_in -or !$provider.version) { throw 'CLI installed or login status incorrect' }
+  Write-Host 'PASS Codex installed via app, sign-in still required'
+} finally {
+  Stop-Beta
+  $uninstall = Join-Path $install 'Uninstall AI Orchestrator Beta.exe'
+  $result = Start-Process $uninstall -WindowStyle Hidden -ArgumentList @('/S','/currentuser') -Wait -PassThru
+  for ($i=0; $i -lt 45 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
+  if ($result.ExitCode -or (Test-Path $exe) -or (Read-Registration)) { throw 'Uninstall incomplete' }
+  Write-Host 'PASS uninstall and registration cleanup'
+}

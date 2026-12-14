@@ -1,0 +1,1177 @@
+import { TaskActivity } from "./components/TaskActivity";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { BrowserRouter, Route, Routes } from "react-router";
+import { Loader } from "./components/Loader";
+import { Sidebar } from "./components/Sidebar";
+import { TopBar, type View } from "./components/TopBar";
+import { ChatView, INITIAL_MSGS, type Division, type Msg } from "./components/ChatView";
+import { AgentPanelsPane } from "./components/AgentPanelsPane";
+import { Toaster } from "./components/ui/sonner";
+import { toast } from "sonner";
+import { ThemeProvider } from "./components/theme";
+import { StoreProvider, useStore } from "./components/store";
+import { CommandPalette } from "./components/CommandPalette";
+import { GlobalChatBar, type ChatMode } from "./components/GlobalChatBar";
+import { type CliRuntime } from "./components/TerminalCard";
+import { type CtxFile } from "./components/ContextDropzone";
+import { apiFetch, healthCheckUrl, isAbortError, readSseJsonStream } from "./lib/api";
+import { activateProject, loadProjects, type Project } from "./lib/appPollers";
+import { usePolling } from "./lib/usePolling";
+import { parseApiError } from "./lib/apiErrors";
+import {
+  mapSharedFilesToCtx,
+  type SharedContextResponse,
+} from "./lib/workspaceContext";
+import { trackAnalyticsEvent } from "./lib/analyticsClient";
+import { notifyUser } from "./lib/notifications";
+import {
+  loadLastSessionId,
+  notifySessionsChanged,
+  saveLastSessionId,
+  SESSIONS_CHANGED,
+} from "./lib/sessionsBus";
+
+const ProcessesView = lazy(() =>
+  import("./components/ProcessesView").then((m) => ({ default: m.ProcessesView })),
+);
+const Settings = lazy(() =>
+  import("./components/Settings").then((m) => ({ default: m.Settings })),
+);
+const Onboarding = lazy(() =>
+  import("./components/Onboarding").then((m) => ({ default: m.Onboarding })),
+);
+const TerminalFullscreen = lazy(() =>
+  import("./components/TerminalFullscreen").then((m) => ({ default: m.TerminalFullscreen })),
+);
+
+const PROVIDER_LOOK: Record<string, { glyph: string; color: string; accent: string }> = {
+  claude:   { glyph: "C", color: "text-amber-500",   accent: "#f59e0b" },
+  gemini:   { glyph: "G", color: "text-blue-500",    accent: "#3b82f6" },
+  codex:    { glyph: "X", color: "text-emerald-500", accent: "#10b981" },
+  deepseek: { glyph: "D", color: "text-sky-500",     accent: "#0ea5e9" },
+  copilot:  { glyph: "H", color: "text-zinc-500 dark:text-zinc-300", accent: "#71717a" },
+  kimi:     { glyph: "K", color: "text-rose-500",    accent: "#f43f5e" },
+  cline:    { glyph: "L", color: "text-cyan-500",    accent: "#06b6d4" },
+  grok:     { glyph: "X", color: "text-zinc-500",    accent: "#71717a" },
+};
+
+function providerLook(id: string) {
+  return (
+    PROVIDER_LOOK[id] ?? {
+      glyph: id.slice(0, 1).toUpperCase() || "A",
+      color: "text-zinc-500",
+      accent: "#71717a",
+    }
+  );
+}
+
+const ORCHESTRATOR_LLM_NAMES = new Set(["grok", "gemini-api", "deepseek-api"]);
+const INFRA_LLM_NAMES = new Set(["openai", "anthropic", "google", "ollama", "bob"]);
+
+function isCliAgentProvider(p: {
+  is_enabled?: boolean | number;
+  provider_type?: string;
+  name?: string;
+  config_schema?: { role?: string } | null;
+}) {
+  if (!p.is_enabled || p.provider_type !== "llm") return false;
+  if (p.config_schema?.role === "orchestrator") return false;
+  if (p.name && ORCHESTRATOR_LLM_NAMES.has(p.name)) return false;
+  if (p.name && INFRA_LLM_NAMES.has(p.name)) return false;
+  return true;
+}
+
+type BrainInfo = {
+  provider_id: string;
+  display_name: string;
+  auth_type: "subscription_cli" | "api_key";
+  default_model: string;
+  models?: string[];
+  ready: boolean;
+  priority: number;
+};
+
+function Shell() {
+  const {
+    onboarded,
+    backendHydrated,
+    setOnboarded,
+    orchestrator,
+    providers: prefProviders,
+    workspace, setWorkspace,
+    createSession,
+    prefs,
+  } = useStore();
+
+  const prefProvidersRef = useRef(prefProviders);
+  useEffect(() => {
+    prefProvidersRef.current = prefProviders;
+  }, [prefProviders]);
+
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<View>("chat");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [clis, setClis] = useState<CliRuntime[]>([]);
+  const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
+  const [chatInput, setChatInput] = useState("");
+  const [sending, setSending] = useState<Record<string, number>>({});
+  const [chatLoading, setChatLoading] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<string>("auto");
+  const [chatMode, setChatMode] = useState<ChatMode>("auto");
+  const [modelSelections, setModelSelections] = useState<Record<string, string>>({});
+  const [effortSelections, setEffortSelections] = useState<Record<string, string>>({});
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  const [ctxFiles, setCtxFiles] = useState<CtxFile[]>([]);
+  const [contextFilePaths, setContextFilePaths] = useState<string[]>([]);
+  const [brains, setBrains] = useState<BrainInfo[]>([]);
+  const sendKey = activeSessionId == null ? "draft-" + workspace?.path : "chat-" + activeSessionId;
+  const chatSending = Boolean(sending[sendKey]);
+  const selectedChatRef = useRef<number | null>(null);
+  const selectionVersionRef = useRef(0);
+  const historyRequestRef = useRef(0);
+  const processesRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [highlightAgentId, setHighlightAgentId] = useState<string | null>(null);
+
+  const enabledAgentIds = useMemo(
+    () => new Set(clis.map((c) => c.id.toLowerCase())),
+    [clis],
+  );
+
+  // Discover active orchestrator brain (subscription CLIs + optional API keys).
+  usePolling(
+    async (signal) => {
+      try {
+        const res = await apiFetch("/orchestrator/brains", { signal, timeoutMs: 25_000 });
+        if (res.ok && !signal.aborted) {
+          const rows = (await res.json()) as BrainInfo[];
+          if (Array.isArray(rows)) setBrains(rows);
+        }
+      } catch {}
+    },
+    30_000,
+    onboarded,
+    view === "settings",
+  );
+
+  const modelChoice = modelSelections[selectedTarget] || "";
+  const [chosenProvider, chosenModel] = modelChoice.split("|");
+  const effortKey = selectedTarget + "|" + modelChoice;
+  const selectedEffort = effortSelections[effortKey] || "";
+  const effortProvider = chosenProvider || (selectedTarget === "auto" ? "" : selectedTarget + "-cli");
+  const effortOptions = effortProvider === "codex-cli"
+    ? ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    : effortProvider === "claude-cli"
+    ? ["low", "medium", "high", "xhigh", "max"]
+    : effortProvider === "gemini-cli"
+    ? (() => {
+        const suffix = /-(low|medium|high|xhigh|max)$/;
+        const family = chosenModel?.replace(suffix, "");
+        if (!family) return ["low", "medium", "high", "xhigh", "max"];
+        const group = brains.find((brain) => brain.provider_id === "gemini-cli");
+        return Array.from(new Set((group?.models || []).flatMap((model) =>
+          model.replace(suffix, "") === family ? [model.match(suffix)?.[1] || ""] : [],
+        ).filter(Boolean)));
+      })()
+    : [];
+  const modelGroups = brains
+    .filter((brain) => (
+      brain.ready && brain.auth_type === "subscription_cli" && (selectedTarget === "auto" || brain.provider_id === selectedTarget + "-cli")
+    ) || (selectedTarget === "auto" && brain.auth_type === "api_key" && brain.ready))
+    .map((brain) => ({
+      provider: brain.provider_id, label: brain.display_name,
+      models: Array.from(new Set(brain.models ?? [])),
+    }));
+
+  const agentsWithModels = useMemo(() => clis.map((agent) => {
+    const catalog = brains.find((brain) => brain.ready && brain.provider_id === `${agent.id}-cli`);
+    const models = catalog?.models;
+    if (!models?.length) return agent;
+    const model = models.includes(agent.model) ? agent.model : models[0];
+    return { ...agent, models, model };
+  }), [brains, clis]);
+
+  usePolling(
+    async (signal) => {
+      try {
+        const response = await apiFetch(
+          "/orchestrator/sessions/" + activeSessionId + "/runs",
+          { signal, timeoutMs: 3500 },
+        );
+        if (!response.ok) return;
+        const rows = (await response.json()) as (Pick<Division, "status" | "error" | "output" | "model" | "attempts" | "wait_reason" | "wait_until" | "reported_tokens" | "budget"> & {
+          execution_id: string;
+          agent: string;
+        })[];
+        if (signal.aborted) return;
+        const byId = new Map(rows.map((row) => [row.execution_id, row]));
+        setMsgs((messages) => {
+          let changed = false;
+          const next = messages.map((message) => {
+            let changedDivisions = false;
+            const divisions = message.divisions?.map((division) => {
+              const run = byId.get(division.execution_id ?? "");
+              if (!run || (
+                division.status === run.status && division.output === run.output &&
+                division.error === run.error && division.model === run.model &&
+                division.active_agent === run.agent && division.wait_until === run.wait_until &&
+                division.reported_tokens === run.reported_tokens && division.budget === run.budget &&
+                division.wait_reason === run.wait_reason &&
+                JSON.stringify(division.attempts) === JSON.stringify(run.attempts)
+              )) return division;
+              changedDivisions = true;
+              return {
+                ...division, status: run.status, output: run.output, error: run.error, model: run.model,
+                active_agent: run.agent, budget: run.budget, reported_tokens: run.reported_tokens, attempts: run.attempts, wait_until: run.wait_until, wait_reason: run.wait_reason,
+              };
+            });
+            if (!changedDivisions) return message;
+            changed = true;
+            return { ...message, divisions };
+          });
+          return changed ? next : messages;
+        });
+      } catch {
+        // The backend keeps running jobs while this status request is unavailable.
+      }
+    },
+    850,
+    activeSessionId !== null && msgs.some((message) =>
+      message.divisions?.some((division) => division.execution_id && (division.status === "queued" || division.status === "running" || division.status === "waiting" || division.output === undefined)),
+    ),
+    activeSessionId,
+  );
+
+  async function loadMessagesForSession(sid: number) {
+    const requestId = ++historyRequestRef.current;
+    const isCurrent = () => selectedChatRef.current === sid && historyRequestRef.current === requestId;
+    try {
+      const msgRes = await apiFetch(`/sessions/${sid}/messages`, { timeoutMs: 8000 });
+      if (!msgRes.ok) return;
+      const msgData = await msgRes.json();
+      if (!isCurrent()) return;
+      const raw = msgData.messages ?? [];
+      if (raw.length === 0) {
+        setMsgs([]);
+        return;
+      }
+      const mapped: Msg[] = raw.map((m: any) => {
+        const createdDate = new Date(m.created_at);
+        const ts = createdDate.toTimeString().slice(0, 5);
+        let meta = m.metadata;
+        if (meta && typeof meta === "string") {
+          try {
+            meta = JSON.parse(meta);
+          } catch {
+            meta = {};
+          }
+        }
+        return {
+          id: m.id.toString(),
+          role: m.role === "user" ? "user" : "orchestrator",
+          content: m.content,
+          ts,
+          thinking: meta?.thinking || [],
+          divisions: meta?.divisions || [],
+          artifacts: meta?.artifacts || [],
+          mode: meta?.mode,
+          model: meta?.model,
+          provider_id: meta?.provider_id,
+          reported_tokens: meta?.reported_tokens,
+          effort: meta?.effort,
+          auto_decision: meta?.auto_decision,
+          plan_quality: meta?.plan_quality,
+          plan_quality_reason: meta?.plan_quality_reason,
+          repo_url: meta?.repo_url,
+          account: meta?.account,
+          auth_source: meta?.auth_source,
+          cli_usage: meta?.cli_usage, rejected_planners: meta?.rejected_planners,
+        };
+      });
+      setMsgs(mapped);
+    } catch (err) {
+      console.error("Failed to load session messages:", err);
+    } finally {
+      if (isCurrent()) setChatLoading(false);
+    }
+  }
+
+  function selectChat(sid: number | null, loadHistory: boolean) {
+    selectedChatRef.current = sid;
+    selectionVersionRef.current++;
+    setActiveSessionId(sid);
+    if (sid != null) saveLastSessionId(sid);
+    setMsgs([]);
+    setChatInput("");
+    setContextFilePaths([]);
+    setSelectedSkills([]);
+    setChatLoading(loadHistory);
+    if (loadHistory && sid != null) void loadMessagesForSession(sid);
+  }
+
+  const [project, setProject] = useState<Project>();
+  const switching = useRef(false);
+  const [projectError, setProjectError] = useState(false);
+  const [reloadProjects, setReloadProjects] = useState(0);
+
+  useEffect(() => {
+    if (!backendHydrated || !onboarded || (project && workspace?.path === project.path)) return;
+    let ignore = false;
+    void loadProjects().then(({projects, chats}) => {
+      if (ignore) return;
+      const active = projects.find(p => p.is_active);
+      if (!active) throw new Error("Select a project folder to continue.");
+      const recent = chats.filter(c => c.workspace_id === active.id);
+      const last = recent.find(c => c.id === loadLastSessionId()) ?? recent[0];
+      setProject(active);
+      setWorkspace({name: active.name, path: active.path});
+      setProjectError(false);
+      setClis([]);
+      selectChat(last?.id ?? null, Boolean(last));
+    }).catch(() => { if (!ignore) setProjectError(true); });
+    return () => {ignore = true;};
+  }, [backendHydrated, onboarded, workspace?.path, project, reloadProjects]);
+
+  async function openProject(folder: Pick<Project,"path"|"name">, chat?: number, fileChat = false) {
+    if (switching.current) return false;
+    switching.current = true;
+    try {
+      const changed = !project || project.path !== folder.path;
+      const target = changed || fileChat
+        ? await activateProject(folder.path, folder.name, fileChat ? chat : undefined)
+        : project;
+      let sid = chat ?? null;
+      if (chat === 0) {
+        sid = await createSession("New chat", target.id);
+        if (!sid) throw new Error("Unable to start chat.");
+      } else if (!chat) {
+        const {chats} = await loadProjects();
+        sid = chats.find(c => c.workspace_id === target.id)?.id ?? null;
+      }
+      if (changed) {
+        setProject(target);
+        setWorkspace({path:target.path, name:target.name});
+        setProjectError(false);
+        setClis([]);
+        setCtxFiles([]);
+        setHighlightAgentId(null);
+      }
+      if (changed || sid !== selectedChatRef.current) selectChat(sid, sid != null && chat !== 0);
+      if (view !== "split") setView("chat");
+      notifySessionsChanged();
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not open project.");
+      return false;
+    } finally {
+      switching.current = false;
+    }
+  }
+
+  const handleNewSession = useCallback(async () => {
+    if (project) await openProject(project, 0);
+    else toast.info("Open a project folder first.");
+  }, [project, createSession, view]);
+
+  const send = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || chatSending || chatLoading || switching.current) return;
+    if (!project || workspace?.path !== project.path) return toast.info("Open a project first.");
+    const v =
+      selectedTarget !== "auto" && !trimmed.startsWith("@")
+        ? `@${selectedTarget} ${trimmed}`
+        : trimmed;
+
+    if (view === "settings" || view === "processes") setView("split");
+    const ts = new Date().toTimeString().slice(0, 5);
+    const userMsg: Msg = { id: `u${Date.now()}`, role: "user", content: v, ts };
+    const sessionAtSend = selectedChatRef.current;
+    const selectionVersion = selectionVersionRef.current;
+    const isVisible = () => selectionVersionRef.current === selectionVersion;
+    let replySessionId = sessionAtSend;
+    let busyKey = sendKey;
+    const started = Date.now();
+
+    function acceptReplySession(sid: number) {
+      replySessionId = sid;
+      const nextKey = "chat-" + sid;
+      if (busyKey !== nextKey) {
+        const previous = busyKey;
+        busyKey = nextKey;
+        setSending(current => {
+          const next = {...current, [nextKey]: started};
+          delete next[previous];
+          return next;
+        });
+      }
+      if (!isVisible() || selectedChatRef.current != null) return;
+      selectedChatRef.current = sid;
+      setActiveSessionId(sid);
+      saveLastSessionId(sid);
+    }
+    setMsgs((m) => [...m, userMsg]);
+    setChatInput("");
+    setSending(current => ({...current, [sendKey]: started}));
+
+    const [manualProvider, manualModel] = modelChoice.split("|");
+    const workerModels = { ...orchestrator.workerModels };
+    const effortModel = manualProvider === "gemini-cli" && manualModel && selectedEffort
+      ? manualModel.replace(/-(low|medium|high|xhigh|max)$/, "-" + selectedEffort)
+      : manualModel;
+    if (manualProvider && selectedTarget !== "auto" && selectedTarget !== "all") {
+      workerModels[selectedTarget] = effortModel || "";
+    }
+
+    const controller = new AbortController();
+
+    try {
+      const res = await apiFetch("/orchestrator/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionAtSend,
+          workspace_id: project.id,
+          parallelism: orchestrator.parallelism,
+          message: v,
+          model_name: selectedTarget === "auto" && manualProvider
+            ? (effortModel || undefined)
+            : (orchestrator.model === "auto" ? undefined : orchestrator.model),
+          planner_provider: selectedTarget === "auto" ? manualProvider || undefined : undefined,
+          effort: selectedTarget === "auto" ? selectedEffort || undefined : undefined,
+          worker_efforts: selectedTarget !== "auto" && selectedTarget !== "all" && selectedEffort
+            ? { [selectedTarget]: selectedEffort } : undefined,
+          mode: selectedTarget === "auto" ? chatMode : "auto",
+          skill_paths: selectedSkills,
+          stream: true,
+          context_files: contextFilePaths.length ? contextFilePaths : undefined,
+          worker_models: workerModels,
+          critical_models: orchestrator.criticalModels,
+        }),
+        timeoutMs: 300_000,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      const isStream =
+        res.ok &&
+        (res.headers.get("content-type")?.includes("text/event-stream") ?? false);
+
+      if (res.ok && isStream) {
+        const streamMsgId = `stream-${Date.now()}`;
+        if (isVisible()) setMsgs((m) => [
+          ...m,
+          {
+            id: streamMsgId,
+            role: "orchestrator",
+            ts: new Date().toTimeString().slice(0, 5),
+            content: "Checking your request and workspace…",
+            pending: true,
+            thinking: [],
+            divisions: [],
+            artifacts: [],
+          },
+        ]);
+
+        let finalSessionId = sessionAtSend;
+        let finalMetadata: Record<string, unknown> = {};
+        let finalMessageId = streamMsgId;
+        let tokensUsed = 0;
+        let streamedText = "";
+        let preview = "";
+        let finished = false;
+        let streamError: string | null = null;
+
+        await readSseJsonStream(res, (event) => {
+          if (event.type === "start" && typeof event.session_id === "number") {
+            finalSessionId = event.session_id;
+            acceptReplySession(event.session_id);
+          } else if (event.type === "answer_delta" && typeof event.content === "string") {
+            preview += event.content;
+            const content = preview;
+            if (isVisible()) setMsgs(messages => messages.map(row =>
+              row.id === streamMsgId ? { ...row, content } : row,
+            ));
+          } else if (event.type === "activity" && typeof event.content === "string") {
+            if (event.content.startsWith("Contacting ")) preview = "";
+            if (preview) return;
+            if (isVisible()) setMsgs((messages) => messages.map((row) =>
+              row.id === streamMsgId ? { ...row, content: String(event.content) } : row,
+            ));
+          } else if (event.type === "token" && typeof event.content === "string") {
+            streamedText += event.content;
+            const content = streamedText;
+            if (isVisible()) setMsgs((m) =>
+              m.map((row) =>
+                row.id === streamMsgId
+                  ? { ...row, content, pending: false }
+                  : row,
+              ),
+            );
+          } else if (event.type === "error" && typeof event.message === "string") {
+            streamError = event.message;
+          } else if (event.type === "done") {
+            finished = true;
+            if (typeof event.session_id === "number") finalSessionId = event.session_id;
+            if (typeof event.message_id === "number") finalMessageId = String(event.message_id);
+            if (typeof event.tokens_used === "number") tokensUsed = event.tokens_used;
+            if (event.metadata && typeof event.metadata === "object") {
+              finalMetadata = event.metadata as Record<string, unknown>;
+            }
+          }
+        });
+
+        if (!finished && !streamError) streamError = "The connection ended before the response was confirmed. Reopen this chat to check whether the run was saved.";
+        if (finished) notifySessionsChanged();
+        if (!isVisible()) return;
+        if (streamError) {
+          toast.error(`Stream error: ${streamError}`);
+          setMsgs((m) =>
+            m.map((row) =>
+              row.id === streamMsgId
+                ? { ...row, id: `err-${Date.now()}`, content: streamError!, pending: false }
+                : row,
+            ),
+          );
+        } else {
+          const meta = finalMetadata as {
+            mode?: string;
+            thinking?: string[];
+            divisions?: Division[];
+            artifacts?: Msg["artifacts"];
+            model?: string;
+            provider_id?: string;
+            reported_tokens?: number | null;
+            effort?: string | null;
+            auto_decision?: Msg["auto_decision"];
+            plan_quality?: string;
+            plan_quality_reason?: string;
+            repo_url?: Msg["repo_url"];
+            account?: string | null;
+            auth_source?: Msg["auth_source"];
+            cli_usage?: Msg["cli_usage"];
+            rejected_planners?: Msg["rejected_planners"];
+          };
+          const divisions = (meta.divisions || []) as Division[];
+          setMsgs((m) =>
+            m.map((row) =>
+              row.id === streamMsgId
+                ? {
+                    ...row,
+                    id: finalMessageId,
+                    content: streamedText || "The response completed without any text.",
+                    pending: false,
+                    thinking: meta.thinking || [],
+                    divisions,
+                    artifacts: meta.artifacts || [],
+                    mode: meta.mode,
+                    model: meta.model,
+                    provider_id: meta.provider_id,
+                    reported_tokens: meta.reported_tokens,
+                    effort: meta.effort,
+                    auto_decision: meta.auto_decision,
+                    plan_quality: meta.plan_quality,
+                    plan_quality_reason: meta.plan_quality_reason,
+                    repo_url: meta.repo_url,
+                    account: meta.account,
+                    auth_source: meta.auth_source,
+                    cli_usage: meta.cli_usage, rejected_planners: meta.rejected_planners,
+                  }
+                : row,
+            ),
+          );
+          void trackAnalyticsEvent("message_received", {
+            sessionId: finalSessionId,
+            tokensUsed,
+          });
+        }
+      } else if (res.ok) {
+        const data = await res.json();
+        acceptReplySession(data.session_id);
+        notifySessionsChanged();
+        if (!isVisible()) return;
+        const divisions = (data.metadata?.divisions || []) as Division[];
+        const reply: Msg = {
+          id: data.message_id.toString(),
+          role: "orchestrator",
+          ts: new Date().toTimeString().slice(0, 5),
+          content: data.content,
+          thinking: data.metadata?.thinking || [],
+          divisions,
+          artifacts: data.metadata?.artifacts || [],
+          mode: data.metadata?.mode,
+          model: data.metadata?.model,
+          provider_id: data.metadata?.provider_id,
+          reported_tokens: data.metadata?.reported_tokens,
+          effort: data.metadata?.effort,
+          auto_decision: data.metadata?.auto_decision,
+          plan_quality: data.metadata?.plan_quality,
+          plan_quality_reason: data.metadata?.plan_quality_reason,
+          repo_url: data.metadata?.repo_url,
+          account: data.metadata?.account,
+          auth_source: data.metadata?.auth_source,
+          cli_usage: data.metadata?.cli_usage, rejected_planners: data.metadata?.rejected_planners,
+        };
+        setMsgs((m) => [...m, reply]);
+      } else {
+        const detail = await parseApiError(res);
+        if (!isVisible()) return;
+        toast.error(`Orchestrator error: ${detail}`);
+        setMsgs((m) => [
+          ...m,
+          {
+            id: `err-${Date.now()}`,
+            role: "orchestrator",
+            ts: new Date().toTimeString().slice(0, 5),
+            content: `Orchestrator error: ${detail}`,
+          },
+        ]);
+        setChatInput(trimmed);
+      }
+    } catch (err) {
+      if (!isVisible()) return;
+      if (controller.signal.aborted) {
+        setMsgs((m) => m.filter((row) => !row.id.startsWith("stream-")));
+        return;
+      }
+      const timedOut = err instanceof DOMException && err.name === "TimeoutError";
+      const errMsg = timedOut
+        ? "Orchestrator timed out waiting for response."
+        : "Cannot reach backend server. Ensure `python run.py` is running.";
+      toast.error(errMsg);
+      setMsgs((m) => [
+        ...m.filter((row) => !row.id.startsWith("stream-")),
+        {
+          id: `err-${Date.now()}`,
+          role: "orchestrator",
+          ts: new Date().toTimeString().slice(0, 5),
+          content: errMsg,
+        },
+      ]);
+      setChatInput(trimmed);
+    } finally {
+      setSending(current => {
+        const next = {...current};
+        delete next[busyKey];
+        return next;
+      });
+      if (!isVisible() && replySessionId != null && selectedChatRef.current === replySessionId) {
+        void loadMessagesForSession(replySessionId);
+      }
+    }
+  };
+
+  const handleReviewOutputs = useCallback(
+    async (agentSlugs?: string[]) => {
+      if (reviewing || activeSessionId == null) {
+        if (activeSessionId == null) toast.info("Start a chat session first to synthesize outputs.");
+        return;
+      }
+      const selectionVersion = selectionVersionRef.current;
+      setReviewing(true);
+      try {
+        const res = await apiFetch("/orchestrator/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: activeSessionId,
+            model_name: orchestrator.model === "auto" ? undefined : orchestrator.model,
+            agent_slugs: agentSlugs?.length ? agentSlugs : undefined,
+          }),
+          timeoutMs: 135_000,
+        });
+        if (!res.ok) {
+          const detail = await parseApiError(res);
+          if (selectionVersionRef.current === selectionVersion) toast.error(detail);
+          return;
+        }
+        const data = await res.json();
+        if (selectionVersionRef.current !== selectionVersion) {
+          if (selectedChatRef.current === activeSessionId) void loadMessagesForSession(activeSessionId);
+          return;
+        }
+        const reply: Msg = {
+          id: String(data.message_id ?? Date.now()),
+          role: "orchestrator",
+          ts: new Date().toTimeString().slice(0, 5),
+          content: data.content,
+          thinking: data.metadata?.thinking || [],
+          divisions: data.metadata?.divisions || [],
+          artifacts: data.metadata?.artifacts || [],
+          model: data.metadata?.model,
+          provider_id: data.metadata?.provider_id,
+          reported_tokens: data.metadata?.reported_tokens,
+          effort: data.metadata?.effort,
+          auto_decision: data.metadata?.auto_decision,
+          plan_quality: data.metadata?.plan_quality,
+          plan_quality_reason: data.metadata?.plan_quality_reason,
+        };
+        setMsgs((prev) => [...prev, reply]);
+        toast.success("Synthesized agent outputs into chat");
+      } catch (err) {
+        if (selectionVersionRef.current === selectionVersion) toast.error(`Review failed: ${err}`);
+      } finally {
+        setReviewing(false);
+      }
+    },
+    [activeSessionId, orchestrator.model, reviewing],
+  );
+
+  const handleOpenProcesses = useCallback((divisions?: Division[]) => {
+    const first = divisions?.[0]?.short;
+    if (first) setHighlightAgentId(first.toLowerCase());
+    setView("split");
+  }, []);
+
+  const handleFocusAgent = useCallback((slug: string) => {
+    setHighlightAgentId(slug.toLowerCase());
+    if (view === "chat" || view === "settings") setView("split");
+  }, [view]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      } else if (mod && e.key === ",") {
+        e.preventDefault();
+        setView("settings");
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void handleNewSession();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setView((v) => (v === "processes" ? "split" : "processes"));
+      } else if (mod && e.shiftKey && ["1","2","3"].includes(e.code.replace("Digit",""))) {
+        e.preventDefault();
+        setView(e.code==="Digit1" ? "chat" : e.code==="Digit2" ? "split" : "processes");
+      } else if (mod && e.shiftKey && e.key.toLowerCase()==="l") {
+        e.preventDefault();
+        setView("chat");
+        setSelectedTarget("auto");
+        setChatMode(m=>m==="plan"?"auto":"plan");
+        requestAnimationFrame(()=>chatInputRef.current?.focus());
+      } else if (mod && e.key === "/") {
+        e.preventDefault();
+        if (!chatInputRef.current) setView("chat");
+        requestAnimationFrame(()=>chatInputRef.current?.focus());
+      } else if (e.key === "Escape") {
+        if (!paletteOpen && view === "settings") setView("chat");
+        setPaletteOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleNewSession, paletteOpen, view]);
+
+  useEffect(() => {
+    if (!backendHydrated) return;
+    let cancelled = false;
+    const boot = async () => {
+      try {
+        await apiFetch(healthCheckUrl(), { cache: "no-store" });
+      } catch {}
+      if (!cancelled) setLoading(false);
+    };
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [backendHydrated]);
+
+  usePolling(
+    async (signal) => {
+      try {
+        const provRes = await apiFetch("/providers?enabled_only=true", { signal });
+        const activeRes = await apiFetch("/runtimes/live", { signal }).catch(() => null);
+        const usageRes = await apiFetch("/analytics/usage?days=1", { signal }).catch(() => null);
+        if (signal.aborted) return;
+        if (!provRes.ok) {
+          return;
+        }
+        const provJson = await provRes.json();
+        const activeJson = activeRes?.ok ? await activeRes.json() : { runtimes: [] };
+        const usageJson = usageRes && usageRes.ok ? await usageRes.json() : null;
+
+        const activeByProvider = new Map<number, any>();
+        for (const r of activeJson.runtimes ?? []) {
+          if (r.cwd !== project?.path) continue;
+          if (r.provider_id != null) activeByProvider.set(r.provider_id, r);
+        }
+        const costByProvider = new Map<string, number>();
+        if (usageJson?.providers) {
+          for (const p of provJson.providers ?? []) {
+            const info =
+              usageJson.providers[p.name] ?? usageJson.providers[p.display_name];
+            if (info) costByProvider.set(p.name, Number(info?.cost ?? 0));
+          }
+        }
+
+        const next: CliRuntime[] = (provJson.providers ?? [])
+          .filter((p: any) => isCliAgentProvider(p))
+          .map((p: any) => {
+            const look = providerLook(p.name);
+            const liveRuntime = activeByProvider.get(p.id);
+            const pref = prefProvidersRef.current.find((pr) => pr.id === p.name);
+            const cap = pref?.dailyCap ?? 20;
+            const modelList = pref?.models?.length
+              ? pref.models
+              : p.default_model
+              ? [p.default_model]
+              : [];
+            const activeModel =
+              pref?.model && modelList.includes(pref.model)
+                ? pref.model
+                : p.default_model && modelList.includes(p.default_model)
+                ? p.default_model
+                : modelList[0] ?? "";
+            return {
+              id: p.name,
+              providerId: p.id,
+              runtimeId: liveRuntime?.runtime_id,
+              wsUrl: liveRuntime?.ws_url,
+              shellLabel: liveRuntime?.shell_label,
+              name: p.name === "gemini" ? "Antigravity CLI" : p.display_name,
+              glyph: look.glyph,
+              color: look.color,
+              accent: look.accent,
+              model: activeModel,
+              models: modelList,
+              authMethod: pref?.authMethod ?? "account",
+              accountPlan: pref?.accountPlan,
+              state: "idle",
+              used: costByProvider.get(p.name) ?? 0,
+              cap,
+            };
+          });
+
+        setClis((prev) => {
+          const merged = next.map((cli) => {
+            const existing = prev.find((c) => c.id === cli.id);
+            if (!existing?.task) return cli;
+            return {
+              ...cli,
+              task: existing.task,
+              ownsFiles: existing.ownsFiles,
+              readsFiles: existing.readsFiles,
+              dependsOn: existing.dependsOn,
+              state: existing.state,
+            };
+          });
+          return JSON.stringify(merged) === JSON.stringify(prev) ? prev : merged;
+        });
+      } catch (err) {
+        if (isAbortError(err)) return;
+      }
+    },
+    15000,
+    onboarded && !!project,
+    project?.id,
+  );
+
+  const loadSharedContext = async () => {
+    const version = selectionVersionRef.current;
+    try {
+      const res = await apiFetch("/workspace/shared", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as SharedContextResponse;
+      const agentCount = Math.max(1, clis.length);
+      if (version !== selectionVersionRef.current || data.workspace_path !== project?.path) return;
+      setCtxFiles(mapSharedFilesToCtx(data.files ?? [], agentCount));
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!onboarded) return;
+    void loadSharedContext();
+  }, [onboarded, clis.length, project?.id]);
+
+  const handleRuntimeUpdate = useCallback(
+    (providerId: number | undefined, runtimeId: number | undefined) => {
+      if (providerId == null) return;
+      setClis((prev) =>
+        prev.map((c) =>
+          c.providerId === providerId
+            ? { ...c, runtimeId }
+            : c,
+        ),
+      );
+    },
+    [],
+  );
+
+  const activeAgents = clis.filter((c) => c.runtimeId != null).length;
+  const workingAgents = new Set(msgs.flatMap((message) => (message.divisions ?? [])
+    .filter((division) => division.status === "running" && division.execution_id)
+    .map((division) => division.active_agent ?? division.short)));
+
+  if (backendHydrated && !loading && !onboarded) {
+    return (
+      <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
+        <Suspense fallback={null}>
+          <Onboarding onDone={() => setOnboarded(true)} />
+        </Suspense>
+      </div>
+    );
+  }
+
+  const chatPane = (
+    <div className="flex h-full min-h-0 flex-col">
+      <ChatView
+        key={activeSessionId}
+        msgs={chatSending && !chatLoading && !msgs.some(m => m.pending)
+          ? [...msgs, {id:"pending",role:"orchestrator",content:"Waiting for the agent…",ts:"",pending:true}]
+          : msgs}
+        loading={chatLoading}
+        onSuggest={(t) => {setChatInput(t);chatInputRef.current?.focus();}}
+        onOpenProcesses={handleOpenProcesses}
+        onReviewOutputs={() => void handleReviewOutputs()}
+        reviewing={reviewing}
+        enabledAgentIds={enabledAgentIds}
+        activeAgents={clis.map((c) => ({ id: c.id, name: c.name }))}
+        workspaceName={workspace?.name}
+        onFocusAgent={handleFocusAgent}
+      />
+      <GlobalChatBar
+        projectId={project?.id}
+        value={chatInput}
+        onChange={setChatInput}
+        onSubmit={() => void send(chatInput)}
+        onVoice={(t) => void send(t)}
+        onPartial={setChatInput}
+        sessionId={activeSessionId}
+        disabled={chatLoading || chatSending}
+        allowDraftWhileBusy={!chatLoading}
+        attachedFiles={contextFilePaths}
+        onAttached={(paths) => {
+          if (selectedChatRef.current === activeSessionId) {
+            setContextFilePaths((prev) => Array.from(new Set([...prev, ...paths])));
+          }
+          void loadSharedContext();
+        }}
+        onRemoveAttachment={(fp) =>
+          setContextFilePaths((prev) => prev.filter((p) => p !== fp))
+        }
+        agents={clis.map((c) => ({ id: c.id, name: c.name }))}
+        selectedTarget={selectedTarget}
+        onSelectTarget={setSelectedTarget}
+        inputRef={chatInputRef}
+        mode={chatMode}
+        onModeChange={setChatMode}
+        modelGroups={modelGroups}
+        teamGroups={brains.filter(b => b.ready && b.auth_type === "subscription_cli")
+          .map(b => ({provider:b.provider_id,label:b.display_name,models:Array.from(new Set(b.models ?? []))}))}
+        modelChoice={modelChoice}
+        onModelChange={(choice) => setModelSelections((previous) => ({ ...previous, [selectedTarget]: choice }))}
+        effort={selectedEffort}
+        effortOptions={effortOptions}
+        onEffortChange={(effort) => setEffortSelections((previous) => ({ ...previous, [effortKey]: effort }))}
+        busyLabel={chatMode === "plan" && selectedTarget === "auto" ? "Planning…" : chatMode === "answer" && selectedTarget === "auto" ? "Answering…" : "Working…"}
+        selectedSkills={selectedSkills}
+        onSkillsChange={setSelectedSkills}
+      />
+    </div>
+  );
+
+  return (
+    <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
+      <Loader visible={loading || !backendHydrated} />
+
+      <div className="flex h-full">
+        <Sidebar
+          view={view}
+          onView={(v) => {
+            setView(v);
+            setSidebarOpen(false);
+          }}
+          onOpenSettings={() => {
+            setView("settings");
+            setSidebarOpen(false);
+          }}
+          onNewSession={() => void handleNewSession()}
+          mobileOpen={sidebarOpen}
+          onCloseMobile={() => setSidebarOpen(false)}
+          activeSessionId={activeSessionId}
+          onProject={openProject}
+          projectId={project?.id}
+          activeAgents={clis.map((c) => ({
+            id: c.id,
+            name: c.name,
+            live: c.runtimeId != null,
+            executing: workingAgents.has(c.id),
+          }))}
+          onFocusAgent={handleFocusAgent}
+        />
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          <TopBar
+            view={view}
+            onView={setView}
+            activeAgents={activeAgents}
+            onOpenPalette={() => setPaletteOpen(true)}
+            onToggleSidebar={() => setSidebarOpen((o) => !o)}
+          />
+
+          <TaskActivity monitor={view==="processes"} busy={Object.keys(sending).length>0 || workingAgents.size>0}
+            openMonitor={()=>setView("processes")}/>
+          {projectError && <button onClick={() => setReloadProjects(n => n + 1)} className="bg-amber-500/10 py-2 text-xs">Projects unavailable · Retry</button>}
+          <div key={project?.id} className="relative min-h-0 flex-1 overflow-hidden">
+            {view === "split" && (
+              <ViewErrorBoundary label="workspace">
+                <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-12 lg:grid-rows-1">
+                  <div className="flex min-h-0 flex-col border-b border-zinc-200 dark:border-zinc-800/80 lg:col-span-6 lg:border-b-0 lg:border-r xl:col-span-5">
+                    {chatPane}
+                  </div>
+                  <div className="min-h-0 lg:col-span-6 xl:col-span-7">
+                    <AgentPanelsPane
+                      workingAgents={workingAgents}
+                      clis={agentsWithModels}
+                      parallelism={orchestrator.parallelism}
+                      activeSessionId={activeSessionId}
+                      focusedAgentId={highlightAgentId}
+                      onSelectAgent={(id) => setHighlightAgentId(id)}
+                      onRuntime={handleRuntimeUpdate}
+                      onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
+                      reviewing={reviewing}
+                      files={ctxFiles}
+                      setFiles={setCtxFiles}
+                      onResyncShared={() => void loadSharedContext()}
+                      onOpenSettings={() => setView("settings")}
+                    />
+                  </div>
+                </div>
+              </ViewErrorBoundary>
+            )}
+
+            {view === "chat" && (
+              <ViewErrorBoundary label="chat">{chatPane}</ViewErrorBoundary>
+            )}
+
+            {view === "processes" && (
+              <ViewErrorBoundary label="monitor">
+                <Suspense fallback={<ViewFallback />}>
+                  <ProcessesView
+                    ref={processesRef}
+                    clis={agentsWithModels}
+                    parallelism={orchestrator.parallelism}
+                    highlightAgentId={highlightAgentId}
+                    files={ctxFiles}
+                    setFiles={setCtxFiles}
+                    onResyncShared={() => void loadSharedContext()}
+                    activeSessionId={activeSessionId}
+                    onRuntime={handleRuntimeUpdate}
+                    onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
+                    reviewing={reviewing}
+                  />
+                </Suspense>
+              </ViewErrorBoundary>
+            )}
+
+            {view === "settings" && (
+              <ViewErrorBoundary label="settings">
+                <Suspense fallback={<ViewFallback />}>
+                  <Settings onClose={() => setView("split")} clis={agentsWithModels} />
+                </Suspense>
+              </ViewErrorBoundary>
+            )}
+          </div>
+        </main>
+      </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onView={(next) => {
+          setPaletteOpen(false);
+          setView(next);
+        }}
+        onNewChat={() => {
+          setPaletteOpen(false);
+          return handleNewSession();
+        }}
+      />
+      <Toaster position="bottom-right" richColors />
+    </div>
+  );
+}
+
+function ViewFallback() {
+  return (
+    <div className="flex h-full items-center justify-center font-mono text-[11px] text-zinc-500">
+      Loading view…
+    </div>
+  );
+}
+
+class ViewErrorBoundary extends Component<
+  { label: string; children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error(`[${this.props.label}] render failed:`, error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200">
+            The {this.props.label} view ran into an error.
+          </p>
+          <p className="max-w-md font-mono text-[11px] text-zinc-500">
+            {this.state.error.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="rounded-md bg-zinc-900 px-3 py-1.5 text-[12px] text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            Reload view
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <ThemeProvider>
+        <StoreProvider>
+          <Routes>
+            <Route
+              path="/terminal/:runtimeId"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <TerminalFullscreen />
+                </Suspense>
+              }
+            />
+            <Route path="*" element={<Shell />} />
+          </Routes>
+        </StoreProvider>
+      </ThemeProvider>
+    </BrowserRouter>
+  );
+}

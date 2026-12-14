@@ -1,0 +1,361 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import aiosqlite
+from fastapi import HTTPException
+
+from backend.api.routes.orchestrator import BudgetDecision, budget_decision, task_activity
+from backend.database.init_db import init_database
+from backend.services.orchestrator.capacity import Capacity
+from backend.services.orchestrator.context import SharedContext
+from backend.services.orchestrator.isolated import StagedEdit, eligible, independent
+from backend.services.orchestrator.messages import OrchestratorPlan, TaskDivision
+from backend.services.orchestrator.policy import Policy, Route, budget_check, narrow_edit
+from backend.services.orchestrator.team import prepare_team
+from backend.services.orchestrator.workflow import WORKERS, enqueue_plan, run_next, session_runs, _selected_model
+from backend.services.providers.base import CompletionResult
+
+
+class TeamTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        path = self.root / "queue.db"
+        init_database(str(path))
+        self.db = await aiosqlite.connect(path)
+        self.addAsyncCleanup(self.db.close)
+        self.db.row_factory = aiosqlite.Row
+        await self.db.execute("INSERT INTO sessions (id,user_id,title) VALUES (1,1,'Test')")
+        await self.db.execute("UPDATE providers SET is_enabled=1 WHERE name IN ('codex','gemini')")
+        await self.db.commit()
+
+    async def queue(self, divisions, policy, message=7):
+        ctx = SharedContext(1, str(self.root), "Test the project")
+        ctx.task_state.update(policy=policy, instructions="Keep reference GT-33")
+        meta = OrchestratorPlan("Plan", divisions=divisions).to_metadata_dict()
+        await enqueue_plan(self.db, 1, message, meta, ctx)
+        await self.db.commit()
+        return meta
+
+    async def test_budget_persists_and_approval_is_one_use(self):
+        d = TaskDivision("Codex","codex","Read",task_id="read",read_only=True)
+        await self.queue([d],Policy(budget=500))
+        response = CompletionResult('{"status":"done","summary":"ok"}',"sol","codex-cli")
+        with patch.object(WORKERS["codex"], "run_task", return_value=response) as worker:
+            self.assertTrue(await run_next(self.db))
+            self.assertFalse(await run_next(self.db))
+            worker.assert_not_called()
+            job = (await task_activity(self.db,1))["jobs"][0]
+            self.assertGreater(job["hold"]["proposed"],500)
+            with self.assertRaises(HTTPException):
+                await budget_decision(job["id"],BudgetDecision(resume=True),self.db,2)
+            await budget_decision(job["id"],BudgetDecision(resume=True),self.db,1)
+            with self.assertRaises(HTTPException):
+                await budget_decision(job["id"],BudgetDecision(resume=True),self.db,1)
+            self.assertTrue(await run_next(self.db))
+            self.assertEqual(worker.await_count,1)
+            self.assertEqual(worker.await_args.args[0].count("GT-33"),1)
+            await self.queue([d],Policy(budget=500),message=9)
+            await run_next(self.db)
+            job = (await task_activity(self.db,1))["jobs"][0]
+            await budget_decision(job["id"],BudgetDecision(resume=False),self.db,1)
+            self.assertFalse(await run_next(self.db))
+            self.assertEqual(worker.await_count,1)
+
+    def test_reservations_and_spike(self):
+        job={"data":{"budget":100000,"estimate":50000,"planner_spend":12000}}
+        other={"data":{"estimate":45000,"attempts":[{"status":"running"}]}}
+        self.assertEqual(budget_check(job,[job,other])["proposed"],107000)
+        other["data"]["attempts"]=[{"reported_tokens":95000}]
+        job["data"]["budget"]=300000
+        self.assertTrue(budget_check(job,[other])["spike"])
+
+    def test_distinct_models_and_learning(self):
+        ds=[TaskDivision("","gemini","work",task_id=r,role=r) for r in ("design","architecture","debugging")]
+        policy=Policy(routes={"design":Route(agent="claude",model="sonnet"),
+                              "architecture":Route(agent="claude",model="opus")})
+        agents={"codex":"Codex","claude":"Claude","gemini":"Google"}
+        options=dict(policy=policy,stats={("debugging","medium",False,"codex","sol"):[4,4,[300,340]]},
+                     models={"claude":["sonnet","opus"],"codex":["sol"]})
+        prepare_team(ds,agents,{},**options)
+        self.assertEqual([_selected_model({"division":vars(d)},d.short) for d in ds],["sonnet","opus","sol"])
+        self.assertIsNone(_selected_model({"division":vars(ds[0])},"codex"))
+        d=TaskDivision("","gemini","layout",role="design")
+        prepare_team([d],agents,{"claude":Capacity(0)},**options)
+        self.assertNotEqual(d.short,"claude")
+
+    async def test_isolated_parallel_writes(self):
+        ds=[]
+        for name, agent in [("a.js","codex"),("b.js","gemini")]:
+            (self.root/name).write_text("before")
+            ds.append(TaskDivision(agent,agent,name,task_id=agent,owns_files=[name]))
+        await self.queue(ds, Policy(isolated=True))
+        release=asyncio.Event()
+        active={}
+        dirs=[]
+        async def worker(prompt, workspace, *args, **kwargs):
+            directory=Path(workspace)
+            dirs.append(directory)
+            self.assertNotEqual(self.root,directory)
+            self.assertEqual(len(list(directory.iterdir())),1)
+            next(directory.iterdir()).write_text("after")
+            if len(dirs)==2:
+                release.set()
+            await asyncio.wait_for(release.wait(),3)
+            return CompletionResult('{"status":"done","summary":"written"}',"model","codex-cli",raw={})
+        with (patch.object(WORKERS["codex"],"run_task",side_effect=worker),
+              patch.object(WORKERS["gemini"],"run_task",side_effect=worker)):
+            self.assertTrue(await run_next(self.db,active))
+            self.assertTrue(await run_next(self.db,active))
+            await asyncio.gather(*active)
+        self.assertEqual([r["status"] for r in await session_runs(self.db,1)],["done","done"])
+        self.assertTrue(all((self.root/name).read_text()=="after" for name in ["a.js","b.js"]))
+        self.assertEqual(len(set(dirs)),2)
+        self.assertFalse(any(d.exists() for d in dirs))
+
+    async def test_empty_report_discards_staged_write_and_routes_once_with_receipts(self):
+        ds = [TaskDivision(name, name, "Create " + target, task_id=name, owns_files=[target])
+              for name, target in [("gemini", "ui.js"), ("codex", "logic.js")]]
+        await self.db.execute("UPDATE providers SET is_enabled=0 WHERE name='claude'")
+        await self.queue(ds, Policy(isolated=True))
+        async def incomplete(prompt, directory, *args, **kwargs):
+            (Path(directory) / "ui.js").write_text("unfinished")
+            return CompletionResult("", "carbon", "gemini-cli", raw={"reported_tokens": 71})
+        async def recover(prompt, directory, *args, **kwargs):
+            self.assertEqual((Path(directory) / "ui.js").read_bytes(), b"")
+            self.assertIn("GT-33", prompt)
+            (Path(directory) / "ui.js").write_text("verified")
+            return CompletionResult('{"status":"done","summary":"verified"}', "sol", "codex-cli",
+                                    raw={"reported_tokens": 27})
+        with (patch.object(WORKERS["gemini"], "run_task", side_effect=incomplete),
+              patch.object(WORKERS["codex"], "run_task", side_effect=recover),
+              patch("backend.services.orchestrator.workflow._verified_worker", return_value=True)):
+            self.assertTrue(await run_next(self.db))
+            self.assertFalse((self.root / "ui.js").exists())
+            self.assertTrue(await run_next(self.db))
+        attempts = (await session_runs(self.db, 1))[0]["attempts"]
+        self.assertEqual([a["reported_tokens"] for a in attempts], [71, 27], attempts[1].get("reason"))
+        self.assertEqual(attempts[1]["routed_from"], "gemini")
+        self.assertGreater(attempts[1]["prompt_chars"], 0)
+        self.assertEqual((self.root / "ui.js").read_text(), "verified")
+
+    def test_share_only_new_named_unchanged_files_for_the_current_stage(self):
+        from backend.services.orchestrator.economy import shared_sources
+        data = {"division": {"isolated": True, "owns_files": ["game.js"]}}
+        parent = {"status": "done", "data": data}
+        stage = {"role": "testing", "reads_files": ["game.js"]}
+        def sources(request="Create game.js", task=stage):
+            return shared_sources(self.root, request, task, [parent])
+        with tempfile.TemporaryDirectory() as folder:
+            writer = StagedEdit(self.root, folder, data["division"])
+            (Path(folder) / "game.js").write_text("const x = 42")
+            writer.publish()
+            self.assertFalse(sources())
+            data["created_digest"] = writer.created_digest
+        self.assertIn("const x = 42", sources()["game.js"])
+        self.assertFalse(sources("Create src/game.js"))
+        self.assertFalse(sources("Create game.js but do not share it"))
+        self.assertFalse(sources(task={"role": "testing", "reads_files": []}))
+        self.assertFalse(sources(task={"role": "design", "reads_files": ["game.js"]}))
+        self.assertIn("game.js", sources(task={"task_id": "leader-review"}))
+        tester = {"status": "done", "data": {"division": {"role": "testing"},
+                  "verified_inputs": {"game.js": data["created_digest"]}}}
+        self.assertFalse(shared_sources(self.root, "Create game.js", {"task_id": "leader-review"}, [parent, tester]))
+        (self.root / "game.js").write_text("updated")
+        self.assertFalse(sources())
+
+    def test_review_measures_mixed_newlines_without_sending_source(self):
+        from backend.services.orchestrator.workflow import _artifact_evidence
+        (self.root / "index.html").write_bytes(b"one\r\n\ntwo\nend")
+        parent = {"data": {"division": {"owns_files": ["index.html"]}}}
+        row, = _artifact_evidence(self.root, [parent], "Check line count")
+        self.assertEqual(row["lines"], 4)
+        self.assertNotIn("one", json.dumps(row))
+
+    def test_create_without_clobbering_a_concurrent_file(self):
+        for race in (False, True):
+            name = f"new-{race}.js"
+            with tempfile.TemporaryDirectory() as folder:
+                stage = StagedEdit(self.root, folder, {"owns_files": [name]})
+                self.assertEqual((Path(folder) / name).read_bytes(), b"")
+                self.assertFalse((self.root / name).exists())
+                with self.assertRaises(ValueError):
+                    stage.publish()
+                (Path(folder) / name).write_text("worker")
+                if race:
+                    (self.root / name).write_text("user")
+                    with self.assertRaises(FileExistsError):
+                        stage.publish()
+                else:
+                    self.assertTrue(stage.publish())
+            self.assertEqual((self.root / name).read_text(), "user" if race else "worker")
+
+    def test_conflict_leaves_local_file_intact(self):
+        (self.root/"a.js").write_text("first")
+        d={"owns_files":["a.js"]}
+        self.assertFalse(eligible({"owns_files":["../a.js"]}))
+        self.assertFalse(independent(d,{"reads_files":["A.js"]}))
+        with tempfile.TemporaryDirectory() as folder:
+            stage=StagedEdit(self.root,folder,d)
+            (Path(folder)/"a.js").write_text("model edit")
+            (self.root/"a.js").write_text("user edit")
+            with self.assertRaises(ValueError):
+                stage.publish()
+        self.assertEqual((self.root/"a.js").read_text(),"user edit")
+
+    def test_fast_path_stays_narrow(self):
+        self.assertEqual(narrow_edit("Fix src/cart.js correctly. Change only src/cart.js."),("src/cart.js","debugging"))
+        for text in ("Fix cart.js for production. Change only cart.js.", "Fix cart.js. Change only b.js.",
+                     "Fix cart.js and deploy", "Plan changes", "Fix ../a.js. Change only ../a.js."):
+            self.assertIsNone(narrow_edit(text))
+
+
+    async def test_repeated_failure_requires_confirmation(self):
+        d = TaskDivision("Codex","codex","Work",task_id="task")
+        response = CompletionResult('{"status":"blocked","summary":"missing tests"}',"sol","codex-cli")
+        with patch.object(WORKERS["codex"], "run_task", return_value=response) as worker:
+            for mid in (11,12,13):
+                await self.queue([d], Policy(budget=0), message=mid)
+                await run_next(self.db)
+            self.assertEqual(worker.await_count,2)
+            job = (await task_activity(self.db,1))["jobs"][0]
+            self.assertTrue(job["hold"]["repeat"])
+
+    async def test_project_memory_and_planner_guard(self):
+        from backend.api.routes.workspace import ProjectSelection, open_project, save_team, TeamSettings
+        from backend.api.routes.orchestrator import _prepare_chat_context, _plan_chat_request
+        from backend.database.models import ChatRequest
+        from backend.services.orchestrator.core import OrchestratorEngine
+        project = await open_project(ProjectSelection(path=str(self.root)),self.db,1)
+        policy = TeamSettings(instructions="Test with npm",decisions="Use SQLite",budget=750)
+        await save_team(project["id"],policy,self.db,1)
+        for _ in range(2):
+            req=ChatRequest(message="Plan the app",mode="team",workspace_id=project["id"])
+            _,ctx,strategy=await _prepare_chat_context(req,self.db,1)
+            self.assertEqual(ctx.task_state["instructions"].count("Use SQLite"),1)
+            self.assertIn("Test with npm",ctx.task_state["instructions"])
+            with (patch("backend.services.orchestrator.router.ProviderRouter.health_check_all",return_value=[]),
+                  patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+                  patch("backend.services.orchestrator.router.ProviderRouter.complete_with_fallback") as complete):
+                result=await _plan_chat_request(req,self.db,1,ctx,strategy)
+                self.assertIn("budget",result.content)
+                complete.assert_not_called()
+
+    def test_snapshot_requires_explicit_scope_and_consent(self):
+        from backend.services.orchestrator.economy import narrow_read, snapshot_target
+        task = {"read_only": True, "task":"Read only sample.csv and calculate the total."}
+        prompt = "@codex " + task["task"]
+        self.assertEqual(snapshot_target(prompt, task, "direct-mention", True), "sample.csv")
+        self.assertIsNone(snapshot_target(prompt, task, "direct-mention", False))
+        self.assertIsNone(snapshot_target("Go ahead", task, "local-dispatch", True))
+        self.assertIsNone(snapshot_target(task["task"], task, "sol", True))
+        self.assertEqual(narrow_read("Summarize src/doc.md."), "src/doc.md")
+        for text in ("Read only ../a.csv", "Read only .env", "Read only a.csv and b.csv",
+                     "Read only secret.txt", "Read only a.js then deploy", "Read only a.js and review it",
+                     "Read only C:/a.txt", "Read only a.md and run tests", "Explain /tmp/a.py",
+                     "Read only a.md and use my MCP", "Read only a.js. Use independent agents."):
+            self.assertIsNone(narrow_read(text),text)
+        edit = {"task_id":"single-edit","owns_files":["a.js"],"task":"Fix a.js. Change only a.js."}
+        self.assertEqual(snapshot_target(edit["task"], edit, "local-dispatch", True),"a.js")
+        edit["task"] += " Do not share the contents."
+        self.assertIsNone(snapshot_target(edit["task"], edit, "local-dispatch", True))
+
+    def test_snapshot_rejects_links_binary_large_and_sensitive_inputs(self):
+        import os
+        from backend.services.orchestrator.economy import snapshot
+        p = self.root/"input.txt"
+        for content in (b"",b"x"*4097,b"credentials=test",b"api_key=test",b"a\0b",b"\xff"):
+            p.write_bytes(content)
+            self.assertIsNone(snapshot(self.root,p.name))
+        p.write_bytes(b"a"*4096)
+        self.assertEqual(json.loads(snapshot(self.root,p.name))["text"], "a"*4096)
+        self.assertIsNone(snapshot(self.root,"../input.txt"))
+        self.assertIsNone(snapshot(self.root,"C:/input.txt"))
+        os.link(p,self.root/"second.txt")
+        self.assertIsNone(snapshot(self.root,p.name))
+        self.assertIsNone(snapshot(self.root,"second.txt"))
+
+    async def test_auto_dispatch_without_planner_calls(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root))
+        ctx.task_state.update(policy=Policy(isolated=True), project_planner=True)
+        with (patch.object(engine.router, "health_check_all", return_value=[
+                  ProviderHealth(slug + "-cli", ProviderHealthStatus.HEALTHY) for slug in ("codex", "gemini")]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback") as complete):
+            for text, strategy, count in [
+                ("Create a simple offline game with keyboard controls.", "single", 1),
+                ("Build two independent modules.\n- sum.js: Total the confirmed items for each user.\n"
+                 "- days.js: Count distinct dates in a list of UTC timestamps.", "team", 3),
+            ]:
+                ctx.user_message = text
+                plan = await engine.run(self.db, 1, ctx, preferred_provider_key="codex-cli")
+                self.assertEqual(plan.to_metadata_dict()["auto_decision"]["strategy"], strategy)
+                self.assertEqual(len(plan.divisions), count)
+            complete.assert_not_called()
+
+    async def test_single_read_no_planner_and_unchanged_team_contract(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root), "Read only data.csv and count paid orders.")
+        ctx.task_state.update(policy=Policy(budget=500))
+        with (patch.object(engine.router, "health_check_all",return_value=[
+                  ProviderHealth("codex-cli",ProviderHealthStatus.HEALTHY)]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback") as complete):
+            plan = await engine.run(self.db,1,ctx)
+            self.assertEqual(plan.model, "local-dispatch")
+            self.assertTrue(plan.divisions[0].read_only)
+            self.assertEqual(plan.divisions[0].reads_files,["data.csv"])
+            for mode in ["team","plan"]:
+                other = await engine.run(self.db,1,ctx,mode=mode)
+                self.assertIn("budget",other.content)
+                self.assertFalse(other.divisions)
+            complete.assert_not_called()
+
+    async def test_snapshot_is_ephemeral_preserves_context_and_detects_changed_input(self):
+        p = self.root/"input.csv"
+        p.write_text("sku\nSNAP36\n")
+        request = "Read only input.csv and count rows."
+        ctx = SharedContext(1, str(self.root), request)
+        ctx.append_history("user","Preserve headers")
+        ctx.task_state.update(policy=Policy(inline_small_files=True),instructions="REF-473")
+        d = TaskDivision("Codex","codex",request,read_only=True,effort="small")
+        meta = OrchestratorPlan("Read",model="local-dispatch",divisions=[d]).to_metadata_dict()
+        await enqueue_plan(self.db,1,71,meta,ctx)
+        self.assertGreater(meta["estimated_total"],59000)
+        async def worker(prompt,*args,**kwargs):
+            self.assertTrue(kwargs["read_only"])
+            for text in ("SNAP36","Preserve headers","REF-473",request):
+                self.assertEqual(prompt.count(text),1)
+            p.write_text("a changed file")
+            return CompletionResult('{"status":"done","summary":"one"}',"sol","codex-cli")
+        with patch.object(WORKERS["codex"],"run_task",side_effect=worker):
+            await run_next(self.db)
+        row = await (await self.db.execute("SELECT payload,status FROM task_queue")).fetchone()
+        self.assertNotIn("SNAP36",row["payload"])
+        self.assertEqual(row["status"],"failed")
+        self.assertIn("changed during",row["payload"])
+
+    def test_token_routing_compares_similar_work_and_prioritizes_reliability(self):
+        from backend.services.orchestrator.policy import preference
+        agents={"codex":["sol"],"gemini":["carbon"]}
+        stats={("testing","small",True,"codex","sol"):[6,6,[60]*6],
+               ("testing","small",True,"gemini","carbon"):[3,3,[28,29,900]],
+               ("testing","small",False,"codex","sol"):[3,3,[1,1,1]]}
+        d=TaskDivision("","auto","Read data",role="testing",effort="small",read_only=True)
+        pick, reason=preference(d,Policy(),stats,agents)
+        self.assertEqual(pick.model,"carbon")
+        self.assertIn("29 tokens",reason)
+        stats["testing","small",True,"gemini","carbon"][0]=4
+        self.assertEqual(preference(d,Policy(),stats,agents)[0].model,"sol")
+        d.priority="critical"
+        self.assertIsNone(preference(d,Policy(),stats,agents)[0])
