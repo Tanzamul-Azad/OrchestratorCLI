@@ -137,7 +137,7 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>Run independent single-file edits in parallel copies.</label>
-            <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Changes to one existing file can be applied after a successful report. Leave this off for tasks that need a full build.</p>
+            <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>
           </>}
         </div>
         <footer className="flex items-center justify-end gap-4 border-t border-zinc-500/20 px-6 py-4">

@@ -50,7 +50,8 @@ The backend validates task dependencies, assigns a signed-in worker, and starts 
   testing to verify behavior, and review for independent approval. Include only meaningful stages.
 - Give each task a unique lowercase task_id. depends_on references task IDs, never provider names.
   Give independent read-only tasks to different available workers in parallel_group 0.
-  Respect explicit worker requests. Writes run exclusively within a project. Dependencies express
+  Respect explicit worker requests. Independent writers can share a group if inputs and outputs
+  do not overlap. The backend serializes any writes that cannot be isolated. Dependencies express
   artifacts and decisions each later step needs. Limit plans to 11 tasks. Team mode and multi-task
   plans get an automatic leader-review after all tasks. Do not duplicate that final synthesis.
 - Mark priority critical only for high-impact or high-risk work. Break large work into bounded assignments.
@@ -60,6 +61,9 @@ The backend validates task dependencies, assigns a signed-in worker, and starts 
   are signed in. For critical implementation include a dependent review or test with independent_review=true.
 - Name files only when reasonably known. List workspace-relative write paths in owns_files, and list inputs
   in reads_files. Two tasks cannot own the same file. A review can test and report defects without changing owned files.
+- Writing a test suite is a normal testing assignment: set independent_review=false and read_only=false,
+  own only the new test file, and list files under test in reads_files. Reserve independent_review=true for
+  a separate read-only verification with owns_files=[] and depends_on pointing at the work being checked.
 - Set read_only=true for assignments that must not edit the workspace. When the user requests read-only work,
   set it on every assignment and leave all owns_files lists empty.
 - For greetings, ordinary questions, and requests for plans only, return no_delegation=true and no divisions.
@@ -78,6 +82,7 @@ Return a single JSON object with no Markdown fence:
       "priority": "critical",
       "effort": "small",
       "task": "An actionable assignment",
+      "parallel_group": 0,
       "depends_on": [],
       "owns_files": [],
       "reads_files": [],

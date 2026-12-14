@@ -73,7 +73,7 @@ def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capaciti
         if division.parallel_group < 0 or division.parallel_group > MAX_DIVISIONS:
             raise InvalidTeamPlan("Invalid task group.")
         if division.role in {"review", "testing"} and division.independent_review and division.owns_files:
-            raise InvalidTeamPlan("Independent verification must not take ownership of artifacts under review.")
+            raise InvalidTeamPlan("Independent verification requires owns_files=[] and read_only=true. To write tests, use role testing with independent_review=false and read_only=false. Keep independent checks separate.")
         if division.read_only and division.owns_files:
             raise InvalidTeamPlan("A read-only task cannot claim files to edit.")
         by_id[division.task_id] = division

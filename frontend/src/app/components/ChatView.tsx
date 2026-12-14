@@ -56,6 +56,8 @@ export type Division = {
     finished_at?: string;
     reported_tokens?: number | null;
     actions?: { command_count: number; read_commands: number; failed_commands: number; patch_count: number; checks: {command: string; exit_code: number | null}[] };
+    prompt_chars?: number | null;
+    routed_from?: string | null;
     file_check?: { changed_owned: string[]; other_metadata_changes: number };
     status: "running" | "done" | "failed" | "quota";
     model?: string;
@@ -274,6 +276,8 @@ function DivisionsPanel({
                         <div key={index} className="mt-1">
                           <p>
                             {WORKER_NAMES[attempt.agent] ?? attempt.agent} · {attempt.model || "CLI default"} · {attempt.status === "quota" ? "quota reached" : attempt.status}
+                            {attempt.routed_from && " · Routed from " + (WORKER_NAMES[attempt.routed_from] ?? attempt.routed_from)}
+                            {attempt.prompt_chars ? " · " + attempt.prompt_chars.toLocaleString() + " prompt characters" : ""}
                             {attempt.effort ? " · Effort " + attempt.effort : ""}
                             {attempt.account && " · " + attempt.account}
                             {attempt.auth_source === "chatgpt" ? " · ChatGPT sign-in verified" : ""}
@@ -532,9 +536,9 @@ const MessageBubble = memo(function MessageBubble({
 
       <div className="mt-3 space-y-2.5">
         {m.thinking && m.thinking.length > 0 && m.plan_quality === "degraded" && <ThinkingPanel items={m.thinking} />}
+        {(m.divisions?.some(d => d.execution_id) || !!m.rejected_planners?.length) && <RunLedger message={m}/>}
         {m.divisions && m.divisions.length > 0 && (
           <>
-          {m.divisions.some(d => d.execution_id) && <RunLedger message={m}/>}
           <DivisionsPanel
             divs={m.divisions}
             enabledAgentIds={enabledAgentIds}

@@ -118,6 +118,58 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(set(dirs)),2)
         self.assertFalse(any(d.exists() for d in dirs))
 
+    async def test_empty_report_discards_staged_write_and_routes_once_with_receipts(self):
+        ds = [TaskDivision(name, name, "Create " + target, task_id=name, owns_files=[target])
+              for name, target in [("gemini", "ui.js"), ("codex", "logic.js")]]
+        await self.db.execute("UPDATE providers SET is_enabled=0 WHERE name='claude'")
+        await self.queue(ds, Policy(isolated=True))
+        async def incomplete(prompt, directory, *args, **kwargs):
+            (Path(directory) / "ui.js").write_text("unfinished")
+            return CompletionResult("", "carbon", "gemini-cli", raw={"reported_tokens": 71})
+        async def recover(prompt, directory, *args, **kwargs):
+            self.assertEqual((Path(directory) / "ui.js").read_bytes(), b"")
+            self.assertIn("GT-33", prompt)
+            (Path(directory) / "ui.js").write_text("verified")
+            return CompletionResult('{"status":"done","summary":"verified"}', "sol", "codex-cli",
+                                    raw={"reported_tokens": 27})
+        with (patch.object(WORKERS["gemini"], "run_task", side_effect=incomplete),
+              patch.object(WORKERS["codex"], "run_task", side_effect=recover),
+              patch("backend.services.orchestrator.workflow._verified_worker", return_value=True)):
+            self.assertTrue(await run_next(self.db))
+            self.assertFalse((self.root / "ui.js").exists())
+            self.assertTrue(await run_next(self.db))
+        attempts = (await session_runs(self.db, 1))[0]["attempts"]
+        self.assertEqual([a["reported_tokens"] for a in attempts], [71, 27], attempts[1].get("reason"))
+        self.assertEqual(attempts[1]["routed_from"], "gemini")
+        self.assertGreater(attempts[1]["prompt_chars"], 0)
+        self.assertEqual((self.root / "ui.js").read_text(), "verified")
+
+    def test_review_measures_mixed_newlines_without_sending_source(self):
+        from backend.services.orchestrator.workflow import _artifact_evidence
+        (self.root / "index.html").write_bytes(b"one\r\n\ntwo\nend")
+        parent = {"data": {"division": {"owns_files": ["index.html"]}}}
+        row, = _artifact_evidence(self.root, [parent], "Check line count")
+        self.assertEqual(row["lines"], 4)
+        self.assertNotIn("one", json.dumps(row))
+
+    def test_create_without_clobbering_a_concurrent_file(self):
+        for race in (False, True):
+            name = f"new-{race}.js"
+            with tempfile.TemporaryDirectory() as folder:
+                stage = StagedEdit(self.root, folder, {"owns_files": [name]})
+                self.assertEqual((Path(folder) / name).read_bytes(), b"")
+                self.assertFalse((self.root / name).exists())
+                with self.assertRaises(ValueError):
+                    stage.publish()
+                (Path(folder) / name).write_text("worker")
+                if race:
+                    (self.root / name).write_text("user")
+                    with self.assertRaises(FileExistsError):
+                        stage.publish()
+                else:
+                    self.assertTrue(stage.publish())
+            self.assertEqual((self.root / name).read_text(), "user" if race else "worker")
+
     def test_conflict_leaves_local_file_intact(self):
         (self.root/"a.js").write_text("first")
         d={"owns_files":["a.js"]}

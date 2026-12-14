@@ -671,7 +671,10 @@ async def _persist_assistant_message(
         if prow:
             orch_provider_id = int(prow["id"])
 
-    tokens_used = max(0, plan.tokens_used)
+    # Persist the whole planning chain, including validator-rejected calls.
+    tokens_used = max(0, plan.tokens_used) + sum(
+        max(0, p.get("reported_tokens") or 0) for p in metadata.get("rejected_planners", [])
+    )
     now = utc_now().isoformat()
 
     if execution_context is not None and getattr(plan, "model", None) != "local-router":

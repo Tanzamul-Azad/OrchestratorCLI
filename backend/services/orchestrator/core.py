@@ -612,10 +612,8 @@ class OrchestratorEngine:
                                 candidates = alternatives
                 else:
                     plan = offline_plan(ctx, plan_error)
-                    plan.provider_id = result.provider_id
-                    plan.tokens_used = result.tokens_used
+                    # Every call is already represented by a rejected receipt.
                     plan.metadata["rejected_planners"] = rejected_planners
-                    plan.metadata["reported_tokens"] = (result.raw or {}).get("reported_tokens")
                     plan.metadata.update(plan_quality="degraded", plan_quality_reason="invalid plan")
                     return plan
 

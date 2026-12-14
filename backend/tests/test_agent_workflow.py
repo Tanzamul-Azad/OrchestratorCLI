@@ -57,6 +57,56 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(reply.divisions)
             self.assertIn("Connect claude", reply.content)
 
+    def test_handoff_keeps_conclusions_and_bounds_repeated_evidence(self):
+        from backend.services.orchestrator.workflow import _handoff_outputs
+        parents = [{"division_id": str(i), "data": {"output": str(i) + "a"*8000 + "FAIL"}}
+                   for i in range(10)]
+        past = [{"execution_id": "prior", "output": "earlier"}, {"execution_id": "same", "output": "seen"}]
+        reports = _handoff_outputs(parents, past * 2, [{"role": "assistant", "content": "seen"}])
+        self.assertEqual(len(reports), 11)
+        self.assertTrue(all(r["output"].endswith("FAIL") for r in reports[:10]))
+        self.assertEqual(sum(len(r["output"]) for r in reports[:10]), 10000)
+        self.assertEqual(reports[-1]["output"], "earlier")
+
+    async def test_history_precedes_this_message_even_if_a_sibling_finished(self):
+        for mid in [4, 5, 6]:
+            await self.db.execute("INSERT INTO task_queue(session_id,division_id,agent_slug,status,payload) "
+                                  "VALUES(1,?,'codex','done',?)",
+                                  (f"workflow:{mid}:0", json.dumps({"message_id":mid,"division":{}})))
+        rows = await session_runs(self.db, 1, completed_only=True, before_message_id=5)
+        self.assertEqual([r["message_id"] for r in rows], [4])
+
+    async def test_route_busy_unpinned_tasks_and_protect_manual_assignments(self):
+        from backend.services.orchestrator.workflow import _assignment
+        d = {"role":"testing", "read_only":True}
+        job = {"agent_slug":"codex", "data":{"division":d, "workspace":str(self.workspace)}}
+        caps = {"codex":Capacity(1), "gemini":Capacity(1)}
+        async def choose():
+            return (await _assignment(job, [], [], caps, {1:job}))[0]
+        with patch("backend.services.orchestrator.workflow._verified_worker", new_callable=AsyncMock) as check:
+            check.return_value = True
+            self.assertEqual(await choose(), "gemini")
+            d["route"] = {"agent":"codex"}
+            self.assertEqual(await choose(), "codex")
+            d.pop("route")
+            check.side_effect = OSError()
+            self.assertEqual(await choose(), "codex")
+            d["read_only"] = False
+            check.side_effect = None
+            self.assertEqual(await choose(), "codex")
+
+    async def test_review_avoids_actual_author_after_failover(self):
+        from backend.services.orchestrator.workflow import _assignment
+        d = {"role":"review", "read_only":True, "task_id":"leader-review"}
+        job = {"agent_slug":"codex", "data":{"division":d}}
+        parent = {"agent_slug":"codex", "data":{"division":{}}}
+        caps = {"codex":Capacity(1), "gemini":Capacity(1)}
+        with patch("backend.services.orchestrator.workflow._verified_worker", return_value=True):
+            self.assertEqual(await _assignment(job, [parent], [], caps), ("gemini", None))
+            d["independent_review"] = True
+            job["data"]["approved"] = {"profile":"other"}
+            self.assertEqual(await _assignment(job, [parent], [], caps), (None, None))
+
     def test_accept_only_unambiguous_trailing_worker_report(self):
         from backend.services.orchestrator.workflow import _parse_report
         done = '{"status":"done","summary":"NET=5093"}'
@@ -283,6 +333,29 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Prerequisite failed", second["error"])
         self.assertIsNone(second["started_at"])
 
+
+    async def test_planner_reports_test_write_conflict_without_double_billing(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.orchestrator.router import RoutingDecision
+        from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.workspace), "Build a game and write tests")
+        bad = json.dumps({"divisions": [{"role": "testing", "task": "Write tests", "short": "codex",
+                                         "owns_files": ["game.test.js"], "independent_review": True}]})
+        with (patch.object(engine.router, "health_check_all", return_value=[
+                  ProviderHealth("codex-cli", ProviderHealthStatus.HEALTHY)]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback", return_value=(
+                  CompletionResult(bad, "sol", "codex-cli", tokens_used=200, raw={"reported_tokens": 200}),
+                  RoutingDecision("codex-cli", "sol", "test"),
+              )) as complete):
+            plan = await engine.run(self.db, 1, ctx, mode="team")
+        self.assertFalse(plan.divisions)
+        self.assertEqual(complete.await_count, 2)
+        self.assertIn("independent_review=false", complete.await_args.args[1][-1].content)
+        self.assertEqual(sum(p["reported_tokens"] for p in plan.metadata["rejected_planners"]), 400)
+        self.assertIsNone(plan.metadata.get("reported_tokens"))
+        self.assertIsNone(plan.provider_id)
 
     async def test_plan_only_skips_workspace_dispatch_and_keeps_guidance(self):
         from backend.services.orchestrator.core import OrchestratorEngine

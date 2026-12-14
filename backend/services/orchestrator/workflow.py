@@ -53,7 +53,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
             if isolated.eligible(entry):
                 try:
                     for name in entry["owns_files"] + entry.get("reads_files", []):
-                        isolated.checked(Path(workspace).resolve(), name)
+                        isolated.checked(Path(workspace).resolve(), name, allow_new=name in entry["owns_files"])
                 except (OSError, ValueError, RuntimeError):
                     continue
                 candidates.append(entry)
@@ -111,13 +111,16 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
     )
 
 
-async def session_runs(db, session_id, workspace=None, *, completed_only=False, limit=None):
+async def session_runs(db, session_id, workspace=None, *, completed_only=False, limit=None, before_message_id=None):
     sql = """SELECT division_id, agent_slug, status, payload FROM task_queue
              WHERE session_id = ? AND division_id LIKE 'workflow:%'"""
     params: list[Any] = [session_id]
     if workspace is not None:
         sql += " AND json_extract(payload, '$.workspace') = ?"
         params.append(workspace)
+    if before_message_id is not None:
+        sql += " AND json_extract(payload, '$.message_id') < ?"
+        params.append(before_message_id)
     if completed_only:
         sql += " AND status = 'done'"
     sql += " ORDER BY id DESC"
@@ -132,7 +135,7 @@ async def session_runs(db, session_id, workspace=None, *, completed_only=False, 
         attempts = [
             {key: attempt.get(key) for key in (
                 "agent", "model", "effort", "status", "started_at", "finished_at", "reason",
-                "auth_source", "cli_usage", "reported_tokens", "activity", "actions", "file_check", "account", "profile",
+                "auth_source", "cli_usage", "reported_tokens", "activity", "actions", "file_check", "prompt_chars", "routed_from", "account", "profile",
             )}
             for attempt in payload.get("attempts", [])
         ]
@@ -223,19 +226,19 @@ async def _verified_worker(slug):
     return status.status == ProviderHealthStatus.HEALTHY
 
 
-async def _assignment(job, parents, batch, capacities):
+async def _assignment(job, parents, batch, capacities, active=None):
     data = job["data"]
     division = data["division"]
     current = job["agent_slug"]
-    if data.get("approved") and current in capacities:
-        return current, None
     attempts = data.get("attempts", [])
     avoid = set()
     if division.get("independent_review"):
         for parent in parents:
             avoid.add(parent["agent_slug"])
             avoid.update(attempt["agent"] for attempt in parent["data"].get("attempts", []))
-    retries = {attempt["agent"] for attempt in attempts if attempt.get("retry_read_only")}
+    if data.get("approved"):
+        return (current if current in capacities and current not in avoid else None), None
+    retries = {attempt["agent"] for attempt in attempts if attempt.get("retry_read_only") or attempt.get("retry_isolated")}
     options = [slug for slug in capacities if slug in WORKERS and slug not in avoid]
     if not data.get("auto_failover", True):
         options = [slug for slug in options if slug == current]
@@ -247,7 +250,20 @@ async def _assignment(job, parents, batch, capacities):
         and candidate["data"]["division"].get("independent_review")
         and _task_key(job) in candidate["data"]["division"].get("depends_on", [])
     }
-    ranked.sort(key=lambda slug: (slug in attempted, slug != current, slug in reserved_reviewers))
+    # Preserve requested roles and manual selections. Only distribute unpinned work.
+    flexible = (not division.get("route") and not data.get("direct")
+                and division.get("priority") != "critical" and not attempts)
+    authors = set()
+    if flexible and division.get("task_id") == "leader-review":
+        authors = {p["agent_slug"] for p in parents if not p["data"]["division"].get("read_only")}
+
+    def busy(slug):
+        return bool(active and any(_conflicts(job, slug, other) for other in active.values()))
+
+    ranked.sort(key=lambda slug: (
+        slug in attempted, flexible and busy(slug), slug in authors,
+        flexible and slug in reserved_reviewers, slug != current,
+    ))
     ready = []
     waiting = []
     for slug in ranked:
@@ -259,9 +275,15 @@ async def _assignment(job, parents, batch, capacities):
             if cap.retry_at and cap.retry_at > time.time():
                 waiting.append(cap.retry_at)
             continue
-        if slug == current or await _verified_worker(slug):
-            ready.append(slug)
-            break
+        if slug != current:
+            try:
+                if not await asyncio.wait_for(_verified_worker(slug), timeout=8):
+                    continue
+            except Exception:
+                logger.warning("Worker health check failed for %s", slug)
+                continue
+        ready.append(slug)
+        break
     return (ready[0] if ready else None), min(waiting, default=None)
 
 
@@ -310,11 +332,43 @@ def _artifact_evidence(workspace, parents, request):
                 if len(body) > 65536:
                     continue
                 row.update(measured=True, bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+                if isolated.SOURCE.fullmatch(name) and b"\x00" not in body:
+                    row["lines"] = len(body.splitlines())
                 if body and len(body) <= 128 and body in request.encode():
                     row["exact_text_from_request"] = body.decode("utf-8")
             except (OSError, ValueError, RuntimeError):
                 continue
     return evidence
+
+
+def _handoff_outputs(parents, past, history):
+    """Bound evidence per dispatch. Keep the conclusions at the end of long reports."""
+    seen = {m["content"] for m in history if m["role"] == "assistant"}
+    outputs = []
+
+    def collect(pairs, budget):
+        unique = {}
+        for key, body in pairs:
+            if body and body not in seen:
+                seen.add(body)
+                unique[key] = body
+        # Short reports release their unused allowance to the longer ones.
+        limits = {}
+        for i, (key, body) in enumerate(sorted(unique.items(), key=lambda item: len(item[1]))):
+            size = min(len(body), 5000, budget // (len(unique) - i))
+            budget -= size
+            limits[key] = size
+        for key, body in unique.items():
+            size = limits[key]
+            if len(body) > size:
+                cut = "\n[excerpt; middle omitted]\n"
+                left = (size - len(cut)) // 2
+                body = body[:left] + cut + body[-(size - len(cut) - left):]
+            outputs.append({"run": key, "output": body})
+
+    collect(((p["division_id"], p["data"].get("output")) for p in parents), 10000)
+    collect(((r["execution_id"], r["output"]) for r in reversed(past)), 3000 if parents else 6000)
+    return outputs
 
 
 async def _run_job(db, job, parents, on_activity):
@@ -332,16 +386,8 @@ async def _run_job(db, job, parents, on_activity):
         if await cursor.fetchone() is None:
             raise RuntimeError(f"{job['agent_slug']} is disabled in Settings.")
     past = await session_runs(
-        db, job["session_id"], workspace, completed_only=True, limit=5
+        db, job["session_id"], workspace, completed_only=True, limit=5, before_message_id=data["message_id"]
     )
-    relevant = {parent["division_id"]: parent["data"].get("output", "") for parent in parents}
-    for run in past:
-        if run["execution_id"] in relevant:
-            continue
-        if run["output"] and run["output"] not in relevant.values() and not any(
-            msg["role"] == "assistant" and msg["content"] == run["output"] for msg in data["history"]
-        ):
-            relevant.setdefault(run["execution_id"], run["output"])
     division = data["division"]
     measurements = []
     if parents and division.get("role") in {"testing", "review"}:
@@ -361,13 +407,12 @@ async def _run_job(db, job, parents, on_activity):
         "original_request": data.get("request") if data.get("request") != division["task"]
             and not data.get("direct") else None,
         "team_plan": [
-            {**step, "task": step["task"][:350]} if step.get("task") else step
+            ({**step, "task": step.get("task", "")[:350]} if division.get("role") == "review"
+             else {"task_id": step.get("task_id"), "short": step.get("short")})
             for step in data.get("plan", []) if step.get("task_id") != division.get("task_id")
         ],
         "conversation": data["history"],
-        "prerequisite_and_recent_session_outputs": [
-            {"run": key, "output": output[:5000]} for key, output in relevant.items() if output
-        ],
+        "prerequisite_and_recent_session_outputs": _handoff_outputs(parents, past, data["history"]),
         "files_to_edit": division.get("owns_files", []),
         "files_to_read": division.get("reads_files", []),
         "acceptance_checks": division.get("acceptance", []),
@@ -395,7 +440,7 @@ async def _run_job(db, job, parents, on_activity):
     if division.get("independent_review"):
         rules.append("Independently inspect and test the prior work.")
     if measurements:
-        rules.append("Use backend_file_measurements for exact byte checks when sufficient.")
+        rules.append("Use backend_file_measurements for exact size and line counts. Trust them over worker estimates.")
     if context.get("prior_interrupted_attempts"):
         rules.append("You replace the interrupted worker. Inspect current files and complete only remaining work.")
     rules.append('Return only JSON {"status":"done","summary":"changes, checks and blockers"}. '
@@ -447,6 +492,9 @@ async def _run_job(db, job, parents, on_activity):
         with tempfile.TemporaryDirectory(prefix="orchestrator-stage-") as folder:
             stage = await asyncio.to_thread(isolated.StagedEdit, workspace, folder, division)
             prompt += "\nThis is a disposable copy with declared inputs only. Only the owned file can be applied."
+            if stage.originals[stage.target] is None:
+                prompt += (" The target is a new, empty placeholder. Fill it in place in one edit. "
+                           "No discovery needed. Leave integration checks to the testing stage if assigned.")
             on_activity("Working in an isolated copy")
             result = await invoke(folder)
             try:
@@ -455,8 +503,11 @@ async def _run_job(db, job, parents, on_activity):
                 completed = False
             if completed:
                 try:
-                    await asyncio.to_thread(stage.publish)
-                    on_activity("Applied checked file")
+                    changed = await asyncio.to_thread(stage.publish)
+                    on_activity("Applied checked file" if changed else "Checked file unchanged")
+                    result.raw = dict(result.raw or {}, file_check={
+                        "changed_owned": [stage.target] if changed else [], "other_metadata_changes": 0,
+                    })
                 except (OSError, ValueError) as exc:
                     result.content = json.dumps({"status": "blocked", "summary": f"Could not apply file. {exc}"})
     else:
@@ -474,6 +525,7 @@ async def _run_job(db, job, parents, on_activity):
             owned = set(division["owns_files"])
             result.raw["file_check"] = {"changed_owned": sorted(changed & owned),
                                         "other_metadata_changes": len(changed - owned)}
+    result.raw = dict(result.raw or {}, prompt_chars=len(prompt))
     return result
 
 
@@ -489,6 +541,8 @@ def _parse_report(content):
             content = body.strip()
     # Some CLIs put a calculation before the final report. Accept one isolated
     # trailing object only, never an embedded example or conflicting reports.
+    if not content:
+        raise ValueError("The worker returned no final response.")
     if not content.startswith("{"):
         prose, separator, tail = content.partition("\n{")
         if separator and not any(c in prose for c in "{}[]"):
@@ -513,6 +567,8 @@ async def _run_attempt(db, job, parents, slug, active=None):
         "agent": slug, "model": _selected_model(data, slug) or "CLI default",
         "started_at": now, "status": "running", "effort": _selected_effort(data, slug),
     }
+    if slug != job["agent_slug"]:
+        attempt["routed_from"] = job["agent_slug"]
     if not await _update(
         db, job, "queued", "running", agent=slug, attempts=[*attempts, attempt],
         started_at=data.get("started_at") or now, wait_until=None, wait_reason=None,
@@ -556,7 +612,7 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
         with accounts.for_request(slug, choice):
             result = await _run_job(db, job, parents, record_activity)
         observe_worker_capacity(slug, result.raw)
-        for key in ("actions", "file_check"):
+        for key in ("actions", "file_check", "prompt_chars"):
             if (result.raw or {}).get(key) is not None:
                 attempt[key] = result.raw[key]
         attempt["model"] = result.model
@@ -613,8 +669,10 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
     except Exception as exc:
         changes["error"] = str(exc)[:500]
     attempt.update(status=status, reason=changes.get("error"), finished_at=utc_now().isoformat())
-    if invalid_response and data["division"].get("read_only") and data.get("auto_failover", True) and len(attempts) < 2:
-        attempt["retry_read_only"] = True
+    discarded = data["division"].get("isolated") and not data.get("direct") and not choice
+    if (invalid_response and (data["division"].get("read_only") or discarded)
+            and data.get("auto_failover", True) and len(attempts) < 2):
+        attempt["retry_isolated" if discarded else "retry_read_only"] = True
         await _update(db, job, "running", "queued", approved=None, attempts=[*attempts, attempt], error=None,
                       wait_reason="The worker returned no usable result. Trying another eligible worker.")
         return
@@ -718,7 +776,7 @@ async def run_next(db, active=None):
             if approval:
                 await _update(db, job, "queued", "queued", approval=approval, wait_reason="Waiting for account approval.")
                 return True
-        slug, wait_until = await _assignment(job, parents, batch, capacities)
+        slug, wait_until = await _assignment(job, parents, batch, capacities, active)
         if slug:
             if active and any(_conflicts(job, slug, running) for running in active.values()):
                 continue

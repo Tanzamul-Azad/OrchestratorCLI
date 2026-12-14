@@ -40,7 +40,8 @@ test("Codex counts cached input once and keeps retry totals separate", () => {
   assert.ok(html().includes((92137).toLocaleString()));
   attempts.unshift({status: "quota", agent: "claude"});
   assert.match(html(), /Only stages/);
-  assert.doesNotMatch(html(), /new input/);
+  assert.match(html(), /Breakdown for reported stages only/);
+  assert.ok(html().includes((81822).toLocaleString() + " cached input"));
   attempts[0] = {...attempt(40, 30, 5), agent: "claude"};
   assert.doesNotMatch(html(), /new input/);
 });
@@ -63,4 +64,14 @@ test("An inconsistent Antigravity cache counter cannot increase the total", () =
   assert.ok(html.includes((11331).toLocaleString() + " reported tokens"));
   assert.match(html, /more cache reads/);
   assert.doesNotMatch(html, /new input/);
+});
+
+test("A rejected planning chain counts each CLI receipt once, including older sessions", () => {
+  const message = {
+    provider_id: "codex-cli", reported_tokens: 18337, plan_quality: "degraded", plan_quality_reason: "invalid plan",
+    rejected_planners: [18282, 18337].map(reported_tokens => ({provider_id: "codex-cli", reported_tokens})),
+  };
+  const html = renderToStaticMarkup(React.createElement(RunLedger, {message}));
+  assert.match(html, /Needs attention/);
+  assert.ok(html.includes((36619).toLocaleString() + " reported tokens"));
 });

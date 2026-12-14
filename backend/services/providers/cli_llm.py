@@ -809,7 +809,11 @@ class CLISubscriptionProvider(LLMProvider):
         except (ValueError, TypeError, KeyError):
             raise ProviderResponseError(f"{self.display_name} did not return a valid JSON result.") from None
         if not isinstance(content, str) or not content.strip():
-            raise ProviderResponseError(f"{self.display_name} returned no final response.")
+            if not worker:
+                raise ProviderResponseError(f"{self.display_name} returned no final response.")
+            # Keep any CLI usage receipt. Workflow validation rejects empty worker reports
+            # before publishing edits, and can then retry a discarded isolated copy.
+            content = ""
 
         return CompletionResult(
             content=content.strip(),

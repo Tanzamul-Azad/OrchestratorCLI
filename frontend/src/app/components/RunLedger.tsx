@@ -19,7 +19,9 @@ export function stagesFor(m: Msg): Stage[] {
     label: "Plan retry", provider: p.provider_id, status: "rejected", tokens: p.reported_tokens,
     usage: p.cli_usage,
   }));
-  if (m.provider_id || m.reported_tokens != null) rows.push({
+  // Older failed plans also copied the last rejection to the top-level receipt.
+  const rejectedOnly = m.plan_quality === "degraded" && m.plan_quality_reason === "invalid plan" && rows.length > 0;
+  if (!rejectedOnly && (m.provider_id || m.reported_tokens != null)) rows.push({
     label: "Plan", provider: m.provider_id, account: m.account, usage: m.cli_usage,
     tokens: m.reported_tokens, status: m.plan_quality === "degraded" ? "failed" : "done",
   });
@@ -51,13 +53,14 @@ export function RunLedger({message}: {message: Msg}) {
   const budget = Math.max(0,...(message.divisions ?? []).map(d=>d.budget ?? 0));
   const estimate = (message.divisions ?? []).reduce((n,d)=>n+(d.estimate??0),message.reported_tokens??0);
   const partial = rows.some(row => row.tokens == null);
-  const parts = rows.map(usageParts);
+  const parts = rows.filter(row => row.tokens != null).map(usageParts);
   const breakdown = total > 0 && parts.every(Boolean) ?
     [0, 1, 2].map(i => parts.reduce((sum, entry) => sum + entry![i], 0)) : null;
   const cacheWrites = rows.reduce((sum, row) => sum + (row.usage?.cache_creation_input_tokens ?? 0), 0);
   const active = rows.filter(r => r.status === "running").length;
   const paused = rows.filter(r => r.status === "waiting").length;
-  const failed = message.divisions?.some(d => d.status === "failed");
+  const failed = message.divisions?.some(d => d.status === "failed") ||
+    (!message.divisions?.length && message.plan_quality === "degraded");
   const settled = message.divisions?.every(d => d.status === "done");
   const status = active ? active + " running" : paused ? "Waiting" : failed ? "Needs attention" : settled ? "Complete" : "Queued";
   return <details className="group rounded-lg border border-zinc-200 dark:border-zinc-800">
@@ -73,6 +76,7 @@ export function RunLedger({message}: {message: Msg}) {
         {total>budget && <p className="text-amber-600">Usage exceeded the estimate limit during a call. Further assignments require approval.</p>}
       </div>}
       {breakdown && <>
+        {partial && <p>Breakdown for reported stages only</p>}
         <div className="flex h-1.5 overflow-hidden rounded-full" aria-hidden>
           {breakdown.map((n,i) => <span key={i} style={{width: n/total*100+"%"}} className={["bg-violet-500","bg-teal-500","bg-amber-500"][i]}/>)}
         </div>
