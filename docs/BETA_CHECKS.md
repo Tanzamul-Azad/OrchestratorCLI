@@ -8,7 +8,26 @@ python -m pytest backend/tests -q
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The release preparation run passed 67 tests.
 
-## 14 December 2026 · First-run checks
+## Windows beta.6 verification on 14 December 2026
+
+The [public download page](https://tanzamul-azad.github.io/OrchestratorCLI/) served the [beta.6 installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.6) without a GitHub login. The 169,458,605-byte download matched the published SHA-256 and the local build.
+
+~~~text
+e42e2dd233b431430904cc218742e5652c44d2fe34fdef95a04ca4fb81816617
+~~~
+
+| Environment | Checks passed |
+| --- | --- |
+| [Fresh Windows Server 2022 runner](https://github.com/Tanzamul-Azad/OrchestratorCLI/actions/runs/49274645568) | Silent per-user installation in a path with spaces, working backend and UI endpoint, no inherited sign-ins, invalid folder rejected, setup without accounts, chat restored after restart |
+| Same runner with global Node and npm off PATH | The app installed private Node.js 26.15.0 and Codex CLI 0.177.4. Both survived restart. Codex correctly required sign-in. Uninstall removed the app registration. |
+| Windows 10 Pro x64, build 19045 | The exact public download upgraded a beta.5 test installation. Setup exited with code 0. The registration, packaged files and running app passed verification. |
+| Installed beta.6 with an existing ChatGPT login | A real Codex planner assigned an addition fix. The worker changed only sum.js and included a reference supplied through saved project instructions alone. A separate Codex review completed. The original test file matched its checksum and an independent run returned PASS sum. |
+
+The planner, worker and review reported 15,572, 61,707 and 15,244 CLI tokens respectively. This is high for a small edit. The counts do not establish provider billing or quota deductions. The three stages used one provider.
+
+The installer is unsigned. First-time OAuth completion, interactive setup prompts, Windows SmartScreen and a clean Windows 11 desktop still need manual verification. The hosted test uses silent installation and local app endpoints.
+
+## Earlier checks on 14 December 2026 · First-run checks
 
 A [fresh hosted Windows run](https://github.com/Tanzamul-Azad/OrchestratorCLI/actions/runs/49272438264) on Windows Server 2022 installed the public beta.5, rejected a missing project folder, completed onboarding without accounts, restored a chat on restart, installed the Codex CLI and uninstalled successfully. This runner already had Node.js. An earlier run failed the combined CLI check and could not identify which condition failed.
 
