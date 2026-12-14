@@ -47,6 +47,8 @@ _TO_BENCH_KEY: Dict[str, str] = {
 }
 
 _TO_DB_SLUG: Dict[str, str] = {
+    "claude-cli": "claude",
+    "antigravity": "gemini",
     "claude-code": "claude",
     "gemini-cli": "gemini",
     "codex-cli": "codex",

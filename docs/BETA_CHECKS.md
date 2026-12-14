@@ -10,6 +10,94 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.10 live checks
+
+Three connected subscription CLIs advertised 34 selections. Each assignment read a local CSV and computed the paid amount less refunds, ignoring void rows. Each input had a different expected result. The project reference was supplied through saved instructions. Checks covered the result, reference, unchanged input, actual worker, selected model and a matching account receipt. An alias can be the requested CLI identifier when the provider does not return a model identifier. CLI counters include cached context and cannot establish subscription charges.
+
+### Routing after a provider limit
+
+**In-flight rejection.** A fresh app profile had no prior quota signal. One Team prompt asked for a Claude testing worker. Codex Sol planned the work (17,540 tokens). Claude Code Haiku returned a real quota rejection without a token count. The queue marked the next attempt running 10 ms later. That interval measures dispatch, not model latency. Antigravity Carbon recovered the task and saved reference, computed PEAR14 NET=2651 (15,124 tokens), and its separate review call confirmed the result (15,547 tokens). The three receipts summed to 48,211 reported tokens in 50.73 seconds. There was no second prompt or account change. This was a read-only task. The reviewer used the same model as the replacement worker, so the check was not independent.
+
+**Known limit.**
+
+The packaged app restored the original chat and the Claude Code quota signal after restart. The user action in this test was to request continuation in Team mode. The new prompt omitted the CSV name, calculation details and saved reference. Claude was still the preferred testing agent. The planner saw limited capacity and chose Codex without another Claude call. Codex computed MAPLE83 NET=2055. Antigravity verified the original file and arithmetic. Account receipts increased by 62,076 reported tokens, matching the planner (16,705), worker (29,862) and reviewer (15,509).
+
+### Real team assignment
+
+The Codex planner requested two parallel read-only tasks. Codex read orders.csv and calculated 3,203 cents. Antigravity read policy.txt and reported a ceiling of 3,700 cents. The two tasks started 86 ms apart. The automatic reviewer started after both finished, combined both results, retained the project reference and returned ALLOW. Files were unchanged.
+
+| Stage | CLI selection | Reported tokens |
+| --- | --- | ---: |
+| Plan | Codex gpt-6.2-sol | 15,689 |
+| Orders | Codex gpt-6.2-sol | 29,790 |
+| Policy | Antigravity gemini-4-carbon-low | 15,077 |
+| Final review | Codex gpt-6.2-sol | 15,320 |
+| Total in 44.06 seconds | 4 calls | 75,876 |
+
+The per-account totals matched the four stage records. Codex reported 60,799 across three calls and Antigravity reported 15,077 for one. This was a two-provider team. The real test used existing logins.
+
+### What changed during testing
+
+- In the initial beta.9 run two direct tasks went to Antigravity instead of the requested CLI. Those calls are excluded from the requested-model results. Direct mentions now stay on the chosen provider. Team mode retains capacity-based reassignment.
+- Claude Code reported fresh input, cache reads and cache creation separately. The new total includes all three plus output. The Sonnet check had 4 fresh input, 53,732 cached reads, 27,764 cache writes and 372 output. Earlier receipts retain the original accounting.
+- Some Antigravity responses reported more cache reads than input. The ledger preserves the CLI total and suppresses that breakdown. Three Sonnet effort variants returned correct arithmetic followed by a JSON report. The parser now accepts a single trailing report, including a fenced one. Conflicting reports are rejected.
+- 82 backend tests and 3 usage display tests passed. Signed packaging was checked for rejection when the signing identity is missing. No trusted certificate was available for a positive signing test.
+
+### Windows 10 Pro x64
+
+Removed the previous QA installation using its uninstaller. A new per-user install of beta.10 started with a clean application profile and a separate home directory. Development tools were hidden from the app's PATH. The app detected no existing provider login or Node installation. Setup rejected an invalid folder, accepted a valid project without credentials and restored the test chat, roles, effort, memory and budget after restart. The desktop API rejected requests without its session key.
+
+This used silent setup and the desktop API on an existing Windows 10 machine. It did not test an OS reinstall, consumer Windows 11, or first-time interactive browser sign-in. Provider tests used separate profiles with existing CLI logins.
+
+SHA-256 for 0.9.2-beta.10
+
+~~~text
+ed3f3478555378300a2f99002dde83bc496490531dc2b090b7f5971f08e8b912
+~~~
+
+### Live selection checks
+
+32 of 34 selections completed the task with matching receipts. Claude Code Opus and Haiku hit provider limits. The successful model checks below accounted for 736,915 CLI-reported tokens. Including diagnostic calls, retries and the three workflow checks, the logs recorded 1,009,941 tokens. These totals include cache hits, omit calls without counters and include one early Claude receipt under the older counting method. They are unsuitable for comparing bills or measuring account quota debits.
+
+One result per selection across the beta.9 baseline, beta.10 development backend and packaged beta.10 retests. Failed pre-fix attempts and the team run above are excluded. A quota response has no reported token receipt. Access varies by account.
+
+| CLI | Requested model | Outcome | Seconds | CLI tokens |
+| --- | --- | --- | ---: | ---: |
+| Claude Code | claude-sonnet-5-5 | Pass | 8.29 | 81,872 |
+| Claude Code | claude-opus-5-5 | Quota limit | 7.25 | — |
+| Claude Code | claude-haiku-5-5 | Quota limit | 5.33 | — |
+| Antigravity | gemini-4-neon-high | Pass | 46.89 | 16,099 |
+| Antigravity | gemini-4-neon-xhigh | Pass | 46.65 | 16,815 |
+| Antigravity | gemini-4-neon-medium | Pass | 21.16 | 15,998 |
+| Antigravity | gemini-4-neon-low | Pass | 17.09 | 15,688 |
+| Antigravity | gemini-4-carbon-medium | Pass | 19.52 | 15,747 |
+| Antigravity | gemini-4-carbon-high | Pass | 40.76 | 17,667 |
+| Antigravity | gemini-4-carbon-low | Pass | 17.94 | 14,899 |
+| Antigravity | gemini-4-hydrogen-high | Pass | 16.09 | 16,324 |
+| Antigravity | gemini-4-hydrogen-xhigh | Pass | 23.72 | 18,267 |
+| Antigravity | gemini-4-hydrogen-medium | Pass | 14.95 | 16,633 |
+| Antigravity | gemini-4-hydrogen-low | Pass | 13.01 | 16,170 |
+| Antigravity | gemini-pro-orchestrator-neon | Pass | 21.08 | 17,747 |
+| Antigravity | gemini-pro-orchestrator | Pass | 21.71 | 17,713 |
+| Antigravity | gemini-pro-orchestrator-argon | Pass | 21.08 | 17,328 |
+| Antigravity | claude-opus-5-5-low | Pass | 14.95 | 20,388 |
+| Antigravity | claude-opus-5-5-medium | Pass | 15.04 | 11,284 |
+| Antigravity | claude-opus-5-5-high | Pass | 15.99 | 11,331 |
+| Antigravity | claude-sonnet-5-5-low | Pass | 14.38 | 20,420 |
+| Antigravity | claude-sonnet-5-5-medium | Pass | 14.55 | 11,310 |
+| Antigravity | claude-sonnet-5-5-high | Pass | 13.60 | 11,291 |
+| Codex | gpt-6.3-astra | Pass | 13.40 | 29,276 |
+| Codex | gpt-6.2-sol | Pass | 11.22 | 33,191 |
+| Codex | gpt-6.2-astra | Pass | 14.89 | 33,082 |
+| Codex | gpt-6.1-terra | Pass | 10.74 | 31,009 |
+| Codex | gpt-6.1-sol | Pass | 10.88 | 31,187 |
+| Codex | gpt-6-astra | Pass | 10.84 | 31,045 |
+| Codex | gpt-6-sol | Pass | 10.85 | 30,201 |
+| Codex | gpt-6-luna | Pass | 11.78 | 29,806 |
+| Codex | gpt-5.6-sol | Pass | 11.26 | 29,890 |
+| Codex | gpt-5.6-terra | Pass | 12.85 | 29,936 |
+| Codex | gpt-5.6-luna | Pass | 11.24 | 27,301 |
+
 ## Beta.9 for Windows
 
 Beta.9 updates the desktop About screen and uses the same orchestration engine as beta.8. The measurements below were taken during beta.8 development.

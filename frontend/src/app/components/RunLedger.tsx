@@ -35,9 +35,11 @@ export function stagesFor(m: Msg): Stage[] {
   return rows;
 }
 
-export function codexParts(row: Stage) {
+export function usageParts(row: Stage) {
   const u = row.usage;
-  if (row.provider?.replace(/-cli$/, "") !== "codex" || u?.input_tokens == null ||
+  const provider = row.provider?.replace(/-cli$/, "");
+  if (!provider || !["codex", "claude", "gemini"].includes(provider) || u?.input_tokens == null ||
+      (provider === "claude" && u.cache_creation_input_tokens == null) ||
       u.cached_input_tokens == null || u.output_tokens == null || u.cached_input_tokens > u.input_tokens ||
       u.input_tokens + u.output_tokens !== row.tokens) return null;
   return [u.input_tokens - u.cached_input_tokens, u.cached_input_tokens, u.output_tokens];
@@ -49,9 +51,10 @@ export function RunLedger({message}: {message: Msg}) {
   const budget = Math.max(0,...(message.divisions ?? []).map(d=>d.budget ?? 0));
   const estimate = (message.divisions ?? []).reduce((n,d)=>n+(d.estimate??0),message.reported_tokens??0);
   const partial = rows.some(row => row.tokens == null);
-  const parts = rows.map(codexParts);
+  const parts = rows.map(usageParts);
   const breakdown = total > 0 && parts.every(Boolean) ?
     [0, 1, 2].map(i => parts.reduce((sum, entry) => sum + entry![i], 0)) : null;
+  const cacheWrites = rows.reduce((sum, row) => sum + (row.usage?.cache_creation_input_tokens ?? 0), 0);
   const active = rows.filter(r => r.status === "running").length;
   const paused = rows.filter(r => r.status === "waiting").length;
   const failed = message.divisions?.some(d => d.status === "failed");
@@ -80,6 +83,9 @@ export function RunLedger({message}: {message: Msg}) {
           </span>)}
         </div>
       </>}
+      {cacheWrites > 0 && <p>{format(cacheWrites)} cache write tokens are included in new input.</p>}
+      {rows.some(({usage:u}) => u?.input_tokens != null && (u.cached_input_tokens ?? 0) > u.input_tokens) &&
+        <p>The CLI reported more cache reads than input tokens. Only the reported total is used for this stage.</p>}
       <ol className="divide-y divide-zinc-200 dark:divide-zinc-800">
         {rows.map((r,i) => {
           const seconds = r.end && r.start ? Math.round((Date.parse(r.end)-Date.parse(r.start))/1000) : null;
@@ -91,7 +97,7 @@ export function RunLedger({message}: {message: Msg}) {
           </li>;
         })}
       </ol>
-      <p>{partial && "Only stages with reported usage are counted. "}Cached input is part of Codex input. Check your provider for quota and billing.</p>
+      <p>{partial && "Only stages with reported usage are counted. "}Input includes cached reads when reported. Check your provider for quota and billing.</p>
     </div>
   </details>;
 }

@@ -875,19 +875,25 @@ async def _maybe_direct_mention_plan(
     if not ctx.user_message.lstrip().startswith("@"):
         return None
     enabled = await engine.load_enabled_agents(db, user_id)
-    if not enabled:
-        return None
     slugs = [a["name"] for a in enabled]
     directive = re.match(r"^\s*((?:@[a-zA-Z0-9_-]+\s+)+)(.+)$", ctx.user_message, re.DOTALL)
     if directive is None:
         return None
+    from backend.services.orchestrator.benchmarks import canonical_agent_slug
+    from backend.services.orchestrator.workflow import WORKERS
+    requested = [canonical_agent_slug(t[1:].lower()) for t in directive[1].split()]
+    unavailable = [t for t in requested if t in WORKERS and t not in slugs]
+    if unavailable or ("all" in requested and not slugs):
+        name = ", ".join(unavailable) or "a provider"
+        return OrchestratorPlan(model="local-reply", content=f"Connect {name} in Settings → Providers before running this task.")
     targets, _ = parse_direct_agent_mentions(directive[1], slugs)
     cleaned_task = directive[2].strip()
     if not targets:
         return None
 
-    config = await engine.load_orchestrator_config(db, user_id)
-    ctx.task_state["auto_failover"] = config.get("auto_failover", True)
+    # A direct destination is a consent boundary, even if another provider has spare quota.
+    ctx.task_state["auto_failover"] = False
+    readonly = bool(re.match(r"(?i)^read[- ]only\b", cleaned_task))
     by_slug = {a["name"].lower(): a for a in enabled}
     divisions: List[TaskDivision] = []
     for t in targets:
@@ -898,6 +904,8 @@ async def _maybe_direct_mention_plan(
                 short=t,
                 color=AGENT_COLORS.get(t, "#6366f1"),
                 task=cleaned_task,
+                read_only=readonly,
+                effort="small" if readonly and len(cleaned_task) <= 400 and not ctx.task_state.get("attachments") else "medium",
                 status="queued",
                 parallel_group=0,
             )

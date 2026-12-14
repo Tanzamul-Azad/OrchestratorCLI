@@ -32,6 +32,54 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         await self.db.execute("UPDATE providers SET is_enabled = 1 WHERE name IN ('codex', 'gemini')")
         await self.db.commit()
 
+    async def test_direct_route_respects_low_capacity_and_disabled_providers(self):
+        from backend.api.routes.orchestrator import _maybe_direct_mention_plan
+        from backend.services.orchestrator.capacity import Capacity
+        from backend.services.orchestrator.workflow import _assignment
+        ctx = SharedContext(session_id=1, workspace_path=str(self.workspace),
+                            user_message="@codex Read only orders.csv and total refunds.")
+        roster = [{"name": s, "display_name": s} for s in ("codex","gemini")]
+        with patch("backend.api.routes.orchestrator.get_orchestrator_engine") as engine:
+            engine.return_value.load_enabled_agents = AsyncMock(return_value=roster)
+            plan = await _maybe_direct_mention_plan(self.db, 1, ctx)
+            self.assertTrue(plan.divisions[0].read_only)
+            self.assertEqual(plan.divisions[0].effort, "small")
+            await enqueue_plan(self.db, 1, 79, plan.to_metadata_dict(), ctx)
+            row = await (await self.db.execute("SELECT * FROM task_queue")).fetchone()
+            job = dict(row, data=json.loads(row["payload"]))
+            self.assertFalse(job["data"]["auto_failover"])
+            caps = {"codex": Capacity(.08), "gemini": Capacity(1)}
+            self.assertEqual(await _assignment(job, [], [], caps), ("codex", None))
+            caps["codex"] = Capacity(0)
+            self.assertEqual(await _assignment(job, [], [], caps), (None, None))
+            ctx.user_message = "@claude-cli fix this"
+            reply = await _maybe_direct_mention_plan(self.db, 1, ctx)
+            self.assertFalse(reply.divisions)
+            self.assertIn("Connect claude", reply.content)
+
+    def test_accept_only_unambiguous_trailing_worker_report(self):
+        from backend.services.orchestrator.workflow import _parse_report
+        done = '{"status":"done","summary":"NET=5093"}'
+        blocked = '{"status":"blocked","summary":"invalid input"}'
+        self.assertEqual(_parse_report("5555 minus 462.\n\n" + done), (True, "NET=5093"))
+        self.assertFalse(_parse_report("Input missing.\n" + blocked)[0])
+        fence = chr(96) * 3
+        fenced = fence + "json\n" + done + "\n" + fence
+        self.assertEqual(_parse_report("5555 minus 462.\n\n" + fenced), (True, "NET=5093"))
+        for text in (blocked + "\n" + fenced, fenced + "\n" + fenced, blocked + "\n" + done, "example " + done, "ok\n" + done + " other", "no report"):
+            with self.assertRaises(ValueError):
+                _parse_report(text)
+
+    def test_claude_normalizes_cache_without_double_counting_nested_usage(self):
+        event = dict(type="result", subtype="success", result="done", usage={
+            "input_tokens":4, "output_tokens":372, "cache_read_input_tokens":53732,
+            "cache_creation_input_tokens":27764, "cache_creation":{"ephemeral_5m_input_tokens":27764}})
+        _, _, total, usage = WORKERS["claude"]._parse_result(json.dumps(event))
+        self.assertEqual(total, 81872)
+        self.assertEqual(usage["input_tokens"], 81500)
+        self.assertEqual(usage["cached_input_tokens"], 53732)
+        self.assertEqual(usage["cache_creation_input_tokens"], 27764)
+
     async def test_parallel_workers_then_automatic_review(self):
         from backend.services.orchestrator.team import add_final_review
         from backend.services.orchestrator.messages import OrchestratorPlan

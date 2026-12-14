@@ -12,7 +12,7 @@ python packaging/fetch_python.py
 npm run dist:beta --prefix desktop
 ```
 
-A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.9/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
+A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.10/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
 
 ## Other packaging targets
 
@@ -121,3 +121,11 @@ page before changing the download links. Keep the macOS `.zip` with the `.dmg`.
 - [docs/QUICK_START.md](../docs/QUICK_START.md) — run from source
 - [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) — system architecture
 - [audit.md](../audit.md) — system audit this packaging setup resolves
+
+## Certificate-backed Windows beta
+
+Use a Windows x64 release machine with PowerShell 7 on PATH and a trusted code-signing identity in CurrentUser\\My. Keep the signing key in the approved certificate store or token. Set ORCHESTRATOR_CERT_THUMBPRINT to the publisher certificate's 40-character thumbprint and run npm run dist:beta:signed --prefix desktop from the repository root.
+
+The thumbprint identifies the certificate. The build requires the private key to be accessible, rejects missing or self-issued certificates and verifies timestamped Authenticode signatures against the selected thumbprint on the app and installer. This check uses the build machine's trust store. Verify the publisher on a separate stock Windows installation before distribution. The signed output uses a separate version-signed directory and is never published automatically.
+
+The public beta uses dist:beta. Never replace an uploaded installer in place. Bump the version, recompute the public checksum, and run the first-run test for the new release.

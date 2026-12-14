@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.10 · 14 December 2026
+
+- Kept direct mentions on the selected provider and recognized explicit read-only tasks.
+- Included Claude Code cache reads and writes in new receipts and budgets. Hid misleading usage splits when a CLI returned inconsistent counts.
+- Accepted a single final JSON report after a short calculation while rejecting conflicting outcomes.
+- Added a separate Windows build that requires a selected certificate and verifies both signatures. The downloadable beta remains unsigned.
+
 ## 0.9.2-beta.9 · 14 December 2026
 
 - Linked the desktop About screen to the creator portfolio and moved attribution to Credits.

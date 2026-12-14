@@ -17,14 +17,15 @@ import {
   Wrench,
 } from "lucide-react";
 
-export type CliUsage = { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number };
+export type CliUsage = { input_tokens?: number; cached_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number };
 
 function cliUsageText(usage?: CliUsage | null) {
   if (!usage) return "";
   const { input_tokens, cached_input_tokens, output_tokens } = usage;
   return [
     input_tokens != null ? `${input_tokens.toLocaleString()} input` : "",
-    cached_input_tokens != null ? `${cached_input_tokens.toLocaleString()} cached input` : "",
+    cached_input_tokens != null && input_tokens != null && cached_input_tokens <= input_tokens ? `${cached_input_tokens.toLocaleString()} cached input` : "",
+    usage.cache_creation_input_tokens ? usage.cache_creation_input_tokens.toLocaleString() + " cache write" : "",
     output_tokens != null ? `${output_tokens.toLocaleString()} output` : "",
   ].filter(Boolean).join(" · ");
 }

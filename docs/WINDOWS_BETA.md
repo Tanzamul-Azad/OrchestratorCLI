@@ -1,4 +1,4 @@
-AI Orchestrator for Windows | 0.9.2-beta.9 | Public beta · Tanzamul-Azad/OrchestratorCLI
+AI Orchestrator for Windows | 0.9.2-beta.10 | Public beta · Tanzamul-Azad/OrchestratorCLI
 
 1. Check that Windows is x64. Compare the installer SHA-256 with the checksum from the distributor. This build is unsigned. If Windows blocks setup, wait for a signed build.
 2. Run Setup, select a folder, then open AI Orchestrator Beta. Start with a disposable copy of a project.

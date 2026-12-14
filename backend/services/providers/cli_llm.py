@@ -699,7 +699,18 @@ class CLISubscriptionProvider(LLMProvider):
         models = result.get("modelUsage") or {}
         primary_model = next(iter(models)) if len(models) == 1 else None
         usage = result.get("usage") or {}
-        return result.get("result", ""), primary_model, usage.get("input_tokens", 0) + usage.get("output_tokens", 0), {}
+        # Claude reports fresh input separately from cache reads and writes.
+        # Normalize to the inclusive input convention used by the other CLIs.
+        def count(key):
+            value = usage.get(key)
+            return value if type(value) is int and value >= 0 else 0
+        cached = count("cache_read_input_tokens")
+        created = count("cache_creation_input_tokens")
+        incoming = count("input_tokens") + cached + created
+        outgoing = count("output_tokens")
+        counts = {"input_tokens": incoming, "output_tokens": outgoing,
+                  "cached_input_tokens": cached, "cache_creation_input_tokens": created} if usage else {}
+        return result.get("result", ""), primary_model, incoming + outgoing, counts
 
     async def _complete_prompt(self, *args, **kwargs):
         slug = self.provider_id.removesuffix("-cli")

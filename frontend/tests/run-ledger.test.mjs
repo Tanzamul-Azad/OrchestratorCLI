@@ -44,3 +44,23 @@ test("Codex counts cached input once and keeps retry totals separate", () => {
   attempts[0] = {...attempt(40, 30, 5), agent: "claude"};
   assert.doesNotMatch(html(), /new input/);
 });
+
+test("Mixed CLI totals include Claude cache creation and count cache reads once", () => {
+  const claude = {...attempt(81500,53732,372), agent:"claude"};
+  claude.cli_usage.cache_creation_input_tokens = 27764;
+  const gemini = {...attempt(15333,10157,766), agent:"gemini"};
+  const message = {divisions:[{status:"done",attempts:[claude,gemini,attempt(29176,25600,100)]}]};
+  const html = renderToStaticMarkup(React.createElement(RunLedger, {message}));
+  for (const [n,label] of [[127247,"reported tokens"],[89489,"cached input"],[36520,"new input"],[1238,"output"],[27764,"cache write"]]) {
+    assert.ok(html.includes(n.toLocaleString() + " " + label), label);
+  }
+});
+
+test("An inconsistent Antigravity cache counter cannot increase the total", () => {
+  const item = {...attempt(11068,27891,263),agent:"gemini"};
+  const message = {divisions:[{status:"done",attempts:[item]}]};
+  const html = renderToStaticMarkup(React.createElement(RunLedger, {message}));
+  assert.ok(html.includes((11331).toLocaleString() + " reported tokens"));
+  assert.match(html, /more cache reads/);
+  assert.doesNotMatch(html, /new input/);
+});

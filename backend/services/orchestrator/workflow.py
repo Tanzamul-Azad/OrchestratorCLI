@@ -447,9 +447,23 @@ async def _run_job(db, job, parents, on_activity):
 def _parse_report(content):
     content = content.strip()
     fence = chr(96) * 3
-    if content.startswith(fence) and content.endswith(fence):
-        content = content.partition("\n")[2][:-3].strip()
-    report = json.loads(content)
+    if content.endswith(fence):
+        preface, marker, block = content[:-3].partition(fence)
+        tag, newline, body = block.partition("\n")
+        if (marker and newline and tag.strip().lower() in ("", "json")
+                and (not preface or preface.endswith("\n"))
+                and not any(c in preface for c in "{}[]") and fence not in body):
+            content = body.strip()
+    # Some CLIs put a calculation before the final report. Accept one isolated
+    # trailing object only, never an embedded example or conflicting reports.
+    if not content.startswith("{"):
+        prose, separator, tail = content.partition("\n{")
+        if separator and not any(c in prose for c in "{}[]"):
+            content = "{" + tail
+    try:
+        report = json.loads(content)
+    except json.JSONDecodeError:
+        raise ValueError("The worker did not return a single, complete task report.") from None
     if not isinstance(report, dict) or report.get("status") not in ("done", "blocked"):
         raise ValueError("The worker did not report a valid outcome.")
     summary = report.get("summary")
