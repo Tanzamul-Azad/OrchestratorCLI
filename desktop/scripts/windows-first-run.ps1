@@ -52,7 +52,10 @@ function Post-Json($route, $payload) {
 }
 try {
   Start-Beta
+  $node = (Invoke-RestMethod "$url/api/installer/status").node
+  Write-Host "Node installed=$($node.installed) version=$($node.version)"
   $status = Invoke-RestMethod "$url/api/onboarding/cli-auth-status"
+  foreach ($cli in $status.clis) { Write-Host "$($cli.id) installed=$($cli.installed) signedIn=$($cli.logged_in)" }
   if ($status.ready_count -ne 0) { throw 'Unexpected signed-in CLI' }
   Write-Host 'PASS first launch, backend and no inherited sign-ins'
   try { Post-Json 'onboarding/complete' @{workspace=@{path="$root\missing"}}; throw 'Accepted missing project' }
@@ -68,8 +71,17 @@ try {
   if ($restored.title -ne 'First run') { throw 'Session missing after restart' }
   Write-Host 'PASS session survived restart'
   $result = Invoke-WebRequest "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
+  foreach ($line in ($result.Content -split "\n")) {
+    if ($line.StartsWith("data: ")) {
+      $event = ConvertFrom-Json $line.Substring(6)
+      Write-Host "$($event.slug) $($event.status) $($event.progress_pct)"
+    }
+  }
   if ($result.Content -match '"status": "error"' -or $result.Content -notmatch 'stream_end') { throw 'In-app CLI installer failed' }
   $provider = (Invoke-RestMethod "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  Write-Host "Codex installed=$($provider.installed) signedIn=$($provider.logged_in) version=$($provider.version)"
+  $bin = Join-Path $env:USERPROFILE '.ai-clis\node_modules\.bin\codex.cmd'
+  if (Test-Path $bin) { & $bin --version }
   if (!$provider.installed -or $provider.logged_in -or !$provider.version) { throw 'CLI installed or login status incorrect' }
   Write-Host 'PASS Codex installed via app, sign-in still required'
 } finally {
