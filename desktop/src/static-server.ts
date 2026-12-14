@@ -110,11 +110,11 @@ async function listenWithPortFallback(
           resolve();
         });
       });
-      console.log(`[ui] http://${DESKTOP_UI_HOST}:${port}`);
+      console.log(`[ui] http://${DESKTOP_UI_HOST}:${getStaticServerPort(server)}`);
       return server;
     } catch (err) {
       server.close();
-      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") {
+      if (startPort === 0 || (err as NodeJS.ErrnoException).code !== "EADDRINUSE") {
         throw err;
       }
       console.warn(`[ui] port ${port} is busy, trying ${port + 1}`);

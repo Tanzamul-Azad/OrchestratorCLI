@@ -78,7 +78,7 @@ export function ensureBackendVenv(
     try {
       const probe = spawnSync(
         bundled,
-        ["-c", "import fastapi, uvicorn, aiosqlite"],
+        ["-B", "-c", "import fastapi, uvicorn, aiosqlite"],
         { timeout: 15_000 },
       );
       if (probe.status === 0) {
@@ -179,33 +179,34 @@ export function ensureBackendVenv(
   return true;
 }
 
-function checkPortFree(port: number, host: string): Promise<boolean> {
+function probePort(port: number, host: string): Promise<number | null> {
   return new Promise((resolve) => {
     const server = net.createServer();
     server.once("error", () => {
-      resolve(false);
+      resolve(null);
     });
     server.once("listening", () => {
-      server.close(() => {
-        resolve(true);
-      });
+      const address = server.address();
+      server.close(() => resolve(address && typeof address === "object" ? address.port : null));
     });
     server.listen(port, host);
   });
 }
 
 async function findFreePort(startPort: number, host: string): Promise<number> {
-  let port = startPort;
-  while (true) {
-    if (await checkPortFree(port, host)) {
-      return port;
-    }
-    port++;
+  const attempts = startPort === 0 ? 1 : 20;
+  for (let offset = 0; offset < attempts; offset++) {
+    const port = await probePort(startPort + offset, host);
+    if (port !== null) return port;
   }
+  throw new Error("No loopback port available for the local engine");
 }
 
 export class BackendManager {
   private process: ChildProcess | null = null;
+  private stopping = false;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastRestarts: number[] = [];
   port: number;
   private readonly host = "127.0.0.1";
 
@@ -222,6 +223,7 @@ export class BackendManager {
       return;
     }
 
+    this.stopping = false;
     this.port = await findFreePort(this.port, this.host);
 
     const projectRoot = getProjectRoot();
@@ -291,6 +293,8 @@ export class BackendManager {
       SECRET_KEY:
         process.env.SECRET_KEY || readOrCreateSecret("secret.key"),
       ORCHESTRATOR_USER_DATA: userDataDir,
+      ORCHESTRATOR_DESKTOP_INSTANCE: crypto.randomUUID(),
+      PYTHONDONTWRITEBYTECODE: "1",
     };
 
     const debugValue = env.DEBUG?.trim().toLowerCase();
@@ -309,37 +313,66 @@ export class BackendManager {
     const args =
       python === "py" ? ["-3", "-m", ...uvicornTail] : ["-m", ...uvicornTail];
 
-    this.process = spawn(python, args, {
-      cwd: projectRoot,
+    await this.launch(python, args, projectRoot, env);
+  }
+
+  private async launch(python: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
+    if (this.stopping) return;
+    const child = spawn(python, args, {
+      cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-
-    this.process.stdout?.on("data", (chunk: Buffer) => {
-      process.stdout.write(`[backend] ${chunk.toString()}`);
+    this.process = child;
+    child.stdout?.on("data", (chunk: Buffer) => {
+      process.stdout.write("[backend] " + chunk.toString());
     });
-    this.process.stderr?.on("data", (chunk: Buffer) => {
-      process.stderr.write(`[backend] ${chunk.toString()}`);
+    child.stderr?.on("data", (chunk: Buffer) => {
+      process.stderr.write("[backend] " + chunk.toString());
     });
-
-    this.process.on("exit", (code, signal) => {
-      if (code !== null && code !== 0) {
-        console.error(`[backend] exited code=${code} signal=${signal}`);
-      }
-      this.process = null;
+    child.on("error", (error) => console.error("[backend] spawn failed", error));
+    let healthy = false;
+    child.once("exit", (code, signal) => {
+      if (this.process === child) this.process = null;
+      console.info("[backend] exited", code, signal);
+      if (healthy && !this.stopping) this.scheduleRestart(python, args, cwd, env);
     });
-
-    await this.waitForHealth(this.process);
+    try {
+      await this.waitForHealth(child, env.ORCHESTRATOR_DESKTOP_INSTANCE!);
+      healthy = true;
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      if (this.process === child) this.process = null;
+      throw error;
+    }
   }
 
-  private waitForHealth(proc: ChildProcess): Promise<void> {
+  private scheduleRestart(python: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): void {
+    if (this.stopping || this.restartTimer) return;
+    const now = Date.now();
+    this.lastRestarts = this.lastRestarts.filter((time) => now - time < 60_000);
+    if (this.lastRestarts.length >= 4) {
+      console.error("[backend] Restart limit reached. Restart the app to recover.");
+      return;
+    }
+    this.lastRestarts.push(now);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      void this.launch(python, args, cwd, env).catch((error) => {
+        console.error("[backend] restart failed", error);
+        this.scheduleRestart(python, args, cwd, env);
+      });
+    }, 500 * 2 ** (this.lastRestarts.length - 1));
+  }
+
+  private waitForHealth(proc: ChildProcess, instance: string): Promise<void> {
     const url = `${this.baseUrl}/health`;
     const deadline = Date.now() + HEALTH_TIMEOUT_MS;
 
     return new Promise((resolve, reject) => {
       const attempt = () => {
-        if (proc.exitCode != null || proc.signalCode != null) {
+        if (this.stopping || !proc.pid || proc.exitCode != null || proc.signalCode != null) {
           reject(new Error("Backend process exited before becoming healthy"));
           return;
         }
@@ -350,23 +383,25 @@ export class BackendManager {
 
         const req = http.get(url, (res) => {
           res.resume();
-          if (res.statusCode === 200) {
+          if (res.statusCode === 200 && res.headers["x-orchestrator-desktop-instance"] === instance) {
             resolve();
           } else {
             setTimeout(attempt, 300);
           }
         });
         req.on("error", () => setTimeout(attempt, 300));
-        req.setTimeout(2000, () => {
-          req.destroy();
-          setTimeout(attempt, 300);
-        });
+        req.setTimeout(2000, () => req.destroy(new Error("Backend health request timed out")));
       };
       attempt();
     });
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (!this.process) return;
     const proc = this.process;
     this.process = null;

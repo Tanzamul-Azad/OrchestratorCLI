@@ -1,4 +1,21 @@
-# AI CLI Orchestrator — Packaging
+# Orchestrator desktop packaging
+
+## Windows beta
+
+Use Windows x64, Python 3.12, Node.js 22.12 or newer and npm. From the repository root run
+
+```powershell
+npm ci --prefix frontend
+npm ci --prefix desktop
+npm ci --prefix downloader_page
+python packaging/fetch_python.py
+npm run dist:beta --prefix desktop
+```
+
+A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.5/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
+
+## Other packaging targets
+
 
 Builds the production desktop installers using **electron-builder**. Python
 backend source and the built frontend are bundled via `extraResources` — there
@@ -12,8 +29,8 @@ is no PyInstaller step.
 
 | Platform | Target | Artifact |
 |----------|--------|----------|
-| Windows  | NSIS   | `AI-Orchestrator-Setup-${version}.exe` (x64) |
-| macOS    | DMG    | `AI-Orchestrator-${version}-${arch}.dmg` (x64 + arm64) |
+| Windows  | NSIS   | `AI-Orchestrator-Setup-${version}.exe` (Windows 10 or 11 x64) |
+| macOS    | DMG + update ZIP | `AI-Orchestrator-${version}-${arch}.dmg`, `.zip` (macOS 13 and later, one architecture per build) |
 | Linux    | AppImage + deb | `AI-Orchestrator-${version}-${arch}.AppImage`, `.deb` |
 
 Output lands in `desktop/release/`. Configuration lives in
@@ -22,43 +39,40 @@ Output lands in `desktop/release/`. Configuration lives in
 ## Quick start
 
 ```bash
-# From repo root — builds backend venv, frontend, and the installer for the host OS
+python packaging/fetch_python.py
 python packaging/build.py
 ```
 
-`build.py` runs three steps: (1) `packaging/backend/build_backend.py` (venv +
-deps), (2) `npm run build` in `frontend/`, (3) `npm run dist -- --win|--mac|--linux`
-in `desktop/`.
+`build.py` prepares the backend and frontend, installs backend dependencies into the
+bundled runtime, and builds the installer without publishing it. Run it on each
+target operating system and architecture.
 
-On Windows, when no signing certificate is configured, `build.py` creates an
-unsigned local installer and passes
-`--config.win.signAndEditExecutable=false`. This avoids electron-builder's
-`winCodeSign` symlink extraction failure in non-admin shells.
+On Windows, a local build without a signing certificate retains the product icon
+and version information. Its installer is unsigned.
 
 ## Prerequisites
 
-- **Node.js 18+** and npm
-- **Python 3.8+** (for the backend venv build step)
-- Build **on** each target OS (electron-builder does not cross-compile NSIS/DMG)
+- Node.js 22.12 or newer and npm
+- Python 3.12 or newer to prepare the runtime and build
+- Native Windows x64, Apple silicon, or Intel Mac build host for each supported target
 
-## Self-contained installer (optional — bundles Python)
+## Bundled Python
 
-By default the installed app uses the end user's system Python to create a venv
-on first launch. To remove that requirement (audit C-CRIT-01), bundle a
-relocatable Python before building:
+The package check requires the pinned Python build and checks its architecture
+and backend imports. The fetch script verifies the release archive with a pinned
+SHA-256 digest.
 
 ```bash
-python packaging/fetch_python.py            # downloads into desktop/resources/python
+python packaging/fetch_python.py
 python packaging/build.py
 ```
 
-`desktop/src/paths.ts → getBundledPython()` then prefers the bundled interpreter,
-falling back to system Python when absent.
+## Public release verification
 
-## Code signing & notarization (optional — audit C-CRIT-02)
-
-Unsigned builds work for local testing but trigger Gatekeeper/SmartScreen
-warnings for end users. To sign:
+Set `ORCHESTRATOR_PUBLIC_RELEASE=1` for a release build. The verification hook
+requires valid Authenticode signatures on the Windows installer and app. It
+requires a Developer ID Application signature, a stapled notarization ticket, a
+DMG, and an update ZIP on macOS.
 
 **macOS** — provide a Developer ID cert (keychain or `CSC_LINK`/`CSC_KEY_PASSWORD`)
 and export, then build:
@@ -67,35 +81,38 @@ and export, then build:
 export APPLE_ID="you@example.com"
 export APPLE_APP_SPECIFIC_PASSWORD="abcd-efgh-ijkl-mnop"
 export APPLE_TEAM_ID="XXXXXXXXXX"
+export ORCHESTRATOR_PUBLIC_RELEASE=1
 python packaging/build.py
 ```
 
-Hardened-runtime entitlements: [`desktop/build/entitlements.mac.plist`](../desktop/build/entitlements.mac.plist).
-Notarization runs via the `afterSign` hook [`desktop/scripts/notarize.js`](../desktop/scripts/notarize.js)
-(a no-op when the Apple env vars are unset).
+Electron Builder uses the supplied Apple credentials for notarization. The app
+uses the [hardened runtime entitlements](../desktop/build/entitlements.mac.plist).
 
-**Windows** — set `CSC_LINK` (path/URL to `.pfx`) and `CSC_KEY_PASSWORD`;
-electron-builder signs the NSIS installer automatically.
+On Windows, configure the publisher’s Authenticode signer in Electron Builder
+and set `$env:ORCHESTRATOR_PUBLIC_RELEASE = '1'` before running the build.
 
-Signed Windows release builds use electron-builder's `winCodeSign` tools. If
-extracting those tools fails with a symlink privilege error, run from an
-elevated shell or enable Windows Developer Mode.
+Before publishing, install the signed EXE in a clean Windows account and verify
+launch, shortcuts, and uninstall. On each Mac architecture, mount the DMG,
+copy the app to Applications, and verify first launch with Gatekeeper enabled.
+Complete onboarding from a clean profile with and without an eligible CLI
+account. Verify a signed update from the previous version preserves the workspace.
 
 ## Auto-update
 
-`desktop/src/updater.ts` checks GitHub Releases (`MdAhbab/OrchestratorCLI`). Publish
-artifacts whose names match the `artifactName` patterns above; macOS auto-update
-requires signed + notarized builds.
+`desktop/src/updater.ts` checks GitHub Releases (`Tanzamul-Azad/OrchestratorCLI`). Use a
+new version and publish the installer, matching update manifest, and blockmaps
+together. Verify the public release feed, each asset URL, and the public download
+page before changing the download links. Keep the macOS `.zip` with the `.dmg`.
 
 ## Directory layout
 
 | Path | Purpose |
 |------|---------|
 | `build.py` | Top-level build orchestration (electron-builder) |
-| `fetch_python.py` | Optional: download relocatable Python for self-contained builds |
+| `fetch_python.py` | Fetch and verify the relocatable Python runtime |
 | `backend/` | Backend venv build helper + requirements |
 | `bootstrapper/cli_registry.json` | AI CLI install definitions used by the installer service |
-| `windows/README.txt` | End-user install/troubleshooting guide (shipped) |
+| `windows/README.txt` | Windows installation and troubleshooting guide |
 | `workspace/` | First-run workspace templates |
 | `version.json` | Release version + minimum requirements |
 

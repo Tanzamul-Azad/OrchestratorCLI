@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   /** Auto-update: no update available */
   onUpdateNotAvailable: (cb: () => void) =>
     subscribe("update-not-available", () => cb()),
+  onUpdateCheckFailed: (cb: () => void) =>
+    subscribe("update-check-failed", () => cb()),
   /** Tell the main process to quit-and-install */
   installUpdate: () => ipcRenderer.send("update-install-now"),
   /** Ask the main process to check GitHub Releases for a newer version */
@@ -51,9 +53,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   appVersion: (() => {
     try {
       const v = ipcRenderer.sendSync("app-version") as string;
-      return typeof v === "string" && v ? v : "0.9.1";
+      return typeof v === "string" && v ? v : "0.9.2-beta.5";
     } catch {
-      return "0.9.1";
+      return "0.9.2-beta.5";
     }
   })(),
 });

@@ -3,7 +3,7 @@
  * Checks GitHub Releases for new versions and notifies the renderer.
  */
 
-import { BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain } from "electron";
 import { autoUpdater, UpdateInfo } from "electron-updater";
 
 let mainWindow: BrowserWindow | null = null;
@@ -22,12 +22,13 @@ export function setupAutoUpdater(win: BrowserWindow): void {
   if (initialized) return;
   initialized = true;
 
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  const preview = app.getVersion().includes("-");
+  autoUpdater.autoDownload = !preview;
+  autoUpdater.autoInstallOnAppQuit = !preview;
 
-  // Silence update errors in development (no publish config)
   autoUpdater.on("error", (err: Error) => {
     console.warn("[updater] error:", err.message);
+    notify("update-check-failed");
   });
 
   autoUpdater.on("checking-for-update", () => {
@@ -64,10 +65,12 @@ export function setupAutoUpdater(win: BrowserWindow): void {
   ipcMain.on("update-check", () => {
     autoUpdater.checkForUpdatesAndNotify().catch((err: Error) => {
       console.warn("[updater] manual check failed:", err.message);
-      notify("update-not-available");
+      notify("update-check-failed");
     });
   });
 
+  // Private preview builds have no published update channel.
+  if (preview) return;
   // Delay check slightly so the window is ready
   setTimeout(() => {
     autoUpdater.checkForUpdatesAndNotify().catch((err: Error) => {

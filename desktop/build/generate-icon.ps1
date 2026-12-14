@@ -9,20 +9,14 @@ $bmp = New-Object System.Drawing.Bitmap $size, $size
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 $g.Clear([System.Drawing.Color]::FromArgb(255, 9, 9, 11))
-$brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 99, 102, 241))
-$g.FillEllipse($brush, 48, 48, 160, 160)
-$font = New-Object System.Drawing.Font(
-  "Segoe UI",
-  72,
-  [System.Drawing.FontStyle]::Bold,
-  [System.Drawing.GraphicsUnit]::Pixel
-)
-$sf = New-Object System.Drawing.StringFormat
-$sf.Alignment = [System.Drawing.StringAlignment]::Center
-$sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-$rect = New-Object System.Drawing.RectangleF 0, 0, $size, $size
-$g.DrawString("B", $font, [System.Drawing.Brushes]::White, $rect, $sf)
-$font.Dispose()
+$g.TranslateTransform(128,128)
+$g.RotateTransform(-27)
+$g.ScaleTransform(5.3,5.3)
+foreach ($ring in @(@(6,-3,"#9672ff"),@(0,0,"#bd9aff"),@(-6,3,"#eee5ff"))) {
+  $pen = New-Object System.Drawing.Pen ([System.Drawing.ColorTranslator]::FromHtml($ring[2])),3.5
+  $g.DrawEllipse($pen,[single]($ring[0]-11),[single]($ring[1]-14.5),[single]22,[single]29)
+  $pen.Dispose()
+}
 $g.Dispose()
 
 $pngPath = Join-Path $dir "icon.png"
@@ -31,7 +25,7 @@ $bmp.Dispose()
 Write-Host "Wrote $pngPath"
 
 $icoPath = Join-Path $dir "icon.ico"
-# Build a simple multi-size ICO from the PNG
+# Embed the generated mark in the Windows icon
 $icon = [System.Drawing.Icon]::FromHandle(([System.Drawing.Bitmap]::FromFile($pngPath)).GetHicon())
 $fs = [System.IO.File]::Create($icoPath)
 $icon.Save($fs)

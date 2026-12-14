@@ -133,7 +133,7 @@ class InstallerBuilder:
         print("-" * 70)
         env = os.environ.copy()
         if self.current_platform == 'windows':
-            target_flag = ['--win']
+            target_flag = ['--win', '--x64']
             extra_args = self.windows_unsigned_local_args()
         elif self.current_platform == 'darwin':
             target_flag = ['--mac']
@@ -144,11 +144,11 @@ class InstallerBuilder:
 
         if extra_args:
             env.setdefault("CSC_IDENTITY_AUTO_DISCOVERY", "false")
-            print("  INFO Windows unsigned local build: skipping executable signing/resource edit")
+            print("  INFO Windows local build: code signing disabled")
 
         try:
             subprocess.run(
-                ["npm", "run", "dist", "--", *target_flag, *extra_args],
+                ["npm", "run", "dist", "--", *target_flag, "--publish", "never", *extra_args],
                 cwd=str(self.desktop_dir),
                 check=True,
                 env=env,
@@ -161,14 +161,10 @@ class InstallerBuilder:
             return False
 
     def windows_unsigned_local_args(self):
-        """
-        Non-admin Windows shells can fail while extracting electron-builder's
-        winCodeSign helper because that archive contains symlinks. Unsigned
-        local installers do not need executable signing/resource editing.
-        """
+        """Keep executable branding in local builds without a signing certificate."""
         if self.has_windows_signing_config():
             return []
-        return ["--config.win.signAndEditExecutable=false"]
+        return ["--config.win.signExecutable=false"]
 
     def has_windows_signing_config(self):
         signing_env = (
@@ -219,10 +215,7 @@ class InstallerBuilder:
                     if item.is_file() and item.suffix in ['.exe', '.dmg', '.AppImage', '.deb']:
                         size_mb = item.stat().st_size / (1024 * 1024)
                         print(f"  {item.relative_to(self.desktop_dir)} ({size_mb:.1f} MB)")
-            print("\nNext steps:")
-            print("  1. Tag release: git tag v" + self.version)
-            print("  2. Push to GitHub: git push origin main --tags")
-            print("  3. electron-builder publish will upload to GitHub Releases")
+            print("\nSee packaging/README.md for signed builds and release verification.")
             return 0
         else:
             print("\nBuild FAILED — check errors above.")

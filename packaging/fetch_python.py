@@ -23,18 +23,20 @@ Notes:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import platform
 import shutil
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
 # Pinned python-build-standalone release + CPython version. Bump as needed.
 # Releases: https://github.com/astral-sh/python-build-standalone/releases
-PBS_RELEASE = "20240814"
-PY_VERSION = "3.12.5"
+PBS_RELEASE = "20261124"
+PY_VERSION = "3.12.16"
 
 BASE_URL = (
     "https://github.com/astral-sh/python-build-standalone/releases/download/"
@@ -48,6 +50,13 @@ TRIPLES = {
     ("win", "x64"): "x86_64-pc-windows-msvc",
     ("linux", "x64"): "x86_64-unknown-linux-gnu",
     ("linux", "arm64"): "aarch64-unknown-linux-gnu",
+}
+SHA256 = {
+    "aarch64-apple-darwin": "431b99a9c2cdd37ad9b06e425be0e520d2dbce0552abe454257abef592fe3634",
+    "x86_64-apple-darwin": "ccce24cfd3f56f62561d2c9480fcc567ca3a9bac68450cd73e11aeb631befa1f",
+    "x86_64-pc-windows-msvc": "8152ff5b6c6c044ddbbaa3531dda59cb9ce5bd6cb670d4c9ac2e3ab91afa8778",
+    "x86_64-unknown-linux-gnu": "6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461",
+    "aarch64-unknown-linux-gnu": "2e6b3576f96d5b8861e4c265ea6db3d19eb24027bbd6c22f044544989444b20b",
 }
 
 DEST = Path(__file__).resolve().parent.parent / "desktop" / "resources" / "python"
@@ -67,13 +76,17 @@ def asset_name(triple: str) -> str:
 
 
 def clean() -> None:
+    if DEST.resolve() != DEST:
+        raise ValueError(f"Runtime destination must be a regular directory: {DEST}")
     if not DEST.exists():
         print(f"Nothing to clean at {DEST}")
         return
     for child in DEST.iterdir():
         if child.name in (".gitkeep", "README.md"):
             continue
-        if child.is_dir():
+        if child.is_dir() and not child.is_symlink():
+            if child.resolve().parent != DEST:
+                raise ValueError(f"Refusing to remove a directory outside the runtime: {child}")
             shutil.rmtree(child)
         else:
             child.unlink()
@@ -90,46 +103,33 @@ def fetch(plat: str, arch: str) -> int:
     url = f"{BASE_URL}/{asset_name(triple)}"
     print(f"Downloading {url}")
     try:
-        with urllib.request.urlopen(url) as resp:  # noqa: S310 (trusted GitHub URL)
+        with urllib.request.urlopen(url, timeout=60) as resp:  # noqa: S310 (trusted GitHub URL)
             data = resp.read()
     except Exception as exc:  # pragma: no cover - network
         print(f"ERROR: download failed: {exc}")
         print("Check PBS_RELEASE / PY_VERSION or your network and retry.")
         return 1
 
-    # Reset destination (keep README + .gitkeep)
-    clean()
-    DEST.mkdir(parents=True, exist_ok=True)
-
+    if hashlib.sha256(data).hexdigest() != SHA256[triple]:
+        print(f"ERROR: SHA-256 mismatch for {asset_name(triple)}")
+        return 1
     print("Extracting…")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        tmp = DEST / "_extract"
-        if tmp.exists():
-            shutil.rmtree(tmp)
-        tmp.mkdir()
-        tar.extractall(tmp)  # noqa: S202 (trusted archive)
-        # Archive top-level is `python/`; move its contents up into DEST.
-        inner = tmp / "python"
-        src = inner if inner.is_dir() else tmp
-        for item in src.iterdir():
-            target = DEST / item.name
-            if target.exists():
-                if target.is_dir():
-                    shutil.rmtree(target)
-                else:
-                    target.unlink()
-            shutil.move(str(item), str(target))
-        shutil.rmtree(tmp)
+    DEST.parent.mkdir(parents=True, exist_ok=True)
+    executable = Path("python.exe") if plat == "win" else Path("bin/python3")
+    with tempfile.TemporaryDirectory(prefix="python-stage-", dir=DEST.parent) as tmp:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            tar.extractall(tmp, filter="data")
+        staged = Path(tmp) / "python"
+        if not (staged / executable).is_file():
+            print(f"ERROR: expected interpreter not found in {asset_name(triple)}")
+            return 1
+        clean()
+        DEST.mkdir(parents=True, exist_ok=True)
+        for item in staged.iterdir():
+            shutil.move(str(item), str(DEST / item.name))
 
-    # Sanity-check the resulting interpreter path.
-    interp = (
-        DEST / "python.exe" if plat == "win" else DEST / "bin" / "python3"
-    )
-    if interp.exists():
-        print(f"OK — bundled interpreter at {interp}")
-        return 0
-    print(f"WARNING: expected interpreter not found at {interp}; inspect {DEST}")
-    return 1
+    print(f"OK — verified bundled interpreter at {DEST / executable}")
+    return 0
 
 
 def main() -> int:

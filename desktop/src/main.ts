@@ -25,6 +25,12 @@ const VITE_DEV_URL = process.env.ORCHESTRATOR_VITE_URL ?? "http://127.0.0.1:5173
 
 // Mirror all main-process output to userData/logs/main.log so packaged-app
 // startup failures are diagnosable (a double-clicked GUI app has no console).
+const qaProfile = process.env.ORCHESTRATOR_QA_USER_DATA_DIR;
+if (qaProfile && path.isAbsolute(qaProfile)) {
+  fs.mkdirSync(qaProfile, { recursive: true });
+  app.setPath("userData", qaProfile);
+}
+
 const logFile = path.join(app.getPath("userData"), "logs", "main.log");
 function flog(line: string): void {
   try {
@@ -60,7 +66,9 @@ function getPreloadPath(): string {
 }
 
 function getAppIcon() {
-  const iconPath = path.join(__dirname, "..", "build", "icon.png");
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, "branding", "icon.png")
+    : path.join(__dirname, "..", "build", "icon.png");
   try {
     return nativeImage.createFromPath(iconPath);
   } catch {
@@ -74,10 +82,10 @@ async function createWindow(loadUrl: string): Promise<void> {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1024,
-    minHeight: 680,
+    minWidth: 760,
+    minHeight: 580,
     show: false,
-    backgroundColor: "#09090b",
+    backgroundColor: "#101119",
     title: "AI Orchestrator",
     icon,
     autoHideMenuBar: true,
@@ -154,7 +162,7 @@ async function createWindow(loadUrl: string): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   console.log("[app] bootstrap: starting backend…");
-  backend = new BackendManager();
+  backend = isDev ? new BackendManager() : new BackendManager(0);
   try {
     await backend.start();
     console.log(`[app] backend healthy at ${backend.baseUrl}`);
@@ -175,7 +183,7 @@ async function bootstrap(): Promise<void> {
     loadUrl = VITE_DEV_URL;
   } else {
     try {
-      uiServer = await startStaticServer(backend.baseUrl, DESKTOP_UI_PORT);
+      uiServer = await startStaticServer(backend.baseUrl, qaProfile ? 0 : DESKTOP_UI_PORT);
       loadUrl = `http://127.0.0.1:${getStaticServerPort(uiServer)}`;
     } catch (err) {
       const message =
