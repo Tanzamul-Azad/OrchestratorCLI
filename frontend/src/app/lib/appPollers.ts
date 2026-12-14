@@ -8,6 +8,7 @@ export type GitSnap = {
   branch?: string | null;
   files_changed?: number;
   is_repo?: boolean;
+  github_url?: string | null;
   [key: string]: unknown;
 };
 
@@ -32,6 +33,19 @@ export const gitStatusPoller = createSharedPoller<GitStatusState>(
   { snap: null, offline: false },
 );
 
+export const engineHealthPoller = createSharedPoller<boolean | null>(
+  async () => {
+    try {
+      const res = await apiFetch("/health", { timeoutMs: 3000 });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+  5000,
+  null,
+);
+
 /** Session list shared by Sidebar and SessionHistory. `null` = not loaded yet. */
 export const sessionsPoller: SharedPoller<SessionEntry[] | null> = createSharedPoller<
   SessionEntry[] | null
@@ -51,3 +65,29 @@ export const sessionsPoller: SharedPoller<SessionEntry[] | null> = createSharedP
 if (typeof window !== "undefined") {
   window.addEventListener(SESSIONS_CHANGED, () => sessionsPoller.refresh());
 }
+
+export type Project = {id: number; path: string; name: string; is_active: number};
+type ProjectCatalog = {
+  projects: Project[];
+  chats: {id: number; workspace_id: number | null; title: string; updated_at: string; busy: number}[];
+};
+
+export async function loadProjects(): Promise<ProjectCatalog> {
+  const res = await apiFetch("/workspace/projects", {cache: "no-store"});
+  if (!res.ok) throw new Error("Could not load projects.");
+  return res.json();
+}
+
+export async function activateProject(path: string, name: string, fileChat?: number): Promise<Project> {
+  const res = await apiFetch("/workspace/projects", {
+    method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({path, name, file_chat: fileChat}),
+  });
+  if (!res.ok) throw new Error((await res.json()).detail || "Could not open folder.");
+  gitStatusPoller.refresh();
+  projectsPoller.refresh();
+  return res.json();
+}
+
+export const projectsPoller = createSharedPoller<ProjectCatalog | null>(loadProjects, 6000, null);
+if (typeof window !== "undefined") window.addEventListener(SESSIONS_CHANGED, () => projectsPoller.refresh());

@@ -1,31 +1,27 @@
-import { useState, useEffect, useMemo } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { useState, useEffect } from "react";
 import {
-  Activity,
   ChevronDown,
-  CircleCheck,
-  CircleX,
-  Clock,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Pencil,
+  GitBranch,
   Loader2,
   Menu,
+  Plus,
   Search,
   Settings as SettingsIcon,
-  Sparkles,
+  Terminal as TerminalIcon,
   X,
 } from "lucide-react";
 import { OrchestratorLogo } from "./OrchestratorLogo";
-import { useStore, type Status, type SessionEntry } from "./store";
+import { toast } from "sonner";
+import { notifySessionsChanged } from "../lib/sessionsBus";
 import { apiFetch, healthCheckUrl } from "../lib/api";
-import { gitStatusPoller, sessionsPoller } from "../lib/appPollers";
+import { gitStatusPoller, projectsPoller, type Project } from "../lib/appPollers";
 import { useSharedPoller } from "../lib/sharedPoller";
 import { usePolling } from "../lib/usePolling";
-import { sortProvidersByHealth } from "../lib/providerSort";
-
-const STATUS_MAP: Record<Status, { dot: string; label: string; text: string }> = {
-  online: { dot: "bg-emerald-500", label: "online", text: "text-emerald-600 dark:text-emerald-400" },
-  offline: { dot: "bg-zinc-400", label: "offline", text: "text-zinc-500" },
-  limited: { dot: "bg-rose-500", label: "rate-limited", text: "text-rose-600 dark:text-rose-400" },
-};
+import { type View } from "./TopBar";
 
 const fmtWhen = (t: number) => {
   const diff = Date.now() - t;
@@ -37,72 +33,40 @@ const fmtWhen = (t: number) => {
   return `${Math.floor(h / 24)}d ago`;
 };
 
-const STATUS_ICON: Record<SessionEntry["status"], { Icon: typeof CircleCheck; cls: string }> = {
-  completed: { Icon: CircleCheck, cls: "text-emerald-500" },
-  active: { Icon: Loader2, cls: "text-indigo-500 animate-spin" },
-  paused: { Icon: Clock, cls: "text-amber-500" },
-  archived: { Icon: CircleX, cls: "text-zinc-400" },
-};
-
-function HistoryItem({
-  s,
-  onSelect,
-}: {
-  s: SessionEntry;
-  onSelect?: () => void;
-}) {
-  const { Icon, cls } = STATUS_ICON[s.status];
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onSelect?.()}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect?.();
-        }
-      }}
-      className="group flex cursor-pointer items-start gap-2 rounded-md border border-transparent px-2 py-1.5 transition hover:border-zinc-200/70 hover:bg-white dark:hover:border-white/[0.06] dark:hover:bg-white/[0.03]"
-    >
-      <Icon className={`mt-0.5 h-3 w-3 shrink-0 ${cls}`} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[11.5px] leading-snug text-zinc-800 dark:text-zinc-200">
-          {s.prompt}
-        </div>
-        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9px] text-zinc-500">
-          <span>{fmtWhen(s.startedAt)}</span>
-          <span>·</span>
-          <span>{s.agents.length} agents</span>
-          <span>·</span>
-          <span>${s.spend.toFixed(2)}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
+type OpenProject = (project: Pick<Project, "path" | "name">, chat?: number, fileChat?: boolean) => Promise<boolean>;
 
 export function Sidebar({
   view,
   onView,
   onOpenSettings,
+  onNewSession,
   mobileOpen = false,
   onCloseMobile,
-  onSelectSession,
+  activeSessionId = null,
+  onProject,
+  projectId,
+  activeAgents = [],
+  onFocusAgent,
 }: {
-  view?: string;
-  onView?: (v: "chat" | "processes" | "settings") => void;
+  view?: View;
+  onView?: (v: View) => void;
   onOpenSettings?: () => void;
+  onNewSession?: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
-  /** Load a session's messages in the main chat view */
-  onSelectSession?: (sessionId: number) => void;
+  activeSessionId?: number | null;
+  onProject: OpenProject;
+  projectId?: number;
+  activeAgents?: { id: string; name: string; live: boolean; executing: boolean }[];
+  onFocusAgent?: (slug: string) => void;
 }) {
-  const { providers } = useStore();
-  const sortedProviders = useMemo(() => sortProvidersByHealth(providers), [providers]);
   const [collapsed, setCollapsed] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(true);
-  const [gitOpen, setGitOpen] = useState(true);
+  const [folded, setFolded] = useState<Record<number, boolean>>({});
+  const [adding, setAdding] = useState(false);
+  const [folderPath, setFolderPath] = useState("");
+  const [editing, setEditing] = useState<number | null>(null);
+  const [title, setTitle] = useState("");
+  const [gitOpen, setGitOpen] = useState(false);
   const [q, setQ] = useState("");
   const [backendHealthy, setBackendHealthy] = useState(false);
   const [backendLatencyMs, setBackendLatencyMs] = useState<number | null>(null);
@@ -119,8 +83,7 @@ export function Sidebar({
     "checkout",
   ]);
 
-  // Session list + git status come from pollers shared with TopBar/SessionHistory.
-  const remoteSessions = useSharedPoller(sessionsPoller);
+  const catalog = useSharedPoller(projectsPoller);
   const gitStatus = useSharedPoller(gitStatusPoller);
   const git: any = backendHealthy ? gitStatus.snap : null;
 
@@ -154,10 +117,10 @@ export function Sidebar({
     }
   };
 
-  const sessions = remoteSessions ?? [];
+
 
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 1024px)");
+    const mq = window.matchMedia("(max-width: 1120px)");
     const apply = () => setCollapsed(mq.matches);
     apply();
     mq.addEventListener("change", apply);
@@ -172,9 +135,7 @@ export function Sidebar({
         timeoutMs: 8000,
         signal,
       });
-      if (!response.ok) {
-        throw new Error(`Health check failed with status ${response.status}`);
-      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       await response.json();
       setBackendHealthy(true);
       setBackendLatencyMs(Math.max(1, Math.round(performance.now() - startedAt)));
@@ -186,187 +147,263 @@ export function Sidebar({
     }
   }, 15000);
 
-  const filtered = sessions.filter((s) =>
-    s.prompt.toLowerCase().includes(q.toLowerCase())
-  );
+  const query = q.trim().toLowerCase();
+  const projects = catalog?.projects ?? [];
+  const current = projects.find(p => p.id === projectId);
+  const chats = catalog?.chats ?? [];
+  const groups = [...projects];
+  if (chats.some(c => c.workspace_id == null)) groups.push({id: 0, name: "Unfiled chats", path: "", is_active: 0});
+  const visible = groups.map(project => ({
+    project, items: chats.filter(c => (c.workspace_id ?? 0) === project.id &&
+      (project.name.toLowerCase().includes(query) || c.title.toLowerCase().includes(query))),
+  })).filter(g => g.items.length || (g.project.name.toLowerCase().includes(query) &&
+    (g.project.id === projectId || g.project.name !== "workspace")));
+
+  async function open(project: Pick<Project, "path" | "name">, chat?: number, fileChat = false) {
+    if (await onProject(project, chat, fileChat)) {
+      setAdding(false);
+      setFolderPath("");
+      setQ("");
+      onCloseMobile?.();
+    }
+  }
+
+  async function addProject() {
+    const pick = window.electronAPI?.selectWorkspaceFolder;
+    if (!pick) return setAdding(true);
+    const path = await pick();
+    if (path) await open({path, name: ""});
+  }
+
+  async function rename(id: number) {
+    if (!title.trim()) return;
+    try {
+      const res = await apiFetch("/sessions/" + id, {
+        method: "PUT", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({title: title.trim()}),
+      });
+      if (!res.ok) throw new Error();
+      setEditing(null);
+      notifySessionsChanged();
+    } catch { toast.error("Could not rename this chat."); }
+  }
 
   const content = (
     <>
-      <div className="flex items-center gap-2.5 border-b border-zinc-200/70 px-4 py-4 dark:border-white/[0.06]">
-        <OrchestratorLogo size={32} className="drop-shadow-[0_0_14px_rgba(139,92,246,0.5)]" />
-        <span className="flex-1 bg-gradient-to-r from-indigo-400 via-violet-400 to-fuchsia-400 bg-clip-text text-[14px] leading-none tracking-tight text-transparent">
+      {/* Brand + Collapse */}
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200 px-3 dark:border-zinc-800/80">
+        <OrchestratorLogo size={24} />
+        <span className="flex-1 text-[13.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
           Orchestrator
         </span>
         <button
+          type="button"
           onClick={() => (mobileOpen ? onCloseMobile?.() : setCollapsed(true))}
           title="Collapse sidebar"
-          className="rounded-md border border-zinc-200/70 bg-white p-1.5 text-zinc-500 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-400 dark:hover:bg-white/[0.06]"
+          className="rounded-md p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
         >
           {mobileOpen ? <X className="h-3.5 w-3.5" /> : <Menu className="h-3.5 w-3.5" />}
         </button>
       </div>
 
-      <div className="border-b border-zinc-200/70 px-3 py-3 dark:border-white/[0.06]">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500 dark:text-zinc-400">
-            <Clock className="h-2.5 w-2.5" /> History
-          </span>
-          <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
-            {sessions.length} sessions
-          </span>
-        </div>
-        <div className="mt-2.5 flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2 dark:border-white/[0.06] dark:bg-black/30">
+      {/* Primary action: New chat */}
+      <div className="shrink-0 space-y-2 border-b border-zinc-200 p-3 dark:border-zinc-800/80">
+        <button
+          type="button"
+          onClick={() => {
+            onNewSession?.();
+            onCloseMobile?.();
+          }}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-[12px] font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          New chat
+        </button>
+
+        <div className="flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 dark:border-zinc-800 dark:bg-[#111318]">
           <Search className="h-3 w-3 text-zinc-400" />
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search history"
+            placeholder="Search projects and chats…"
             className="w-full bg-transparent py-1.5 text-[11.5px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
           />
         </div>
       </div>
 
-      <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
-        <div className="overflow-hidden rounded-lg border border-zinc-200/70 bg-white/40 dark:border-white/[0.07] dark:bg-white/[0.015]">
-          <button
-            onClick={() => setHistoryOpen((o) => !o)}
-            className="flex w-full items-center justify-between px-3 py-2.5"
-          >
-            <div className="flex items-center gap-2">
-              <span className="bg-gradient-to-r from-indigo-400 to-fuchsia-400 bg-clip-text font-mono text-[10.5px] uppercase tracking-[0.22em] text-transparent">
-                Recent Sessions
-              </span>
-              <span className="rounded-md border border-zinc-200/70 bg-white px-1.5 py-0.5 font-mono text-[9px] text-zinc-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300">
-                {filtered.length}
-              </span>
+      {/* Scrollable middle: Agents + Sessions + Git */}
+      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        <nav aria-label="Projects" className="mb-6">
+          <div className="mb-2 flex items-center justify-between px-1 text-xs font-semibold text-zinc-500">
+            Projects
+            <button type="button" title="Open project folder" onClick={() => void addProject()}
+              className="flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-indigo-600 hover:bg-indigo-500/10 dark:text-indigo-300">
+              <FolderPlus size={14} /> Open
+            </button>
+          </div>
+          {adding && <form className="mb-3 space-y-2 rounded-lg border border-zinc-300 p-2 text-xs dark:border-zinc-700"
+            onSubmit={e => { e.preventDefault(); if (folderPath.trim()) void open({path:folderPath.trim(), name:""}); }}>
+            <label className="block">Local folder path
+              <input autoFocus required value={folderPath} onChange={e => setFolderPath(e.target.value)}
+                className="mt-1 block w-full rounded border border-zinc-400/40 bg-transparent p-1.5" />
+            </label>
+            <div className="flex justify-end gap-3">
+              <button type="button" onClick={() => setAdding(false)}>Cancel</button>
+              <button className="rounded bg-indigo-600 px-2 py-1 text-white">Open folder</button>
             </div>
-            <ChevronDown
-              className={`h-3.5 w-3.5 text-zinc-400 transition ${historyOpen ? "rotate-0" : "-rotate-90"}`}
-            />
-          </button>
-          <AnimatePresence initial={false}>
-            {historyOpen && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                className="overflow-hidden"
-              >
-                <div className="space-y-0.5 border-t border-zinc-200/70 p-1.5 dark:border-white/[0.06]">
-                  {filtered.length === 0 ? (
-                    <div className="px-2 py-6 text-center">
-                      <Clock className="mx-auto h-4 w-4 text-zinc-400" />
-                      <p className="mt-2 text-[10.5px] text-zinc-500">
-                        {sessions.length === 0
-                          ? "No sessions yet — dispatch a task to start."
-                          : `No matches for "${q}".`}
-                      </p>
-                    </div>
-                  ) : (
-                    filtered.map((s) => (
-                      <HistoryItem
-                        key={s.id}
-                        s={s}
-                        onSelect={() => {
-                          const n = Number(s.id);
-                          if (!Number.isNaN(n)) {
-                            onSelectSession?.(n);
-                            onCloseMobile?.();
-                          }
-                        }}
-                      />
-                    ))
-                  )}
-                </div>
-              </motion.div>
+          </form>}
+          {!visible.length && <p className="p-2 text-xs text-zinc-500">{catalog ? "No matching projects or chats" : "Loading projects…"}</p>}
+          {visible.map(({project: p, items}) => {
+            const selected = projectId === p.id;
+            const show = query || !(folded[p.id] ?? !selected);
+            return <div key={p.id} className="mb-2">
+              <div className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-zinc-500/10">
+                <button aria-label={"Toggle " + p.name} aria-expanded={Boolean(show)}
+                  onClick={() => setFolded({...folded, [p.id]: Boolean(show)})}>
+                  <ChevronDown size={14} className={show ? "text-zinc-500" : "-rotate-90 text-zinc-500"} />
+                </button>
+                <button title={p.path || "Assign an older chat to this project"} type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-[13px] font-medium"
+                  onClick={() => {
+                    setFolded({...folded, [p.id]: !p.id && Boolean(show)});
+                    if (p.id) void open(p, items[0]?.id);
+                  }}>
+                  {selected ? <FolderOpen size={16} className="shrink-0 text-indigo-500" /> : <Folder size={16} className="shrink-0 text-zinc-500" />}
+                  <span className="truncate">{p.name}</span>
+                </button>
+                {items.some(c => c.busy) && <Loader2 aria-label="Running" size={12} className="animate-spin text-emerald-500" />}
+                {!!p.id && <button title={"New chat in " + p.name} className="rounded p-1 text-zinc-500 hover:bg-zinc-500/15"
+                  onClick={() => {setFolded({...folded,[p.id]:false}); void open(p, 0);}}><Plus size={14}/></button>}
+              </div>
+              {show && <div className="ml-3 space-y-0.5 border-l border-zinc-300/70 pl-2 dark:border-zinc-800">
+                {!items.length && <p className="p-2 text-xs text-zinc-500">No chats yet</p>}
+                {items.map(c => editing === c.id ?
+                  <form key={c.id} onSubmit={e => { e.preventDefault(); void rename(c.id); }}>
+                    <input autoFocus aria-label="Chat title" maxLength={120} value={title} onChange={e => setTitle(e.target.value)}
+                      onKeyDown={e => {if (e.key === "Escape") setEditing(null);}}
+                      onBlur={() => setEditing(null)}
+                      className="w-full rounded border border-indigo-500 bg-transparent p-1.5 text-xs"/>
+                  </form> :
+                  <div key={c.id} className={"group flex items-center rounded-md px-2 " +
+                    (c.id === activeSessionId ? "bg-indigo-500/10 text-indigo-800 dark:text-indigo-200" : "text-zinc-600 hover:bg-zinc-500/10 dark:text-zinc-400")}>
+                    <button title={c.title} aria-current={c.id === activeSessionId ? "page" : undefined}
+                      className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-[12px]"
+                      onClick={() => {
+                        if (p.id) void open(p, c.id);
+                        else if (current && confirm("File this older chat under " + current.path + "? Future tasks will use this folder.")) void open(current,c.id,true);
+                      }}>
+                      {!!c.busy && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500"/>}
+                      <span className="truncate">{c.title}</span>
+                    </button>
+                    <span className="ml-1 text-[10px] tabular-nums text-zinc-500 group-hover:hidden group-focus-within:hidden">{fmtWhen(Date.parse(c.updated_at))}</span>
+                    <button title="Rename chat" className="w-0 overflow-hidden text-zinc-500 group-hover:w-5 group-focus-within:w-5"
+                      onClick={() => {setEditing(c.id); setTitle(c.title);}}><Pencil size={13}/></button>
+                  </div>)}
+              </div>}
+            </div>;
+          })}
+        </nav>
+        {/* Active CLI Agents quick-focus list */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between px-1">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+              CLI Panels
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSettings?.();
+                onCloseMobile?.();
+              }}
+              className="font-mono text-[10px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+            >
+              Manage
+            </button>
+          </div>
+          <div className="space-y-1">
+            {activeAgents.length === 0 ? (
+              <div className="rounded-md border border-dashed border-zinc-200 px-2.5 py-2 text-[11px] text-zinc-500 dark:border-zinc-800">
+                No agents enabled.
+              </div>
+            ) : (
+              activeAgents.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => {
+                    onFocusAgent?.(a.id);
+                    onCloseMobile?.();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md border border-zinc-200/80 bg-white px-2.5 py-1.5 text-left transition hover:border-zinc-300 dark:border-zinc-800/80 dark:bg-[#111318] dark:hover:border-zinc-700"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        a.executing
+                          ? "bg-emerald-500 animate-pulse"
+                          : a.live
+                          ? "bg-emerald-500"
+                          : "bg-zinc-400"
+                      }`}
+                    />
+                    <span className="text-[12px] font-medium text-zinc-800 dark:text-zinc-200">
+                      {a.name}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[9.5px] text-zinc-500">
+                    {a.executing ? "agent working" : a.live ? "shell open" : "shell closed"}
+                  </span>
+                </button>
+              ))
             )}
-          </AnimatePresence>
+          </div>
         </div>
 
-        <div className="overflow-hidden rounded-lg border border-zinc-200/70 bg-white/40 dark:border-white/[0.07] dark:bg-white/[0.015]">
+        {/* Git quick control */}
+        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/50 dark:border-zinc-800/80 dark:bg-[#101217]">
           <button
+            type="button"
             onClick={() => setGitOpen((o) => !o)}
-            className="flex w-full items-center justify-between px-3 py-2.5"
+            className="flex w-full items-center justify-between px-2.5 py-2"
           >
-            <div className="flex items-center gap-2">
-              <span className="bg-gradient-to-r from-indigo-400 to-fuchsia-400 bg-clip-text font-mono text-[10.5px] uppercase tracking-[0.22em] text-transparent">
-                Git Handling
+            <div className="flex items-center gap-1.5">
+              <GitBranch className="h-3 w-3 text-zinc-400" />
+              <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                Git
               </span>
-              <span
-                className={`rounded-md border px-1.5 py-0.5 font-mono text-[9px] ${
-                  !git?.is_repo
-                    ? "border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-white/10 dark:bg-white/[0.04]"
-                    : (git?.files_changed ?? 0) === 0
-                    ? "border-emerald-300/40 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300"
-                    : "border-amber-300/40 bg-amber-50 text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-300"
-                }`}
-              >
-                {!backendHealthy
-                  ? "offline"
-                  : git?.error
-                  ? "no workspace"
-                  : !git?.is_repo
-                  ? "no repo"
-                  : (git?.files_changed ?? 0) === 0
-                  ? "clean"
-                  : `${git.files_changed} dirty`}
-              </span>
+              {git?.is_repo && (
+                <span className="font-mono text-[9.5px] text-zinc-500">
+                  · {(git.files_changed ?? 0) === 0 ? "clean" : `${git.files_changed} dirty`}
+                </span>
+              )}
             </div>
             <ChevronDown
               className={`h-3.5 w-3.5 text-zinc-400 transition ${gitOpen ? "rotate-0" : "-rotate-90"}`}
             />
           </button>
-          <AnimatePresence initial={false}>
-            {gitOpen && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                className="overflow-hidden"
-              >
-                {backendHealthy && git?.error ? (
-                  <div className="space-y-2 border-t border-zinc-200/70 p-3 dark:border-white/[0.06]">
-                    <p className="text-[11px] leading-relaxed text-zinc-500">
-                      No workspace folder configured — git tracking, artifacts, and
-                      shared context need one.
-                    </p>
-                    <button
-                      onClick={onOpenSettings}
-                      className="w-full rounded-md border border-amber-300/50 bg-amber-50 px-2 py-1.5 text-[11.5px] text-amber-800 transition hover:bg-amber-100 dark:border-amber-400/25 dark:bg-amber-400/[0.08] dark:text-amber-300 dark:hover:bg-amber-400/[0.15]"
-                    >
-                      Set workspace folder
-                    </button>
-                  </div>
-                ) : (
-                <div className="space-y-2 border-t border-zinc-200/70 p-3 dark:border-white/[0.06]">
+          {gitOpen && (
+            <div className="space-y-2 border-t border-zinc-200 p-2.5 dark:border-zinc-800/80">
+              {backendHealthy && git?.error ? (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="w-full rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                >
+                  Set workspace folder
+                </button>
+              ) : (
+                <>
                   <GitField label="Branch" value={git?.branch ?? "—"} mono />
-                  <GitField
-                    label="Status"
-                    value={
-                      !backendHealthy
-                        ? "waiting for backend…"
-                        : !git?.is_repo
-                        ? "not a git repo"
-                        : (git?.files_changed ?? 0) === 0
-                        ? "working tree clean"
-                        : `${git.files_changed} file${git.files_changed === 1 ? "" : "s"} changed`
-                    }
-                    valueClass={
-                      (git?.files_changed ?? 0) === 0
-                        ? "text-emerald-600 dark:text-emerald-300"
-                        : "text-amber-600 dark:text-amber-300"
-                    }
-                  />
                   <GitField label="HEAD" value={git?.head_short ?? "—"} mono />
-                  {git?.head_subject && (
-                    <GitField label="Last" value={git.head_subject} truncate />
+                  {git?.head_subject && <GitField label="Last" value={git.head_subject} truncate />}
+                  {git?.github_url && (
+                    <div className="flex flex-wrap gap-2 text-[11px] text-blue-700 dark:text-blue-300">
+                      <a href={git.github_url} target="_blank" rel="noreferrer" className="hover:underline">GitHub repository</a>
+                      <a href={git.github_url + "/pulls"} target="_blank" rel="noreferrer" className="hover:underline">Pull requests</a>
+                    </div>
                   )}
-                  {git?.workspace_path && (
-                    <GitField label="Path" value={git.workspace_path} mono truncate />
-                  )}
-
-                  <div className="mt-2 flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 dark:border-white/[0.07] dark:bg-black/40">
-                    <span className="font-mono text-[11px] text-indigo-500">›</span>
+                  <div className="flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 dark:border-zinc-800 dark:bg-black/40">
+                    <span className="font-mono text-[11px] text-zinc-400">$</span>
                     <input
                       value={gitCmd}
                       onChange={(e) => setGitCmd(e.target.value)}
@@ -376,84 +413,38 @@ export function Sidebar({
                           void runGit();
                         }
                       }}
-                      placeholder="git status / log / branch / diff…"
+                      placeholder="git status / diff / log…"
                       className="flex-1 bg-transparent py-1.5 font-mono text-[10.5px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
                     />
                   </div>
                   {gitOutput && (
-                    <pre className="max-h-32 overflow-auto rounded border border-zinc-200/70 bg-black/80 px-2 py-1.5 font-mono text-[10px] leading-snug text-zinc-200 dark:border-white/[0.05]">
+                    <pre className="max-h-28 overflow-auto rounded border border-zinc-200 bg-[#0B0D11] p-2 font-mono text-[10px] leading-snug text-zinc-200 dark:border-zinc-800">
                       {gitOutput}
                     </pre>
                   )}
-                </div>
-                )}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Watch Live Processes Button */}
-        <button
-          onClick={() => onView?.(view === "processes" ? "chat" : "processes")}
-          className={`group relative flex w-full items-center justify-between overflow-hidden rounded-lg border px-3.5 py-3 transition-all duration-300 ${
-            view === "processes"
-              ? "border-indigo-500/50 bg-gradient-to-r from-indigo-500/10 via-violet-500/10 to-fuchsia-500/10 shadow-[0_0_14px_rgba(99,102,241,0.12)]"
-              : "border-zinc-200/70 bg-white/40 hover:border-indigo-500/30 hover:bg-white/60 dark:border-white/[0.07] dark:bg-white/[0.015] dark:hover:bg-white/[0.03]"
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <span className={`relative flex h-5 w-5 items-center justify-center rounded-md transition-colors ${
-              view === "processes"
-                ? "bg-indigo-500 text-white"
-                : "bg-zinc-100 text-zinc-500 group-hover:bg-indigo-50 group-hover:text-indigo-500 dark:bg-white/[0.04] dark:text-zinc-400 dark:group-hover:bg-indigo-500/10"
-            }`}>
-              <Activity className={`h-3 w-3 ${view === "processes" ? "animate-pulse" : ""}`} />
-            </span>
-            <div className="text-left">
-              <span className="block font-mono text-[9px] uppercase tracking-[0.15em] text-zinc-500 dark:text-zinc-400">
-                System Monitor
-              </span>
-              <span className="block text-[11.5px] font-semibold text-zinc-800 dark:text-zinc-200">
-                Watch Live Processes
-              </span>
+                </>
+              )}
             </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {view === "processes" ? (
-              <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 font-mono text-[9px] font-semibold text-indigo-500 animate-pulse dark:bg-indigo-500/20">
-                ACTIVE
-              </span>
-            ) : (
-              <span className="font-mono text-[9px] text-zinc-400 group-hover:text-zinc-600 dark:group-hover:text-zinc-300">
-                Open ›
-              </span>
-            )}
-          </div>
-        </button>
+          )}
+        </div>
       </div>
 
-      <div className="border-t border-zinc-200/70 px-3 py-3 pb-32 dark:border-white/[0.06]">
-        <div className={`rounded-lg border px-3 py-2 ${
-          backendHealthy
-            ? "border-emerald-300/40 bg-emerald-50 dark:border-emerald-400/15 dark:bg-emerald-400/[0.04]"
-            : "border-rose-300/40 bg-rose-50 dark:border-rose-400/15 dark:bg-rose-400/[0.04]"
-        }`}>
-          <div className="flex items-center gap-1.5">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
-                backendHealthy ? "bg-emerald-400" : "bg-rose-400"
-              }`} />
-              <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
+      {/* Footer: Backend health */}
+      <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-800/80">
+        <div className="flex items-center justify-between rounded-md border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-800 dark:bg-[#111318]">
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-2 w-2 rounded-full ${
                 backendHealthy ? "bg-emerald-500" : "bg-rose-500"
-              }`} />
-            </span>
-            <span className="text-[11px] text-zinc-900 dark:text-white">
-              {backendHealthy ? "Backend healthy" : "Backend unreachable"}
+              }`}
+            />
+            <span className="text-[11.5px] font-medium text-zinc-800 dark:text-zinc-200">
+              {backendHealthy ? "Local engine ready" : "Backend offline"}
             </span>
           </div>
-          <div className="mt-1 font-mono text-[9px] text-zinc-500 dark:text-zinc-400">
-            {healthCheckUrl().replace(/^https?:\/\//, "")} · {backendLatencyMs ? `${backendLatencyMs}ms` : "offline"}
-          </div>
+          <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+            {backendLatencyMs ? `${backendLatencyMs}ms` : "—"}
+          </span>
         </div>
       </div>
     </>
@@ -461,71 +452,68 @@ export function Sidebar({
 
   return (
     <>
-      <AnimatePresence>
-        {mobileOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={onCloseMobile}
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm md:hidden"
-            />
-            <motion.aside
-              initial={{ x: -320 }}
-              animate={{ x: 0 }}
-              exit={{ x: -320 }}
-              transition={{ type: "spring", stiffness: 360, damping: 36 }}
-              className="fixed inset-y-0 left-0 z-50 flex w-[300px] flex-col border-r border-zinc-200/70 bg-zinc-50 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950 md:hidden"
-            >
-              {content}
-            </motion.aside>
-          </>
-        )}
-      </AnimatePresence>
+      {mobileOpen && (
+        <>
+          <div
+            onClick={onCloseMobile}
+            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden"
+          />
+          <aside className="fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-[#0E1014] md:hidden">
+            {content}
+          </aside>
+        </>
+      )}
 
       {collapsed ? (
-        <aside className="hidden h-full w-[64px] shrink-0 flex-col items-center gap-2 border-r border-zinc-200/70 bg-zinc-50/40 py-3 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950/40 md:flex">
-          <OrchestratorLogo size={36} className="drop-shadow-[0_0_14px_rgba(139,92,246,0.45)]" />
+        <aside className="hidden h-full w-[56px] shrink-0 flex-col items-center gap-2 border-r border-zinc-200 bg-zinc-50 py-2.5 dark:border-zinc-800/80 dark:bg-[#0E1014] md:flex">
+          <OrchestratorLogo size={26} />
           <button
+            type="button"
             onClick={() => setCollapsed(false)}
             title="Expand sidebar"
-            className="rounded-md border border-zinc-200/70 bg-white p-1.5 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+            className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
           >
             <Menu className="h-3.5 w-3.5" />
           </button>
-          <div className="mt-2 flex flex-1 flex-col items-center gap-2 overflow-y-auto">
-            {sortedProviders.map((p) => {
-              const s = STATUS_MAP[p.status];
-              return (
-                <div
-                  key={p.id}
-                  title={`${p.name} · ${s.label}`}
-                  className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200/70 bg-white/60 dark:border-white/[0.07] dark:bg-white/[0.02]"
-                >
-                  <span className={`${p.color} font-mono text-[15px] leading-none`}>{p.glyph}</span>
-                  <span
-                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-zinc-50 dark:ring-zinc-950 ${s.dot}`}
-                  />
-                </div>
-              );
-            })}
+          <button
+            type="button"
+            onClick={() => onNewSession?.()}
+            title="New session"
+            className="rounded-md bg-zinc-900 p-1.5 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <div className="mt-1 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto">
+            {activeAgents.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => onFocusAgent?.(a.id)}
+                title={`${a.name} (${a.executing ? "agent working" : a.live ? "shell open" : "shell closed"})`}
+                className="relative flex h-8 w-8 items-center justify-center rounded-md border border-zinc-200 bg-white font-mono text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+              >
+                {a.name.slice(0, 1)}
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-zinc-50 dark:ring-[#0E1014] ${
+                    a.live ? "bg-emerald-500" : "bg-zinc-400"
+                  }`}
+                />
+              </button>
+            ))}
           </div>
           <button
-            onClick={() => onView?.(view === "processes" ? "chat" : "processes")}
-            title="Watch Live Processes"
-            className={`mb-1 rounded-md border p-1.5 transition ${
-              view === "processes"
-                ? "border-indigo-500 bg-indigo-500/10 text-indigo-500 dark:bg-indigo-500/20"
-                : "border-zinc-200/70 bg-white text-zinc-500 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-400 dark:hover:bg-white/[0.06]"
-            }`}
+            type="button"
+            onClick={() => onView?.(view === "processes" ? "split" : "processes")}
+            title="Monitor view"
+            className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-500 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
           >
-            <Activity className={`h-3.5 w-3.5 ${view === "processes" ? "animate-pulse" : ""}`} />
+            <TerminalIcon className="h-3.5 w-3.5" />
           </button>
           {onOpenSettings && (
             <button
+              type="button"
               onClick={onOpenSettings}
-              className="mb-1 rounded-md border border-zinc-200/70 bg-white p-1.5 text-zinc-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-400"
+              className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-500 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
               title="Settings"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
@@ -533,7 +521,7 @@ export function Sidebar({
           )}
         </aside>
       ) : (
-        <aside className="hidden h-full w-[320px] shrink-0 flex-col border-r border-zinc-200/70 bg-zinc-50/40 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950/40 md:flex">
+        <aside className="hidden h-full w-[264px] shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800/80 dark:bg-[#0E1014] md:flex">
           {content}
         </aside>
       )}
@@ -546,23 +534,19 @@ function GitField({
   value,
   mono,
   truncate,
-  valueClass,
 }: {
   label: string;
   value: string;
   mono?: boolean;
   truncate?: boolean;
-  valueClass?: string;
 }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="w-12 shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-zinc-500 dark:text-zinc-400">
+      <span className="w-11 shrink-0 font-mono text-[9.5px] uppercase text-zinc-500">
         {label}
       </span>
       <span
-        className={`flex-1 ${truncate ? "truncate" : ""} ${mono ? "font-mono" : ""} text-[11px] ${
-          valueClass || "text-zinc-800 dark:text-zinc-200"
-        }`}
+        className={`flex-1 ${truncate ? "truncate" : ""} ${mono ? "font-mono" : ""} text-[11px] text-zinc-800 dark:text-zinc-200`}
       >
         {value}
       </span>
@@ -570,5 +554,4 @@ function GitField({
   );
 }
 
-// Re-export Dropdown for other components that import it from Sidebar (Settings, TerminalCard).
 export { Dropdown } from "./Dropdown";

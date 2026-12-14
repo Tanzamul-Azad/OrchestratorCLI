@@ -45,6 +45,12 @@ export function orchestratorFromApi(
   return {
     ...base,
     model,
+    workerModels: data.worker_models && typeof data.worker_models === "object"
+      ? Object.fromEntries(Object.entries(data.worker_models).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : base.workerModels,
+    criticalModels: data.critical_models && typeof data.critical_models === "object"
+      ? Object.fromEntries(Object.entries(data.critical_models).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : base.criticalModels,
     routingStrategy: api.routing_strategy
       ? routingStrategyFromBackend(api.routing_strategy)
       : base.routingStrategy,
@@ -64,6 +70,8 @@ export function orchestratorToApiPayload(orchestrator: OrchestratorCfg) {
     routing_strategy: routingStrategyToBackend(orchestrator.routingStrategy),
     config_data: {
       model_name: orchestrator.model,
+      worker_models: orchestrator.workerModels ?? {},
+      critical_models: orchestrator.criticalModels ?? {},
       parallelism: orchestrator.parallelism,
       auto_failover: orchestrator.autoFailover,
       global_daily_cap: orchestrator.globalDailyCap,

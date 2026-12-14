@@ -41,15 +41,6 @@ const AGENT_COLORS: Record<string, string> = {
   "grok": "#ef4444",
 };
 
-const DEMO_ROUTES: Route[] = [
-  { id: "r1", task: "Frontend hero section", target: "Gemini 3 Pro", short: "Gemini", color: "#6366f1", type: "ui", confidence: 96 },
-  { id: "r2", task: "Backend auth refactor", target: "Claude Sonnet 4.6", short: "Claude", color: "#f59e0b", type: "logic", confidence: 94 },
-  { id: "r3", task: "Schema migration", target: "Codex / gpt-codex", short: "Codex", color: "#10b981", type: "db", confidence: 91 },
-  { id: "r4", task: "Build profiling", target: "DeepSeek v3", short: "DeepSeek", color: "#a855f7", type: "perf", confidence: 88 },
-  { id: "r5", task: "Test generation", target: "Copilot CLI", short: "Copilot", color: "#64748b", type: "qa", confidence: 92 },
-  { id: "r6", task: "Doc translation", target: "Kimi K2", short: "Kimi", color: "#ec4899", type: "i18n", confidence: 90 },
-];
-
 const ROUTE_COLORS = ["#6366f1", "#f59e0b", "#10b981", "#a855f7", "#64748b", "#ec4899"];
 
 function mapApiRoute(row: Record<string, unknown>, index: number): Route {
@@ -121,13 +112,11 @@ function parseDivisionsMd(text: string): AgentNode[] {
 }
 
 export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: number | null }) {
-  const [routes, setRoutes] = useState<Route[]>(DEMO_ROUTES);
-  const [isDemo, setIsDemo] = useState(true);
+  const [routes, setRoutes] = useState<Route[]>([]);
   const [active, setActive] = useState(0);
   const [running, setRunning] = useState(true);
   const [logs, setLogs] = useState<string[]>([
-    "[00:00:01] orchestrator awake",
-    "[00:00:02] waiting for routing history…",
+    "Waiting for live routing events…",
   ]);
 
   // Actual plan state
@@ -181,12 +170,10 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
       const rows = Array.isArray(data.routes) ? data.routes : [];
       if (signal.aborted) return;
       if (rows.length === 0) {
-        setRoutes(DEMO_ROUTES);
-        setIsDemo(true);
+        setRoutes([]);
         return;
       }
       setRoutes(rows.map((row: Record<string, unknown>, i: number) => mapApiRoute(row, i)));
-      setIsDemo(false);
       setLogs(
         rows.slice(0, 6).map((row: Record<string, unknown>) => {
           const ts = String(row.created_at ?? "").slice(11, 19) || "00:00:00";
@@ -195,8 +182,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
       );
     } catch {
       if (!signal.aborted) {
-        setRoutes(DEMO_ROUTES);
-        setIsDemo(true);
+        setRoutes([]);
       }
     }
   }, 20000);
@@ -244,25 +230,25 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-200/70 bg-white/60 backdrop-blur dark:border-white/[0.07] dark:bg-gradient-to-br dark:from-zinc-950/80 dark:via-zinc-950/40 dark:to-indigo-950/20">
-      <div className="flex items-center justify-between border-b border-zinc-200/70 px-4 py-3 dark:border-white/[0.06]">
+    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-[#111318]">
+      <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-800">
         <div className="flex items-center gap-2">
-          <OrchestratorLogo size={28} className="drop-shadow-[0_0_10px_rgba(139,92,246,0.5)]" />
+          <OrchestratorLogo size={24} />
           <div className="leading-tight">
-            <div className="bg-gradient-to-r from-indigo-400 via-violet-400 to-fuchsia-400 bg-clip-text text-[12.5px] text-transparent">
-              {hasPlan ? "Active Session Plan Graph" : "Orchestrator routing"}
+            <div className="text-[12.5px] font-medium text-zinc-900 dark:text-zinc-100">
+              {hasPlan ? "Active Session Plan Graph" : "Orchestrator Routing"}
             </div>
             <div className="font-mono text-[9.5px] text-zinc-500">
-              {hasPlan 
-                ? "visualized task dependencies & parallel groups" 
-                : isDemo 
-                  ? "demo data · no routing history yet" 
-                  : "live · /api/analytics/routes"}
+              {hasPlan
+                ? "task dependencies & parallel groups"
+                : routes.length > 0
+                ? "live · /api/analytics/routes"
+                : "no routing history yet"}
             </div>
           </div>
-          <span className="ml-2 inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-[9px] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
+          <span className="ml-2 inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
             <Activity className="h-2.5 w-2.5" />
-            {hasPlan ? "Active Plan" : isDemo ? "demo" : "live"}
+            {hasPlan ? "Active Plan" : routes.length > 0 ? "Live" : "Idle"}
           </span>
         </div>
         {!hasPlan && (
@@ -526,7 +512,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   </div>
                 )}
               </div>
-            ) : (
+            ) : routes.length > 0 ? (
               <AnimatePresence mode="wait">
                 <motion.div
                   key={active}
@@ -536,7 +522,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   className="flex items-center justify-between gap-2 font-mono text-[10.5px]"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <Sparkles className="h-3 w-3 shrink-0 text-indigo-500" />
+                    <Sparkles className="h-3 w-3 shrink-0 text-zinc-500" />
                     <span className="truncate text-zinc-700 dark:text-zinc-300">
                       {routes[active]?.task}
                     </span>
@@ -545,11 +531,15 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                       {routes[active]?.target}
                     </span>
                   </div>
-                  <span className="shrink-0 rounded border border-zinc-200/70 px-1.5 py-0.5 text-[9px] text-zinc-500 dark:border-white/10">
-                    {isDemo ? "demo" : "live"}
+                  <span className="shrink-0 rounded border border-zinc-200 px-1.5 py-0.5 text-[9px] text-zinc-500 dark:border-zinc-800">
+                    live
                   </span>
                 </motion.div>
               </AnimatePresence>
+            ) : (
+              <div className="font-mono text-[10.5px] text-zinc-500">
+                No routing events yet. Send a prompt in Chat or dispatch a task below.
+              </div>
             )}
           </div>
         </div>

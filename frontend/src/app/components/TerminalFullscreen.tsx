@@ -6,7 +6,8 @@ import "@xterm/xterm/css/xterm.css";
 import { apiFetch, wsPath } from "../lib/api";
 
 export function TerminalFullscreen() {
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ runtimeId?: string; id?: string }>();
+  const id = params.runtimeId ?? params.id;
   const [search] = useSearchParams();
   const name = search.get("name") ?? "terminal";
   const wsToken = search.get("token");
@@ -29,12 +30,12 @@ export function TerminalFullscreen() {
       cursorBlink: true,
       fontFamily: 'Menlo, Consolas, "Cascadia Mono", monospace',
       fontSize: 13,
-      lineHeight: 1.3,
+      lineHeight: 1.42,
       scrollback: 8000,
       theme: {
-        background: "#0a0a0d",
+        background: "#0B0D11",
         foreground: "#e4e4e7",
-        cursor: "#a78bfa",
+        cursor: "#c7adff",
       },
     });
     const fit = new FitAddon();
@@ -162,7 +163,7 @@ export function TerminalFullscreen() {
   }, [runtimeId, resolvedToken, tokenReady]);
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-[#0a0a0d] text-zinc-100">
+    <div className="flex h-screen w-screen flex-col bg-[#0B0D11] text-zinc-100">
       <header className="flex items-center justify-between border-b border-white/10 px-4 py-2">
         <div>
           <div className="text-[13px] text-white">{name}</div>

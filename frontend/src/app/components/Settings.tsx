@@ -1,3 +1,5 @@
+import { AccountProfiles } from "./AccountProfiles";
+import { activateProject } from "../lib/appPollers";
 import { useState, useEffect, useMemo } from "react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
@@ -55,8 +57,8 @@ type Tab =
 
 const TABS: { id: Tab; label: string; icon: typeof Folder; desc: string }[] = [
   { id: "general", label: "General", icon: Folder, desc: "Workspace · appearance · font" },
-  { id: "providers", label: "Providers", icon: Plug, desc: "All connected CLIs" },
-  { id: "cli-setup", label: "Setup CLIs", icon: Wrench, desc: "Algorithmic installer" },
+  { id: "providers", label: "Providers", icon: Plug, desc: "Accounts and models" },
+  { id: "cli-setup", label: "Set up CLIs", icon: Wrench, desc: "Install and verify" },
   { id: "custom-cli", label: "Custom CLIs", icon: TerminalIcon, desc: "User-registered executables" },
   { id: "terminals", label: "Terminals", icon: TerminalIcon, desc: "Live per-agent terminals" },
   { id: "orchestrator", label: "Orchestrator", icon: Cpu, desc: "Model · routing · caps" },
@@ -75,7 +77,7 @@ export function Settings({
   onClose: () => void;
   clis?: CliRuntime[];
 }) {
-  const [tab, setTab] = useState<Tab>("general");
+  const [tab, setTab] = useState<Tab>("providers");
   const { syncState, retrySync } = useStore();
 
   const SyncIndicator = () => {
@@ -180,7 +182,7 @@ export function Settings({
           </div>
         </aside>
 
-        <div className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-44 pt-5 sm:px-6 sm:pb-48 md:px-8 md:pt-7">
+        <div className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-12 pt-5 sm:px-6 md:px-8 md:pt-7">
           <motion.div
             key={tab}
             initial={{ opacity: 0, y: 6 }}
@@ -319,7 +321,7 @@ function formatBytes(bytes: number): string {
 }
 
 function GeneralPanel() {
-  const { workspace, setWorkspace, prefs, setPrefs } = useStore();
+  const { workspace, setWorkspace, prefs, setPrefs, setOnboarded } = useStore();
   const { theme, toggle } = useTheme();
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
 
@@ -358,58 +360,27 @@ function GeneralPanel() {
     }
   };
 
-  const handlePickFolder = async () => {
-    const prevPath = workspace?.path || "";
-    const selectWorkspaceFolder = window.electronAPI?.selectWorkspaceFolder;
-    if (selectWorkspaceFolder) {
-      const path = await selectWorkspaceFolder();
-      if (path) {
-        const name = path.split(/[/\\]/).filter(Boolean).pop() || "workspace";
-        setEditingPath(path);
-        setPathValid(true);
-        setPathError(null);
-        setWorkspace({ path, name });
-        toast.success("Workspace updated.");
-      } else {
-        // canceled
-        if (prevPath) toast.info("Workspace unchanged.");
-      }
-      return;
-    }
+  const saveFolder = async (path: string) => {
     try {
-      // @ts-ignore
-      if (window.showDirectoryPicker) {
-        // @ts-ignore
-        const h = await window.showDirectoryPicker();
-        const hint = h?.name || "workspace";
-        const value = window.prompt(
-          `Selected "${hint}". Paste the full folder path so the backend can use it.`,
-          workspace?.path || "",
-        );
-        if (value?.trim()) {
-          const name = value.trim().split(/[/\\]/).filter(Boolean).pop() || hint;
-          setEditingPath(value.trim());
-          setWorkspace({ path: value.trim(), name });
-          toast.success("Workspace updated.");
-        }
-        return;
-      }
-    } catch {}
-    const value = window.prompt("Paste the full workspace folder path.", workspace?.path || "");
-    if (value?.trim()) {
-      const name = value.trim().split(/[/\\]/).filter(Boolean).pop() || "workspace";
-      setEditingPath(value.trim());
-      setWorkspace({ path: value.trim(), name });
-      toast.success("Workspace updated.");
+      const project = await activateProject(path, "");
+      setWorkspace({path: project.path, name: project.name});
+      setEditingPath(project.path);
+      setPathValid(true);
+      setPathError(null);
+      toast.success("Project opened.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Cannot open project.");
     }
   };
 
+  const handlePickFolder = async () => {
+    const pick = window.electronAPI?.selectWorkspaceFolder;
+    const path = pick ? await pick() : window.prompt("Local project folder path", editingPath);
+    if (path?.trim()) await saveFolder(path.trim());
+  };
+
   const handleApplyPath = () => {
-    const trimmed = editingPath.trim();
-    if (!trimmed || pathValid !== true) return;
-    const name = trimmed.split(/[/\\]/).filter(Boolean).pop() || "workspace";
-    setWorkspace({ path: trimmed, name });
-    toast.success("Workspace updated.");
+    if (editingPath.trim() && pathValid) void saveFolder(editingPath.trim());
   };
 
   return (
@@ -480,6 +451,15 @@ function GeneralPanel() {
             )}
           </div>
         </div>
+        <Row title="Setup wizard" desc="Re-run the 3-step workspace & subscription sign-in wizard">
+          <button
+            type="button"
+            onClick={() => setOnboarded(false)}
+            className="rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+          >
+            Open setup wizard
+          </button>
+        </Row>
         <Row title="Theme" desc="Dark or light">
           <button
             onClick={toggle}
@@ -559,11 +539,13 @@ const KEY_HELP: Record<string, { url: string; label: string }> = {
   cline: { url: "https://console.anthropic.com/settings/keys", label: "BYOK — paste any Anthropic/OpenAI key" },
 };
 
+type CliAuthStatus = { loggedIn: boolean; detail: string; plan: string };
+
 function ProvidersPanel() {
-  const { providers, setProviders } = useStore();
+  const { providers, setProviders, setOnboarded } = useStore();
   const [customCount, setCustomCount] = useState<number | null>(null);
-  // Health-weighted ordering: healthy providers first so attention naturally
-  // lands on actionable rows. Ties break alphabetically.
+  const [cliAuthMap, setCliAuthMap] = useState<Record<string, CliAuthStatus>>({});
+
   const sortedProviders = useMemo(
     () => sortProvidersByHealth(providers),
     [providers],
@@ -578,6 +560,21 @@ function ProvidersPanel() {
       .catch(() => {
         if (!cancelled) setCustomCount(null);
       });
+    void apiFetch("/onboarding/cli-auth-status", { timeoutMs: 25_000 })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.clis) return;
+        const map: Record<string, CliAuthStatus> = {};
+        for (const c of data.clis) {
+          map[c.id] = {
+            loggedIn: Boolean(c.logged_in),
+            detail: String(c.auth_detail || ""),
+            plan: String(c.plan_label || ""),
+          };
+        }
+        setCliAuthMap(map);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -585,12 +582,16 @@ function ProvidersPanel() {
 
   return (
     <>
-      <SectionTitle title="Providers" sub="Manage every CLI's credentials and default model." />
+      <SectionTitle title="Accounts" sub="Choose which signed-in account each agent uses." />
+      <AccountProfiles />
+      <SectionTitle title="Providers" sub="Enabled agents, API keys and model preferences." />
       <div className="space-y-2">
         {sortedProviders.map((p) => (
           <ProviderRow
             key={p.id}
             p={p}
+            cliAuth={cliAuthMap[p.id]}
+            onOpenWizard={() => setOnboarded(false)}
             onChange={(np) =>
               setProviders((prev) => prev.map((x) => (x.id === p.id ? np : x)))
             }
@@ -609,7 +610,17 @@ function ProvidersPanel() {
   );
 }
 
-function ProviderRow({ p, onChange }: { p: Provider; onChange: (p: Provider) => void }) {
+function ProviderRow({
+  p,
+  cliAuth,
+  onOpenWizard,
+  onChange,
+}: {
+  p: Provider;
+  cliAuth?: CliAuthStatus;
+  onOpenWizard?: () => void;
+  onChange: (p: Provider) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState(false);
   const [secret, setSecret] = useState("");
@@ -705,22 +716,8 @@ function ProviderRow({ p, onChange }: { p: Provider; onChange: (p: Provider) => 
         }
         nextConfigured = true;
         setHasStoredCredential(true);
-      } else if (p.authMethod === "account" && p.accountEmail?.trim()) {
-        const r = await apiFetch(`/providers/${p.dbId}/credentials`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            credential_name: "default",
-            api_key: p.accountEmail.trim(),
-          }),
-        });
-        if (!r.ok) {
-          throw new Error(await r.text());
-        }
-        nextConfigured = true;
-        setHasStoredCredential(true);
       } else if (p.authMethod === "account") {
-        nextConfigured = false;
+        nextConfigured = Boolean(cliAuth?.loggedIn);
       } else if (p.authMethod === "api_key" || p.authMethod === "bearer") {
         nextConfigured = hasStoredCredential || p.configured;
       } else if (p.authMethod === "ssh") {
@@ -787,7 +784,7 @@ function ProviderRow({ p, onChange }: { p: Provider; onChange: (p: Provider) => 
             </span>
           </div>
           <div className="mt-0.5 truncate font-mono text-[10.5px] text-zinc-500">
-            {p.authMethod} · {p.model} · ${p.dailyCap}/day cap
+            {p.authMethod === "api_key" ? `API key · ${p.model} · $${p.dailyCap}/day cap` : "CLI account · provider limits apply"}
           </div>
         </div>
         <div onClick={(e) => e.stopPropagation()}>
@@ -839,27 +836,27 @@ function ProviderRow({ p, onChange }: { p: Provider; onChange: (p: Provider) => 
                 className={inp + " font-mono w-full"}
               />
             </div>
-          ) : p.authMethod === "oauth" ? (
-            <button
-              onClick={() => onChange({ ...p, configured: true })}
-              className="w-full rounded-lg border border-zinc-200/70 bg-white py-2 text-[12px] text-zinc-700 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
-            >
-              Reconnect with OAuth
-            </button>
-          ) : p.authMethod === "account" ? (
-            <div>
-              <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
-                {p.accountProvider || "Account"} email
-              </label>
-              <input
-                type="email"
-                value={p.accountEmail || ""}
-                onChange={(e) =>
-                  onChange({ ...p, accountEmail: e.target.value, configured: !!e.target.value })
-                }
-                placeholder="you@example.com"
-                className={inp + " font-mono w-full"}
-              />
+          ) : p.authMethod === "oauth" || p.authMethod === "account" ? (
+            <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-[#111318]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
+                    {cliAuth?.plan || `${p.accountProvider || p.name} account`}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500">
+                    {cliAuth
+                      ? cliAuth.detail
+                      : "Checks sign-in through the local CLI."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenWizard?.()}
+                  className="rounded-md bg-zinc-900 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                >
+                  {cliAuth?.loggedIn ? "Manage sign-in" : "Sign in via Setup Wizard"}
+                </button>
+              </div>
             </div>
           ) : (
             <div>
@@ -982,7 +979,24 @@ function TerminalsPanel({ clis }: { clis: CliRuntime[] }) {
   );
 }
 
-const ORCH_MODELS = ["grok-3", "grok-3-mini", "gemini-2.5-pro", "deepseek-chat"] as const;
+const ORCH_MODELS = [
+  "auto",
+  "claude-cli",
+  "gemini-cli",
+  "codex-cli",
+  "grok-3",
+  "gemini-api",
+  "deepseek-chat",
+] as const;
+const ORCH_MODEL_LABELS: Record<string, string> = {
+  auto: "Auto (eligible CLI accounts)",
+  "claude-cli": "Claude Code",
+  "gemini-cli": "Antigravity CLI",
+  "codex-cli": "Codex CLI",
+  "grok-3": "Grok 3 (API Key)",
+  "gemini-api": "Gemini API (API key)",
+  "deepseek-chat": "DeepSeek Chat (API Key)",
+};
 const ROUTING = ["specialty", "round_robin", "cheapest"] as const;
 const ROUTING_LABELS: Record<string, string> = {
   specialty: "Specialty-based (recommended)",
@@ -992,14 +1006,25 @@ const ROUTING_LABELS: Record<string, string> = {
 
 function OrchestratorPanel() {
   const { orchestrator, setOrchestrator } = useStore();
-  const [health, setHealth] = useState<{ provider_id: string; status: string }[]>([]);
+  const [brains, setBrains] = useState<
+    {
+      provider_id: string;
+      display_name: string;
+      auth_type: string;
+      ready: boolean;
+      default_model: string;
+      models: string[];
+      status_detail?: string;
+      capacity?: { band: string; remaining: number | null; retry_at: number | null; source: string };
+    }[]
+  >([]);
 
   useEffect(() => {
     let cancelled = false;
-    void apiFetch("/orchestrator/providers/health")
+    void apiFetch("/orchestrator/brains", { timeoutMs: 25_000 })
       .then((r) => (r.ok ? r.json() : []))
       .then((rows) => {
-        if (!cancelled && Array.isArray(rows)) setHealth(rows);
+        if (!cancelled && Array.isArray(rows)) setBrains(rows);
       })
       .catch(() => {});
     return () => {
@@ -1009,30 +1034,82 @@ function OrchestratorPanel() {
 
   return (
     <>
-      <SectionTitle title="Orchestrator" sub="Central intelligence layer — plans tasks and routes work to your CLI agents." />
-      <div className="mb-4 rounded-xl border border-violet-300/30 bg-violet-50/60 px-4 py-3 text-[12px] leading-relaxed text-zinc-700 dark:border-violet-400/20 dark:bg-violet-400/[0.06] dark:text-zinc-300">
-        <div className="mb-1 font-medium text-zinc-900 dark:text-white">Set up your orchestrator API key</div>
-        The orchestrator needs at least one API key to plan and route work. Grab a key from any provider
-        below, then paste it in the <span className="font-medium">Providers</span> tab → <span className="font-medium">Save</span>:
-        <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
-          <li><b>Grok (xAI)</b> — <a className="underline" href="https://console.x.ai/" target="_blank" rel="noopener noreferrer">console.x.ai</a> → API Keys</li>
-          <li><b>Gemini (Google)</b> — <a className="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> → Get API key</li>
-          <li><b>DeepSeek</b> — <a className="underline" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">platform.deepseek.com</a> → API keys</li>
-        </ul>
-        Keys are encrypted and stored only on your machine. With more than one configured, the orchestrator
-        falls back automatically if a provider is unavailable or out of quota.
+      <SectionTitle
+        title="Orchestrator"
+        sub="Planner, worker models, and provider quota."
+      />
+      <div className="mb-4 rounded-xl border border-zinc-200 bg-white px-4 py-3.5 text-[12px] leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-[#111318] dark:text-zinc-300">
+        <h3 className="font-medium text-zinc-900 dark:text-zinc-100">Subscription capacity</h3>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {brains.filter((brain) => brain.auth_type === "subscription_cli").map((brain) => (
+            <div key={brain.provider_id} title={brain.status_detail} className="rounded-lg border border-zinc-200 p-2.5 dark:border-zinc-800">
+              <div className="font-medium text-zinc-900 dark:text-zinc-100">{brain.display_name}</div>
+              <div className="mt-0.5">
+                {brain.ready
+                  ? brain.capacity?.remaining != null
+                    ? Math.round(brain.capacity.remaining * 100) + "% remaining"
+                    : "Quota unknown"
+                  : "Sign-in unverified or disabled"}
+              </div>
+              {brain.ready && brain.capacity && (
+                <div className="mt-0.5 text-[10px] capitalize text-zinc-500">
+                  {brain.capacity.band} · {brain.capacity.source}
+                  {brain.capacity.retry_at ? " · " + new Date(brain.capacity.retry_at * 1000).toLocaleTimeString() : ""}
+                </div>
+              )}
+            </div>
+          ))}
+          {brains.length === 0 && <span className="text-zinc-500">Checking providers…</span>}
+        </div>
       </div>
       <div className="rounded-xl border border-zinc-200/70 bg-white/60 px-4 dark:border-white/[0.06] dark:bg-zinc-950/40">
-        <Row title="Orchestrator model" desc="LLM used for decomposition and routing (Grok, Gemini, or DeepSeek)">
-          <div className="w-full sm:w-[240px]">
+        <Row title="Orchestrator brain" desc="Preferred planner brain (falls back automatically if unavailable)">
+          <div className="w-full sm:w-[280px]">
             <Dropdown
               value={orchestrator.model}
               options={ORCH_MODELS}
+              labels={ORCH_MODEL_LABELS}
               onChange={(m) => setOrchestrator((o) => ({ ...o, model: m }))}
+              mono={false}
             />
           </div>
         </Row>
-        <Row title="Routing strategy" desc="How subtasks are matched to CLIs">
+        {brains.filter((brain) => brain.auth_type === "subscription_cli" && brain.ready && brain.models.length).map((brain) => {
+          const slug = brain.provider_id.replace(/-cli$/, "");
+          const current = orchestrator.workerModels?.[slug] || "auto";
+          const critical = orchestrator.criticalModels?.[slug] || "auto";
+          return (
+            <Row key={slug} title={brain.display_name} desc="Standard and critical assignment models">
+              <div className="grid w-full grid-cols-1 gap-2 sm:w-[280px]">
+                <div>
+                  <p className="mb-0.5 text-[10px] text-zinc-500">Standard</p>
+                  <Dropdown
+                    value={current}
+                    options={Array.from(new Set(["auto", current, ...brain.models]))}
+                    labels={{ auto: "CLI default" }}
+                    onChange={(model) => setOrchestrator((previous) => ({
+                      ...previous,
+                      workerModels: { ...previous.workerModels, [slug]: model === "auto" ? "" : model },
+                    }))}
+                  />
+                </div>
+                <div>
+                  <p className="mb-0.5 text-[10px] text-zinc-500">Critical</p>
+                  <Dropdown
+                    value={critical}
+                    options={Array.from(new Set(["auto", critical, ...brain.models]))}
+                    labels={{ auto: "Same as standard" }}
+                    onChange={(model) => setOrchestrator((previous) => ({
+                      ...previous,
+                      criticalModels: { ...previous.criticalModels, [slug]: model === "auto" ? "" : model },
+                    }))}
+                  />
+                </div>
+              </div>
+            </Row>
+          );
+        })}
+        <Row title="Planner routing" desc="How the app chooses the provider that writes the plan">
           <div className="w-full sm:w-[240px]">
             <Dropdown
               value={orchestrator.routingStrategy}
@@ -1043,7 +1120,7 @@ function OrchestratorPanel() {
             />
           </div>
         </Row>
-        <Row title="Max parallelism" desc="Concurrent agents allowed (1-12)">
+        <Row title="Terminal limit" desc="Maximum number of open terminal panels">
           <input
             type="number"
             min={1}
@@ -1056,44 +1133,12 @@ function OrchestratorPanel() {
             className={inp + " w-full font-mono sm:w-[120px]"}
           />
         </Row>
-        <Row title="Auto failover" desc="Re-route automatically before a CLI hits its wall">
+        <Row title="Automatic handoff" desc="Continue on another eligible provider when quota is reached">
           <Toggle
             on={orchestrator.autoFailover}
             onChange={(v) => setOrchestrator((o) => ({ ...o, autoFailover: v }))}
           />
         </Row>
-        <Row title="Global daily cap" desc="USD across every CLI per day">
-          <input
-            type="number"
-            min={0}
-            value={orchestrator.globalDailyCap}
-            onChange={(e) =>
-              setOrchestrator((o) => ({
-                ...o,
-                globalDailyCap: Math.max(0, Number(e.target.value) || 0),
-              }))
-            }
-            className={inp + " w-full font-mono sm:w-[120px]"}
-          />
-        </Row>
-        {health.length > 0 && (
-          <Row title="Provider health" desc="Live connectivity for orchestrator LLMs">
-            <div className="flex flex-wrap gap-1.5">
-              {health.map((h) => (
-                <span
-                  key={h.provider_id}
-                  className={`rounded-md border px-2 py-0.5 font-mono text-[9px] ${
-                    h.status === "healthy"
-                      ? "border-emerald-300/40 text-emerald-700 dark:text-emerald-300"
-                      : "border-rose-300/40 text-rose-700 dark:text-rose-300"
-                  }`}
-                >
-                  {h.provider_id}: {h.status}
-                </span>
-              ))}
-            </div>
-          </Row>
-        )}
         <Row title="Reset defaults" desc="Restore orchestrator routing configuration">
           <button
             type="button"
@@ -1244,20 +1289,22 @@ function NotificationsPanel() {
 }
 
 const KEYS: { combo: string; action: string }[] = [
+  { combo: "⌘ ⇧ 1 / 2 / 3", action: "Chat / Workspace / Monitor" },
+  { combo: "⌘ ⇧ L", action: "Toggle Plan only" },
   { combo: "⌘ K", action: "Open command palette" },
-  { combo: "⌘ ⇧ P", action: "Toggle Processes view" },
+  { combo: "⌘ ⇧ P", action: "Toggle Monitor" },
   { combo: "⌘ ,", action: "Open settings" },
   { combo: "⌘ /", action: "Focus chat input" },
   { combo: "⌘ ⇧ V", action: "Toggle voice dictation" },
   { combo: "⌘ ⇧ N", action: "New session" },
-  { combo: "Enter", action: "Dispatch to orchestrator (⇧ Enter for newline)" },
-  { combo: "Esc", action: "Close palette / dialogs" },
+  { combo: "Enter", action: "Send message (Shift + Enter for a new line)" },
+  { combo: "Esc", action: "Close palette or return from Settings" },
 ];
 
 function ShortcutsPanel() {
   return (
     <>
-      <SectionTitle title="Keyboard shortcuts" sub="Move faster. Configurable bindings coming soon." />
+      <SectionTitle title="Keyboard shortcuts" sub="Use these shortcuts while the app is focused." />
       <div className="overflow-hidden rounded-xl border border-zinc-200/70 bg-white/60 dark:border-white/[0.06] dark:bg-zinc-950/40">
         {KEYS.map((k, i) => (
           <div
@@ -1268,7 +1315,7 @@ function ShortcutsPanel() {
           >
             <span className="text-[12.5px] text-zinc-800 dark:text-zinc-200">{k.action}</span>
             <kbd className="rounded-md border border-zinc-200/70 bg-zinc-50 px-2 py-0.5 font-mono text-[10.5px] text-zinc-700 dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-zinc-200">
-              {k.combo}
+              {/Mac/.test(navigator.platform) ? k.combo : k.combo.replace("⌘","Ctrl").replace("⇧","Shift")}
             </kbd>
           </div>
         ))}
@@ -1640,11 +1687,11 @@ function CliSetupPanel() {
 
 function AboutPanel() {
   const [updateStatus, setUpdateStatus] = useState<
-    "idle" | "checking" | "up-to-date" | "available"
+    "idle" | "checking" | "up-to-date" | "available" | "failed"
   >("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "0.9.1";
+  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.5";
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -1659,9 +1706,11 @@ function AboutPanel() {
     const offNotAvailable = api.onUpdateNotAvailable?.(() =>
       setUpdateStatus("up-to-date"),
     );
+    const offFailed = api.onUpdateCheckFailed?.(() => setUpdateStatus("failed"));
     return () => {
       offAvailable?.();
       offNotAvailable?.();
+      offFailed?.();
     };
   }, []);
 
@@ -1671,14 +1720,14 @@ function AboutPanel() {
     // Fallback if the updater never answers (e.g. offline, unpacked build);
     // functional update so we read the CURRENT status, not a stale closure.
     window.setTimeout(
-      () => setUpdateStatus((s) => (s === "checking" ? "up-to-date" : s)),
+      () => setUpdateStatus((s) => (s === "checking" ? "failed" : s)),
       15_000,
     );
   };
 
   return (
     <>
-      <SectionTitle title="About" sub="Orchestrator · the local conductor for AI coding agents." />
+      <SectionTitle title="About" sub="Windows beta maintained by Tanzamul Azad · Based on work by Md Ahbab." />
       <div className="rounded-2xl border border-zinc-200/70 bg-gradient-to-br from-indigo-50 to-white px-6 py-6 dark:border-white/[0.06] dark:from-indigo-500/[0.06] dark:to-zinc-950/40">
         <div className="flex items-center gap-3">
           <OrchestratorLogo size={40} className="drop-shadow-[0_0_18px_rgba(139,92,246,0.55)]" />
@@ -1696,7 +1745,12 @@ function AboutPanel() {
           Codex, Copilot, DeepSeek, Kimi, Cline, and Grok orchestrator routing.
         </p>
         <div className="mt-4 flex items-center gap-3">
-          {isDesktop ? (
+          {appVersion.includes("-") ? (
+            <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
+              className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
+              Check for beta releases ↗
+            </a>
+          ) : isDesktop ? (
             <button
               type="button"
               onClick={checkForUpdates}
@@ -1718,13 +1772,16 @@ function AboutPanel() {
           )}
           {updateStatus === "available" && availableVersion && (
             <span className="flex items-center gap-1 rounded-md border border-indigo-300/40 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/[0.08] dark:text-indigo-300">
-              v{availableVersion} available — downloading…
+              v{availableVersion} available{appVersion.includes("-") ? " · Manual install" : " · Downloading…"}
             </span>
+          )}
+          {updateStatus === "failed" && (
+            <span role="status" className="text-[11.5px] text-amber-700 dark:text-amber-300">Could not check for updates.</span>
           )}
         </div>
         <div className="mt-4 flex gap-2">
           <a
-            href="https://github.com/MdAhbab/OrchestratorCLI"
+            href="https://github.com/Tanzamul-Azad/OrchestratorCLI"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
@@ -1732,7 +1789,7 @@ function AboutPanel() {
             GitHub
           </a>
           <a
-            href="https://github.com/MdAhbab/OrchestratorCLI/blob/main/CHANGELOG.md"
+            href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/CHANGELOG.md"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"

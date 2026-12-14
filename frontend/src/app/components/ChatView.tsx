@@ -1,64 +1,137 @@
-import { memo, useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
 import { OrchestratorLogo } from "./OrchestratorLogo";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { memo, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Columns2,
   FileText,
   GitBranch,
   Layers,
-  Sparkles,
+  ListChecks,
   Terminal,
-  Wand2,
-  Workflow,
-  Zap,
+  Wrench,
 } from "lucide-react";
+
+export type CliUsage = { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number };
+
+function cliUsageText(usage?: CliUsage | null) {
+  if (!usage) return "";
+  const { input_tokens, cached_input_tokens, output_tokens } = usage;
+  return [
+    input_tokens != null ? `${input_tokens.toLocaleString()} input` : "",
+    cached_input_tokens != null ? `${cached_input_tokens.toLocaleString()} cached input` : "",
+    output_tokens != null ? `${output_tokens.toLocaleString()} output` : "",
+  ].filter(Boolean).join(" · ");
+}
 
 export type Division = {
   agent: string;
   short: string;
   color: string;
   task: string;
-  status: "queued" | "running" | "done";
+  status: "queued" | "waiting" | "running" | "done" | "failed";
+  task_id?: string;
+  role?: string;
+  priority?: string;
+  effort?: string;
+  reported_tokens?: number | null;
+  acceptance?: string[];
+  independent_review?: boolean;
+  assignment_reason?: string;
+  active_agent?: string;
+  wait_until?: number | null;
+  wait_reason?: string | null;
+  attempts?: {
+    agent: string;
+    account?: string | null;
+    auth_source?: string | null;
+    cli_usage?: CliUsage | null;
+    status: "running" | "done" | "failed" | "quota";
+    model?: string;
+    effort?: string;
+    reason?: string;
+    activity?: { label: string; timestamp: string }[] | null;
+  }[];
+  execution_id?: string;
+  output?: string | null;
+  error?: string | null;
+  model?: string | null;
   parallel_group?: number;
+  owns_files?: string[];
+  reads_files?: string[];
+  depends_on?: string[];
 };
 
 export type Msg = {
   id: string;
   role: "user" | "orchestrator";
+  mode?: string;
   content: string;
   ts: string;
   thinking?: string[];
   divisions?: Division[];
   artifacts?: { name: string; kind: string }[];
   model?: string;
+  provider_id?: string;
+  reported_tokens?: number | null;
+  effort?: string | null;
   plan_quality?: string;
   plan_quality_reason?: string;
+  repo_url?: string;
+  pending?: boolean;
+  account?: string | null;
+  auth_source?: string | null;
+  cli_usage?: CliUsage | null;
 };
 
 export const INITIAL_MSGS: Msg[] = [];
 
-const SUGGESTIONS = [
-  { icon: Workflow, label: "Refactor the auth flow across api + web" },
-  { icon: Sparkles, label: "Build a landing page using our design tokens" },
-  { icon: Terminal, label: "Audit the build for dead code & flaky tests" },
-  { icon: GitBranch, label: "Migrate prisma schema to drizzle in parallel" },
+const WORKER_NAMES: Record<string, string> = {
+  claude: "Claude Code", codex: "Codex CLI", gemini: "Antigravity CLI",
+};
+
+const STARTERS = [
+  {
+    icon: Layers,
+    title: "Plan a feature",
+    prompt: "Draft an implementation plan with acceptance checks for the following feature. Do not edit files yet.\n\n",
+  },
+  {
+    icon: Wrench,
+    title: "Investigate a bug",
+    prompt: "Investigate the current workspace errors, isolate root cause, and split the fix cleanly without file conflicts.",
+  },
+  {
+    icon: Terminal,
+    title: "Codebase audit",
+    prompt: "Audit this repository for dead code, fragile error handling, and missing tests, and propose concrete improvements.",
+  },
+  {
+    icon: GitBranch,
+    title: "Review uncommitted diff",
+    prompt: "Review our current git changes across the workspace, flag edge cases, and suggest improvements.",
+  },
 ];
 
 function StatusPill({ s }: { s: Division["status"] }) {
-  const m = {
-    queued: "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-400",
-    running: "border-emerald-300/40 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300",
-    done: "border-indigo-300/40 bg-indigo-50 text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300",
-  }[s];
+  const map: Record<Division["status"], string> = {
+    queued: "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400",
+    waiting: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    running: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+    done: "border-zinc-300 bg-zinc-900 text-white dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900",
+    failed: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  };
   return (
-    <span className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider ${m}`}>
-      {s === "running" && (
-        <span className="relative flex h-1 w-1">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-          <span className="relative inline-flex h-1 w-1 rounded-full bg-emerald-500" />
-        </span>
-      )}
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider ${
+        map[s] ?? map.queued
+      }`}
+    >
+      {s === "done" && <CheckCircle2 className="h-2.5 w-2.5" />}
       {s}
     </span>
   );
@@ -67,128 +140,196 @@ function StatusPill({ s }: { s: Division["status"] }) {
 function DivisionsPanel({
   divs,
   enabledAgentIds,
+  onFocusAgent,
 }: {
   divs: Division[];
   enabledAgentIds?: Set<string>;
+  onFocusAgent?: (slug: string) => void;
 }) {
   const [open, setOpen] = useState(true);
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/70 bg-zinc-50/60 dark:border-white/[0.06] dark:bg-black/30">
+    <div className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/80 dark:border-zinc-800 dark:bg-[#111318]">
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between px-3.5 py-2.5"
+        className="flex w-full items-center justify-between px-3 py-2 text-left"
       >
         <div className="flex items-center gap-2">
-          <Layers className="h-3.5 w-3.5 text-indigo-500" />
-          <span className="text-[12px] text-zinc-900 dark:text-white">Task divisions</span>
-          <span className="font-mono text-[9.5px] text-zinc-500">
-            divisions.md · {divs.length} agents
+          <Layers className="h-3.5 w-3.5 text-zinc-500" />
+          <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
+            Team plan
+          </span>
+          <span className="font-mono text-[10px] text-zinc-500">
+            {divs.some((d) => d.execution_id)
+              ? divs.filter((d) => d.status === "done").length + "/" + divs.length + " complete"
+              : "Preview"}
+            {divs.some((d) => d.status === "failed") && (
+              <span className="text-rose-600 dark:text-rose-400">
+                {" · " + divs.filter((d) => d.status === "failed").length + " failed"}
+              </span>
+            )}
           </span>
         </div>
-        <ChevronDown className={`h-3.5 w-3.5 text-zinc-400 transition ${open ? "rotate-180" : ""}`} />
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-zinc-400 transition ${open ? "rotate-180" : ""}`}
+        />
       </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="space-y-1.5 border-t border-zinc-200/70 px-3 py-3 dark:border-white/[0.05]">
-              {divs.map((d, i) => {
-                const slug = d.short.toLowerCase();
-                const disabled =
-                  enabledAgentIds != null &&
-                  enabledAgentIds.size > 0 &&
-                  !enabledAgentIds.has(slug) &&
-                  !Array.from(enabledAgentIds).some(
-                    (id) => slug.includes(id) || id.includes(slug),
-                  );
-                return (
-                <div
-                  key={`${d.short}-${i}`}
-                  className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 dark:border-white/[0.05] ${
-                    disabled
-                      ? "border-zinc-200/40 bg-zinc-100/50 opacity-50 dark:bg-white/[0.01]"
-                      : "border-zinc-200/70 bg-white dark:bg-white/[0.02]"
-                  }`}
-                >
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ background: d.color, boxShadow: `0 0 10px ${d.color}` }}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[12px] text-zinc-900 dark:text-zinc-100" style={{ color: d.color }}>
-                        {d.agent}
+      {open && (
+        <div className="space-y-1.5 border-t border-zinc-200 p-2.5 dark:border-zinc-800">
+          {divs.map((d, i) => {
+            const slug = d.active_agent ?? d.short.toLowerCase();
+            const activeAttempt = d.attempts?.slice(-1)[0];
+            const activity = activeAttempt?.activity?.slice(-3) ?? [];
+            const disabled =
+              enabledAgentIds != null &&
+              enabledAgentIds.size > 0 &&
+              !enabledAgentIds.has(slug) &&
+              !Array.from(enabledAgentIds).some(
+                (id) => slug.includes(id) || id.includes(slug),
+              );
+            return (
+              <div
+                key={d.execution_id ?? d.task_id ?? i}
+                className={`flex items-start gap-2.5 rounded-md border px-2.5 py-2 transition ${
+                  disabled
+                    ? "border-zinc-200/60 bg-zinc-100/50 opacity-50 dark:border-zinc-800/50 dark:bg-zinc-900/30"
+                    : "cursor-pointer border-zinc-200 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-[#161922] dark:hover:border-zinc-700"
+                }`}
+              >
+                <span
+                  className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: d.color }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
+                      {WORKER_NAMES[slug] ?? d.agent}
+                    </span>
+                    {d.role && <span className="text-[10px] capitalize text-zinc-500">{d.task_id === "leader-review" ? "Final check" : d.role}</span>}
+                    {d.priority === "critical" && (
+                      <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                        Critical
                       </span>
-                    </div>
-                    <div className="truncate font-mono text-[10.5px] text-zinc-500">
-                      {d.task}
-                    </div>
-                    {d.parallel_group != null && (
-                      <div className="mt-0.5 font-mono text-[9px] text-indigo-500/80">
-                        ∥ group {d.parallel_group}
-                      </div>
+                    )}
+                    {d.independent_review && <span className="text-[10px] text-zinc-500">Independent verification</span>}
+                    {Boolean(d.depends_on?.length) && (
+                      <span className="text-[10px] text-zinc-500">
+                        After {d.depends_on?.join(", ")}
+                      </span>
                     )}
                   </div>
-                  <StatusPill s={disabled ? "queued" : d.status} />
-                  {disabled && (
-                    <span className="font-mono text-[9px] text-zinc-400">agent off</span>
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-300">
+                    {d.task_id === "leader-review" ? "Verify each result against the request and report any gaps." : d.task}
+                  </p>
+                  {d.task_id && (
+                    <p className="mt-1 text-[10.5px] text-zinc-500">
+                      {d.task_id}{d.effort ? " · " + d.effort : ""}
+                      {d.assignment_reason ? " · " + d.assignment_reason : ""}
+                    </p>
+                  )}
+                  {d.wait_reason && (
+                    <p className="mt-1 text-[11.5px] text-amber-700 dark:text-amber-300">
+                      {d.wait_reason}
+                      {d.wait_until ? " Next check " + new Date(d.wait_until * 1000).toLocaleString() + "." : ""}
+                    </p>
+                  )}
+                  {d.status === "running" && (
+                    <div role="log" aria-label="Live agent activity" className="mt-2 space-y-1 border-l-2 border-emerald-500/50 pl-2 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+                      {activity.length ? activity.map((event) => (
+                        <div key={event.timestamp}>
+                          <time dateTime={event.timestamp} className="mr-2 tabular-nums text-zinc-500">
+                            {new Date(event.timestamp).toLocaleTimeString()}
+                          </time>
+                          {event.label}
+                        </div>
+                      )) : <p>Preparing the worker</p>}
+                    </div>
+                  )}
+                  {(Boolean(d.acceptance?.length) || Boolean(d.attempts?.length)) && (
+                    <details className="mt-2 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+                      <summary className="cursor-pointer">Checks and attempts</summary>
+                      {d.acceptance?.map((check) => <p key={check} className="mt-1">Check · {check}</p>)}
+                      {d.attempts?.map((attempt, index) => (
+                        <div key={index} className="mt-1">
+                          <p>
+                            {WORKER_NAMES[attempt.agent] ?? attempt.agent} · {attempt.model || "CLI default"} · {attempt.status === "quota" ? "quota reached" : attempt.status}
+                            {attempt.effort ? " · Effort " + attempt.effort : ""}
+                            {attempt.account && " · " + attempt.account}
+                            {attempt.auth_source === "chatgpt" ? " · ChatGPT sign-in verified" : ""}
+                            {cliUsageText(attempt.cli_usage) ? " · " + cliUsageText(attempt.cli_usage) : ""}
+                            {attempt.reason ? " · " + attempt.reason : ""}
+                          </p>
+                          {attempt.status !== "running" && attempt.activity?.length ? (
+                            <p className="mt-0.5 text-zinc-500">{attempt.activity.map((event) => event.label).join(" → ")}</p>
+                          ) : null}
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                  {d.error && (
+                    <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-rose-600 dark:text-rose-300">
+                      {d.error}
+                    </p>
+                  )}
+                  {d.output && (
+                    <details className="mt-2 text-[11.5px]" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
+                      <summary className="cursor-pointer text-zinc-600 dark:text-zinc-300">
+                        {d.task_id === "leader-review" ? (d.status === "done" ? "Final answer" : "Review blocked") : "Output"}{d.model ? " · " + d.model : ""}
+                        {d.reported_tokens ? " · " + d.reported_tokens.toLocaleString() + " CLI tokens" : ""}
+                      </summary>
+                      <div className="mt-1 max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-zinc-700 dark:text-zinc-300">
+                        {d.output}
+                      </div>
+                    </details>
                   )}
                 </div>
-                );
-              })}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                {d.execution_id && <StatusPill s={d.status} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
 function ThinkingPanel({ items }: { items: string[] }) {
   const [open, setOpen] = useState(false);
+  if (!items.length) return null;
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/70 bg-zinc-50/40 dark:border-white/[0.06] dark:bg-black/20">
+    <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#0F1116]">
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between px-3.5 py-2"
+        className="flex w-full items-center justify-between px-3 py-1.5 text-left"
       >
-        <div className="flex items-center gap-2">
-          <Wand2 className="h-3 w-3 text-zinc-500" />
-          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
-            reasoning · {items.length} steps
-          </span>
-        </div>
-        <ChevronRight className={`h-3 w-3 text-zinc-400 transition ${open ? "rotate-90" : ""}`} />
+        <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+          Planning details
+        </span>
+        <ChevronRight
+          className={`h-3 w-3 text-zinc-400 transition ${open ? "rotate-90" : ""}`}
+        />
       </button>
-      <AnimatePresence>
-        {open && (
-          <motion.ol
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="space-y-1 overflow-hidden border-t border-zinc-200/70 px-4 py-2.5 font-mono text-[10.5px] text-zinc-500 dark:border-white/[0.05]"
-          >
-            {items.map((it, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="text-zinc-400">{String(i + 1).padStart(2, "0")}</span>
-                <span>{it}</span>
-              </li>
-            ))}
-          </motion.ol>
-        )}
-      </AnimatePresence>
+      {open && (
+        <ol className="space-y-1 border-t border-zinc-200 px-3 py-2 font-mono text-[10.5px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+          {items.map((it, i) => (
+            <li key={i} className="flex gap-2">
+              <span className="tabular-nums text-zinc-400">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <span>{it}</span>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }
 
 function ArtifactChip({ name }: { name: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200/70 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300">
-      <FileText className="h-2.5 w-2.5" />
+    <span className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+      <FileText className="h-2.5 w-2.5 text-zinc-400" />
       {name}
     </span>
   );
@@ -196,65 +337,85 @@ function ArtifactChip({ name }: { name: string }) {
 
 export function ChatView({
   msgs,
+  loading = false,
   onSuggest,
   onOpenProcesses,
-  onReroute,
+  onReviewOutputs,
+  reviewing = false,
   enabledAgentIds,
+  activeAgents = [],
+  workspaceName,
+  onFocusAgent,
 }: {
   msgs: Msg[];
+  loading?: boolean;
   onSuggest: (text: string) => void;
   onOpenProcesses: (divisions?: Division[]) => void;
-  onReroute?: (msg: Msg) => void;
+  onReviewOutputs?: () => void;
+  reviewing?: boolean;
   enabledAgentIds?: Set<string>;
+  activeAgents?: { id: string; name: string }[];
+  workspaceName?: string;
+  onFocusAgent?: (slug: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const prevCountRef = useRef(0);
+  const followLatestRef = useRef(true);
 
-  // Smooth-scroll when a message is added; during token streaming (same count,
-  // growing content) jump instantly, and only if the user is already near the
-  // bottom so scrolling back to read history isn't hijacked.
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    const isNewMessage = msgs.length !== prevCountRef.current;
-    prevCountRef.current = msgs.length;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
-    if (isNewMessage || nearBottom) {
-      el.scrollTo({ top: el.scrollHeight, behavior: isNewMessage ? "smooth" : "auto" });
-    }
+    if (el && followLatestRef.current) el.scrollTop = el.scrollHeight;
   }, [msgs]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
         ref={scrollRef}
-        className="scrollbar-hide mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 pb-44 pt-6 sm:px-6 sm:pb-48 sm:pt-8"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
+        }}
+        className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-6 sm:px-6"
       >
-        {msgs.length === 0 ? (
-          <>
-            <EmptyState />
-            <div className="mt-8 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {SUGGESTIONS.map((s) => (
-                <button
-                  key={s.label}
-                  onClick={() => onSuggest(s.label)}
-                  className="group flex items-center gap-2 rounded-lg border border-zinc-200/70 bg-white px-3 py-2 text-left text-[12px] text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.05]"
-                >
-                  <s.icon className="h-3.5 w-3.5 text-indigo-500" />
-                  <span className="truncate">{s.label}</span>
+        {loading ? (
+          <p role="status" className="mt-4 text-sm text-zinc-500">Loading conversation…</p>
+        ) : msgs.length === 0 ? (
+          <div className="pt-[clamp(1rem,12vh,8rem)]">
+            <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
+              <div className="mb-4 flex items-center gap-2 text-xs font-semibold text-violet-700 dark:text-violet-300"><OrchestratorLogo size={26} /> Project chat</div>
+              <h1 className="break-words text-[clamp(1.55rem,3vw,2.35rem)] font-semibold tracking-tight text-zinc-950 dark:text-zinc-100">
+                {workspaceName || "Workspace"}
+              </h1>
+              <p className="mt-2 max-w-lg text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
+                Ask about this project, plan a change or give your team a task.
+              </p>
+              {activeAgents.length > 0 && (
+                <p className="mt-3 text-xs text-violet-700 dark:text-violet-300">
+                  {activeAgents.map((agent) => agent.name).join(" · ")}
+                </p>
+              )}
+            </div>
+            <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2">
+              {STARTERS.map((starter) => (
+                <button key={starter.title} type="button"
+                  onClick={() => onSuggest(starter.prompt)}
+                  className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-600 hover:text-violet-800 focus-visible:outline-violet-500 dark:text-zinc-300 dark:hover:text-violet-200">
+                  <starter.icon className="h-3.5 w-3.5" />
+                  {starter.title}
                 </button>
               ))}
             </div>
-          </>
+          </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-5">
             {msgs.map((m) => (
               <MessageBubble
                 key={m.id}
                 m={m}
                 onOpenProcesses={onOpenProcesses}
-                onReroute={onReroute}
+                onReviewOutputs={onReviewOutputs}
+                reviewing={reviewing}
                 enabledAgentIds={enabledAgentIds}
+                onFocusAgent={onFocusAgent}
               />
             ))}
           </div>
@@ -264,110 +425,128 @@ export function ChatView({
   );
 }
 
-function EmptyState() {
-  return (
-    <div className="flex flex-col items-center justify-center pt-10 text-center">
-      <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-[0_0_40px_-10px_rgba(99,102,241,0.7)]">
-        <Sparkles className="h-6 w-6 text-white" />
-      </div>
-      <h1 className="mt-6 text-[28px] tracking-tight text-zinc-900 dark:text-white">
-        What should we build today?
-      </h1>
-      <p className="mt-2 max-w-md text-[13px] leading-relaxed text-zinc-500">
-        Describe the task in plain language. The orchestrator divides it across Claude,
-        Gemini, Codex, Copilot, DeepSeek, Kimi & more — and keeps them aligned via
-        <span className="font-mono"> divisions.md</span>.
-      </p>
-    </div>
-  );
-}
-
-// Memoized: during token streaming only the streaming row's object identity
-// changes, so earlier bubbles skip re-rendering entirely.
 const MessageBubble = memo(function MessageBubble({
   m,
   onOpenProcesses,
-  onReroute,
+  onReviewOutputs,
+  reviewing,
   enabledAgentIds,
+  onFocusAgent,
 }: {
   m: Msg;
   onOpenProcesses: (divisions?: Division[]) => void;
-  onReroute?: (msg: Msg) => void;
+  onReviewOutputs?: () => void;
+  reviewing?: boolean;
   enabledAgentIds?: Set<string>;
+  onFocusAgent?: (slug: string) => void;
 }) {
   if (m.role === "user") {
     return (
-      <motion.div
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="flex justify-end"
-      >
-        <div className="max-w-[85%] rounded-2xl rounded-br-md border border-zinc-200/70 bg-white px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 shadow-sm dark:border-white/[0.06] dark:bg-white/[0.04] dark:text-zinc-100">
-          {m.content}
-          <div className="mt-1 text-right font-mono text-[9px] text-zinc-400">{m.ts}</div>
+      <div className="flex justify-end">
+        <div className="max-w-[88%] rounded-xl border border-zinc-200 bg-zinc-900 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900">
+          <div className="whitespace-pre-wrap">{m.content}</div>
+          <div className="mt-1 text-right font-mono text-[9.5px] opacity-60">{m.ts}</div>
         </div>
-      </motion.div>
+      </div>
     );
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex gap-3"
-    >
-      <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
-        <OrchestratorLogo size={32} className="drop-shadow-[0_0_14px_rgba(139,92,246,0.5)]" />
-      </div>
-      <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex items-baseline gap-2 flex-wrap">
-          <span className="text-[12.5px] text-zinc-900 dark:text-white">Orchestrator</span>
-          <span className="font-mono text-[9.5px] text-zinc-500">
-            {m.model ?? "orchestrator"}
+    <div className="min-w-0 py-2 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">
+            {m.mode==="plan" ? "Plan · No changes" : m.divisions?.length && m.provider_id ? "Team lead" : "Orchestrator"}
           </span>
-          <span className="font-mono text-[9.5px] text-zinc-400">{m.ts}</span>
+          {m.pending && <span className="inline-flex items-center gap-1.5 text-[11px] text-indigo-600 dark:text-indigo-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> Working
+          </span>}
+          {m.provider_id && (
+            <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+              {({ "claude-cli": "Claude Code", "codex-cli": "Codex CLI", "gemini-cli": "Antigravity CLI" } as Record<string, string>)[m.provider_id] ?? m.provider_id}
+              {m.model && m.model !== "CLI default" ? " · " + m.model : ""}
+              {m.effort ? " · Effort " + m.effort : ""}
+              {m.account && " · " + m.account}
+              {m.reported_tokens ? " · " + m.reported_tokens.toLocaleString() + " CLI tokens" : ""}
+            </span>
+          )}
+          {m.model === "local-reply" && <span className="text-[10px] text-zinc-500">Local reply</span>}
+          {m.model === "direct-mention" && <span className="text-[10px] text-zinc-500">Direct assignment</span>}
+          {m.model === "local-dispatch" && <span className="text-[10px] text-zinc-500">Workspace routing</span>}
           {m.plan_quality === "degraded" && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/40 bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-300">
-              ⚠️ Degraded Heuristic Plan ({m.plan_quality_reason || "offline fallback"})
+            <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="h-2.5 w-2.5" />
+              Fallback ({m.plan_quality_reason || "local router"})
             </span>
           )}
         </div>
-        <div className="text-[13.5px] leading-relaxed text-zinc-700 dark:text-zinc-300">
-          {m.content}
-        </div>
+        <span className="font-mono text-[10px] tabular-nums text-zinc-400">{m.ts}</span>
+      </div>
 
-        {m.thinking && <ThinkingPanel items={m.thinking} />}
+      <div role={m.pending ? "status" : undefined} className="mt-2 text-[14px] leading-6 text-zinc-800 dark:text-zinc-200">
+        {m.pending ? <span className="whitespace-pre-wrap">{m.content}</span> : <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-zinc-500/10 [&_code]:px-1 [&_code]:text-[0.92em] [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-zinc-100 [&_pre_code]:bg-transparent [&_blockquote]:border-l-2 [&_blockquote]:border-violet-400 [&_blockquote]:pl-3 [&_td]:border [&_td]:border-zinc-500/25 [&_td]:p-2 [&_th]:border [&_th]:border-zinc-500/25 [&_th]:p-2">
+          <Markdown remarkPlugins={[remarkGfm]} components={{
+            a:({href,children})=>href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-violet-700 underline dark:text-violet-300">{children}</a> : <span>{children}</span>,
+            img:({alt})=><span>{alt}</span>,
+            table:({children})=><div className="overflow-auto"><table>{children}</table></div>,
+          }}>{m.content}</Markdown>
+        </div>}
+      </div>
+      {m.repo_url && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(m.repo_url) && (
+        <a href={m.repo_url} target="_blank" rel="noopener noreferrer"
+          className="mt-2 inline-flex text-[13px] font-medium text-blue-700 underline underline-offset-4 dark:text-blue-300">
+          {m.repo_url.slice("https://".length)}
+        </a>
+      )}
+      {m.auth_source === "chatgpt" && (
+        <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+          ChatGPT sign-in verified{cliUsageText(m.cli_usage) ? " · " + cliUsageText(m.cli_usage) : ""}
+        </p>
+      )}
+
+      <div className="mt-3 space-y-2.5">
+        {m.thinking && m.thinking.length > 0 && m.plan_quality === "degraded" && <ThinkingPanel items={m.thinking} />}
         {m.divisions && m.divisions.length > 0 && (
-          <DivisionsPanel divs={m.divisions} enabledAgentIds={enabledAgentIds} />
+          <DivisionsPanel
+            divs={m.divisions}
+            enabledAgentIds={enabledAgentIds}
+            onFocusAgent={onFocusAgent}
+          />
         )}
 
         {m.artifacts && m.artifacts.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-[10px] text-zinc-500">wrote →</span>
+            <span className="font-mono text-[10px] text-zinc-500">Artifacts:</span>
             {m.artifacts.map((a) => (
               <ArtifactChip key={a.name} name={a.name} />
             ))}
           </div>
         )}
 
-        <div className="flex items-center gap-2 pt-1">
-          <button
-            onClick={() => onOpenProcesses(m.divisions)}
-            className="flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-[11px] text-zinc-700 transition hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.05]"
-          >
-            <Workflow className="h-3 w-3" />
-            Watch processes
-          </button>
-          <button
-            onClick={() => onReroute?.(m)}
-            disabled={!m.divisions?.length}
-            className="flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-[11px] text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.05]"
-          >
-            <Zap className="h-3 w-3" />
-            Re-route
-          </button>
-        </div>
+        {m.divisions && m.divisions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => onOpenProcesses(m.divisions)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Columns2 className="h-3 w-3" />
+              Focus Panels
+            </button>
+            {onReviewOutputs && !m.divisions.some(d => d.task_id === "leader-review") && m.divisions.some((d) => d.execution_id && (d.status === "done" || d.status === "failed")) && (
+              <button
+                type="button"
+                onClick={onReviewOutputs}
+                disabled={reviewing}
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-900 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+              >
+                <ListChecks className="h-3 w-3" />
+                {reviewing ? "Reviewing…" : "Review & Synthesize"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
-    </motion.div>
+    </div>
   );
 });

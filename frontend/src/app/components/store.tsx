@@ -59,150 +59,153 @@ export const DEFAULT_PROVIDERS: Provider[] = [
   {
     id: "claude",
     name: "Claude Code",
-    glyph: "✻",
+    glyph: "C",
     color: "text-amber-500",
-    description: "Anthropic's flagship coding agent — best for complex logic, refactors, long context.",
+    description: "Anthropic's flagship coding agent — architecture, complex refactors, hard debugging.",
     status: "online",
     enabled: true,
-    configured: false,
+    configured: true,
     authMethod: "account",
     authMethods: ["account", "api_key"],
     accountProvider: "Anthropic",
-    model: "claude-3-5-sonnet-latest",
-    models: ["claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-3-opus-latest"],
+    accountPlan: "Claude Pro",
+    model: "claude-sonnet-4-6",
+    models: ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
     dailyCap: 20,
   },
   {
     id: "gemini",
-    name: "Gemini CLI",
-    glyph: "✦",
-    color: "text-indigo-500",
-    description: "Google's Gemini — strong on multimodal, UI generation, large context windows.",
+    name: "Antigravity CLI",
+    glyph: "G",
+    color: "text-blue-500",
+    description: "Google's Gemini — frontend UI, TypeScript, multimodal & huge context windows.",
     status: "online",
     enabled: true,
-    configured: false,
+    configured: true,
     authMethod: "account",
     authMethods: ["account", "api_key"],
     accountProvider: "Google",
-    model: "gemini-1.5-flash",
-    models: ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"],
+    accountPlan: "Gemini Pro",
+    model: "auto",
+    models: ["auto"],
     dailyCap: 15,
   },
   {
     id: "codex",
     name: "Codex CLI",
-    glyph: "◆",
+    glyph: "X",
     color: "text-emerald-500",
-    description: "OpenAI Codex — excels at backend, schemas, migrations, and CLI scripting.",
+    description: "OpenAI Codex — backend APIs, schemas, algorithms, shell & DevOps automation.",
     status: "online",
     enabled: true,
-    configured: false,
+    configured: true,
     authMethod: "account",
     authMethods: ["account", "api_key"],
     accountProvider: "ChatGPT",
-    model: "gpt-4o-mini",
-    models: ["gpt-4o-mini", "gpt-4o", "o1-mini"],
+    accountPlan: "ChatGPT Plus",
+    model: "gpt-5.6-sol",
+    models: ["gpt-5.6-sol", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-luna"],
     dailyCap: 10,
   },
   {
     id: "copilot",
     name: "Copilot CLI",
-    glyph: "❍",
+    glyph: "H",
     color: "text-zinc-500 dark:text-zinc-300",
-    description: "GitHub Copilot — fast inline completions and tests, tight GH integration.",
+    description: "GitHub Copilot — inline completions, tests, and GitHub workflows.",
     status: "online",
-    enabled: true,
+    enabled: false,
     configured: false,
     authMethod: "account",
     authMethods: ["account"],
     accountProvider: "GitHub",
-    model: "gpt-4o",
-    models: ["gpt-4o", "claude-3.5-sonnet"],
+    model: "gpt-5.4",
+    models: ["gpt-5.4", "claude-sonnet-4-6"],
     dailyCap: 12,
   },
   {
     id: "deepseek",
     name: "DeepSeek",
-    glyph: "▲",
-    color: "text-violet-500",
-    description: "DeepSeek-Coder — strong on perf profiling and lower-level optimisation.",
-    status: "limited",
-    enabled: true,
+    glyph: "D",
+    color: "text-sky-500",
+    description: "DeepSeek-Coder — profiling, edge-case reviews, and low-cost bulk edits.",
+    status: "offline",
+    enabled: false,
     configured: false,
     authMethod: "api_key",
     authMethods: ["api_key"],
-    model: "deepseek-coder",
-    models: ["deepseek-coder", "deepseek-chat"],
+    model: "deepseek-chat",
+    models: ["deepseek-chat", "deepseek-reasoner"],
     dailyCap: 10,
   },
   {
     id: "kimi",
     name: "Kimi Code",
-    glyph: "✺",
+    glyph: "K",
     color: "text-rose-500",
-    description: "Moonshot's Kimi — long-context translations and documentation work.",
-    status: "online",
+    description: "Moonshot Kimi — long-context documentation and codebase reviews.",
+    status: "offline",
     enabled: false,
     configured: false,
     authMethod: "api_key",
     authMethods: ["api_key"],
-    model: "moonshot-v1-8k",
-    models: ["moonshot-v1-8k", "moonshot-v1-32k"],
+    model: "moonshot-v1-32k",
+    models: ["moonshot-v1-32k", "moonshot-v1-8k"],
     dailyCap: 8,
   },
   {
     id: "cline",
     name: "Cline CLI",
-    glyph: "◈",
+    glyph: "L",
     color: "text-cyan-500",
-    description: "Cline — autonomous repo watcher with bring-your-own-key for any provider.",
-    status: "online",
+    description: "Cline — autonomous repo automation with BYOK provider support.",
+    status: "offline",
     enabled: false,
     configured: false,
     authMethod: "api_key",
     authMethods: ["api_key", "bearer"],
-    model: "claude-3-5-sonnet-latest",
-    models: ["claude-3-5-sonnet-latest", "gpt-4o", "gemini-1.5-pro"],
+    model: "claude-sonnet-4-6",
+    models: ["claude-sonnet-4-6", "gpt-5.4", "gemini-2.5-pro"],
     dailyCap: 10,
   },
   {
     id: "grok",
     name: "Grok",
-    glyph: "𝕏",
-    color: "text-red-500",
-    description: "xAI Grok — orchestrator LLM for planning, routing, and task decomposition.",
+    glyph: "X",
+    color: "text-zinc-700 dark:text-zinc-200",
+    description: "xAI Grok — optional cloud API orchestrator fallback.",
     status: "online",
     enabled: true,
     configured: false,
     authMethod: "api_key",
     authMethods: ["api_key"],
-    model: "grok-2-1212",
-    models: ["grok-2-1212", "grok-beta"],
+    model: "grok-3",
+    models: ["grok-3", "grok-3-mini"],
     endpoint: "https://api.x.ai/v1",
     dailyCap: 20,
   },
   {
     id: "gemini-api",
     name: "Gemini API",
-    glyph: "✦",
-    color: "text-indigo-500",
-    description: "Google Gemini orchestrator LLM — planning and routing via the Generative Language API.",
+    glyph: "G",
+    color: "text-blue-500",
+    description: "Google Gemini API — optional API-key orchestrator fallback.",
     status: "online",
     enabled: true,
     configured: false,
     authMethod: "api_key",
     authMethods: ["api_key"],
-    model: "gemini-1.5-flash",
-    models: ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"],
+    model: "gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
     endpoint: "https://generativelanguage.googleapis.com/v1beta",
     dailyCap: 20,
   },
   {
     id: "deepseek-api",
     name: "DeepSeek API",
-    glyph: "▲",
-    color: "text-violet-500",
-    description: "DeepSeek orchestrator LLM — cost-efficient planning and task decomposition.",
+    glyph: "D",
+    color: "text-sky-500",
+    description: "DeepSeek API — optional API-key orchestrator fallback.",
     status: "online",
     enabled: true,
     configured: false,
@@ -219,6 +222,8 @@ export type Workspace = { path: string; name: string };
 
 export type OrchestratorCfg = {
   model: string;
+  workerModels?: Record<string, string>;
+  criticalModels?: Record<string, string>;
   routingStrategy: "specialty" | "round_robin" | "cheapest" | "fastest";
   parallelism: number;
   autoFailover: boolean;
@@ -282,7 +287,7 @@ type Ctx = AppState & {
   setOrchestrator: React.Dispatch<React.SetStateAction<OrchestratorCfg>>;
   setPrefs: React.Dispatch<React.SetStateAction<Prefs>>;
   clearSessions: () => Promise<boolean>;
-  createSession: (title?: string) => Promise<number | null>;
+  createSession: (title?: string, workspaceId?: number) => Promise<number | null>;
   reset: () => Promise<void>;
 };
 
@@ -394,7 +399,7 @@ const DEFAULT_STATE: AppState = {
   providers: DEFAULT_PROVIDERS,
   customClis: [],
   orchestrator: {
-    model: "grok-2-1212",
+    model: "auto",
     routingStrategy: "specialty",
     parallelism: 4,
     autoFailover: true,
@@ -628,6 +633,19 @@ function loadInitial(): AppState {
   const orchestrator = readSlice("orchestrator", DEFAULT_STATE.orchestrator);
   const prefsRaw = readSlice("prefs", DEFAULT_STATE.prefs);
 
+  const migratedOrchestrator: OrchestratorCfg = {
+    ...DEFAULT_STATE.orchestrator,
+    ...(orchestrator || {}),
+  };
+  // Upgrade legacy hardcoded API-only defaults to Auto (subscription-first)
+  if (
+    !migratedOrchestrator.model ||
+    migratedOrchestrator.model === "grok-2-1212" ||
+    migratedOrchestrator.model === "grok-beta"
+  ) {
+    migratedOrchestrator.model = "auto";
+  }
+
   return {
     ...DEFAULT_STATE,
     onboarded: !!onboarded,
@@ -636,7 +654,7 @@ function loadInitial(): AppState {
       ? mergeProviders(providersRaw)
       : DEFAULT_PROVIDERS,
     customClis: Array.isArray(customClis) ? customClis : [],
-    orchestrator: { ...DEFAULT_STATE.orchestrator, ...(orchestrator || {}) },
+    orchestrator: migratedOrchestrator,
     prefs: {
       ...DEFAULT_STATE.prefs,
       ...(prefsRaw || {}),
@@ -653,18 +671,23 @@ function loadInitial(): AppState {
  * credentials.
  */
 function mergeProviders(stored: any[]): Provider[] {
-    return DEFAULT_PROVIDERS.map((def) => {
+  return DEFAULT_PROVIDERS.map((def) => {
     const s = stored.find((x) => x?.id === def.id);
     if (!s) return def;
     const authMethod: AuthMethod = def.authMethods.includes(s.authMethod)
       ? s.authMethod
       : def.authMethod;
+    const model =
+      typeof s.model === "string" && def.models.includes(s.model)
+        ? s.model
+        : def.model;
     return {
       ...def,
       ...s,
       dbId: typeof s.dbId === "number" ? s.dbId : def.dbId,
       authMethod,
       authMethods: def.authMethods,
+      model,
       models: def.models,
     } as Provider;
   });
@@ -770,7 +793,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 return {
                   ...p,
                   dbId: r.id,
-                  name: r.display_name || p.name,
+                  name: p.id === "gemini" ? p.name : r.display_name || p.name,
                   enabled: Boolean(r.is_enabled),
                   model: (r.default_model as string) || p.model,
                 };
@@ -980,13 +1003,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...s,
           prefs: typeof u === "function" ? (u as any)(s.prefs) : u,
         }))) as Ctx["setPrefs"],
-      createSession: async (title = "New chat") => {
+      createSession: async (title = "New chat", workspaceId?: number) => {
         try {
           const res = await apiFetch("/sessions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               user_id: 1,
+              workspace_id: workspaceId,
               title,
               session_type: "chat",
               status: "active",

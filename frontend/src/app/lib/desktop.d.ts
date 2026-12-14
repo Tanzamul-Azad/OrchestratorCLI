@@ -17,6 +17,7 @@ export interface ElectronApi {
     cb: (p: { percent: number }) => void,
   ) => () => void;
   onUpdateNotAvailable?: (cb: () => void) => () => void;
+  onUpdateCheckFailed?: (cb: () => void) => () => void;
   selectWorkspaceFolder?: () => Promise<string | null>;
   setTitleBarTheme?: (dark: boolean) => void;
 }

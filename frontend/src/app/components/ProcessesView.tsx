@@ -4,7 +4,7 @@ import { ChevronDown, Filter } from "lucide-react";
 import { OrchestratorGraph } from "./OrchestratorGraph";
 import { TerminalCard, type CliRuntime } from "./TerminalCard";
 import { ContextDropzone, type CtxFile } from "./ContextDropzone";
-import { AnalyticsStrip } from "./AnalyticsStrip";
+import { AccountMonitor } from "./TaskActivity";
 import { AgentsToolsPanel } from "./AgentsToolsPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { RuntimeLogPanel } from "./RuntimeLogPanel";
@@ -24,9 +24,11 @@ export const ProcessesView = forwardRef<
     onResyncShared?: () => void;
     onRuntime?: (providerId: number | undefined, runtimeId: number | undefined) => void;
     activeSessionId?: number | null;
+    onReviewOutputs?: (agentSlugs?: string[]) => void;
+    reviewing?: boolean;
   }
 >(function ProcessesView(
-  { clis, parallelism = 4, highlightAgentId = null, files: filesProp, setFiles: setFilesProp, onResyncShared, onRuntime, activeSessionId = null },
+  { clis, parallelism = 4, highlightAgentId = null, files: filesProp, setFiles: setFilesProp, onResyncShared, onRuntime, activeSessionId = null, onReviewOutputs },
   ref,
 ) {
   const [localFiles, setLocalFiles] = useState<CtxFile[]>([]);
@@ -35,8 +37,8 @@ export const ProcessesView = forwardRef<
 
   const [tab, setTab] = useState<Tab>("all");
   const [orchOpen, setOrchOpen] = useState(true);
-  const [termsOpen, setTermsOpen] = useState(true);
-  const [ctxOpen, setCtxOpen] = useState(true);
+  const [termsOpen, setTermsOpen] = useState(false);
+  const [ctxOpen, setCtxOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -45,8 +47,6 @@ export const ProcessesView = forwardRef<
   const quota = useQuota(30_000);
 
   const filtered = clis.filter((c) => (tab === "all" ? true : c.state === tab));
-  const totalUsed = clis.reduce((s, c) => s + c.used, 0);
-  const totalCap = clis.reduce((s, c) => s + c.cap, 0);
   const activeRuntimes = clis.filter((c) => c.runtimeId != null).length;
 
   const handleDeleteShared = async (file: CtxFile) => {
@@ -60,18 +60,13 @@ export const ProcessesView = forwardRef<
   };
 
   return (
-    <div ref={ref} className="h-full min-h-0 overflow-y-auto pb-44 sm:pb-48">
-      <div className="mx-auto max-w-[1400px] space-y-3 p-3 sm:p-5">
-        <AnalyticsStrip
-          totalUsed={totalUsed}
-          totalCap={totalCap}
-          activeAgents={activeRuntimes}
-          totalAgents={clis.length}
-        />
+    <div ref={ref} className="h-full min-h-0 overflow-y-auto pb-10">
+      <div className="mx-auto max-w-[1440px] space-y-3 p-3 sm:p-5">
+        <AccountMonitor />
 
         <Section
-          title="Orchestrator"
-          sub="orchestrator · live routing graph + log"
+          title="Execution timeline"
+          sub="Assignments and handoffs in this chat"
           open={orchOpen}
           onToggle={() => setOrchOpen((o) => !o)}
         >
@@ -81,8 +76,8 @@ export const ProcessesView = forwardRef<
         </Section>
 
         <Section
-          title="Parallel Terminals"
-          sub={`${clis.length} agents · ${activeRuntimes} live · cap ${parallelism}`}
+          title="Terminals"
+          sub={`${clis.length} agents · ${activeRuntimes} shells open · up to ${parallelism} parallel tasks`}
           open={termsOpen}
           onToggle={() => setTermsOpen((o) => !o)}
           right={
@@ -127,8 +122,10 @@ export const ProcessesView = forwardRef<
                     cli={c}
                     onRuntime={onRuntime}
                     lazyConnect
+                    sessionId={activeSessionId}
                     spawnAllowed={activeRuntimes < parallelism || c.runtimeId != null}
                     highlighted={highlightAgentId === c.id.toLowerCase()}
+                    onReviewAgent={onReviewOutputs ? (slug) => onReviewOutputs([slug]) : undefined}
                   />
                   {Object.keys(quota).length > 0 && (
                     <div className="rounded-b-xl border-x border-b border-zinc-200/70 bg-white/60 px-3 py-2 dark:border-white/[0.06] dark:bg-zinc-950/40">

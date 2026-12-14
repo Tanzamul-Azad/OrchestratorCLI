@@ -1,3 +1,4 @@
+import { TaskActivity } from "./components/TaskActivity";
 import {
   Component,
   lazy,
@@ -10,22 +11,22 @@ import {
   type ReactNode,
 } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { AnimatePresence, motion } from "motion/react";
 import { Loader } from "./components/Loader";
 import { Sidebar } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { TopBar, type View } from "./components/TopBar";
 import { ChatView, INITIAL_MSGS, type Division, type Msg } from "./components/ChatView";
+import { AgentPanelsPane } from "./components/AgentPanelsPane";
 import { Toaster } from "./components/ui/sonner";
 import { toast } from "sonner";
 import { ThemeProvider } from "./components/theme";
 import { StoreProvider, useStore } from "./components/store";
 import { CommandPalette } from "./components/CommandPalette";
-import { GlobalChatBar } from "./components/GlobalChatBar";
+import { GlobalChatBar, type ChatMode } from "./components/GlobalChatBar";
 import { type CliRuntime } from "./components/TerminalCard";
 import { type CtxFile } from "./components/ContextDropzone";
 import { apiFetch, healthCheckUrl, isAbortError, readSseJsonStream } from "./lib/api";
+import { activateProject, loadProjects, type Project } from "./lib/appPollers";
 import { usePolling } from "./lib/usePolling";
-import { routingStrategyToBackend } from "./lib/orchestratorConfig";
 import { parseApiError } from "./lib/apiErrors";
 import {
   mapSharedFilesToCtx,
@@ -40,8 +41,6 @@ import {
   SESSIONS_CHANGED,
 } from "./lib/sessionsBus";
 
-// Heavy views are split out of the initial bundle: Settings/Onboarding are
-// large one-off screens and ProcessesView/TerminalFullscreen pull in xterm.
 const ProcessesView = lazy(() =>
   import("./components/ProcessesView").then((m) => ({ default: m.ProcessesView })),
 );
@@ -55,29 +54,23 @@ const TerminalFullscreen = lazy(() =>
   import("./components/TerminalFullscreen").then((m) => ({ default: m.TerminalFullscreen })),
 );
 
-type View = "chat" | "processes" | "settings";
-
-/**
- * Visual presentation hints (glyph / color / accent) keyed by provider short id.
- * Everything else comes from the backend's `/api/providers?enabled_only=true`.
- */
 const PROVIDER_LOOK: Record<string, { glyph: string; color: string; accent: string }> = {
-  claude:   { glyph: "✻", color: "text-amber-500",   accent: "linear-gradient(to right,#f59e0b,#f97316)" },
-  gemini:   { glyph: "✦", color: "text-indigo-500",  accent: "linear-gradient(to right,#6366f1,#a78bfa)" },
-  codex:    { glyph: "◆", color: "text-emerald-500", accent: "linear-gradient(to right,#10b981,#14b8a6)" },
-  deepseek: { glyph: "▲", color: "text-violet-500",  accent: "linear-gradient(to right,#a855f7,#e879f9)" },
-  copilot:  { glyph: "❍", color: "text-zinc-500 dark:text-zinc-300", accent: "linear-gradient(to right,#a1a1aa,#71717a)" },
-  kimi:     { glyph: "✺", color: "text-rose-500",    accent: "linear-gradient(to right,#f43f5e,#ec4899)" },
-  cline:    { glyph: "◈", color: "text-cyan-500",    accent: "linear-gradient(to right,#06b6d4,#0ea5e9)" },
-  grok:     { glyph: "𝕏", color: "text-red-500",     accent: "linear-gradient(to right,#ef4444,#f97316)" },
+  claude:   { glyph: "C", color: "text-amber-500",   accent: "#f59e0b" },
+  gemini:   { glyph: "G", color: "text-blue-500",    accent: "#3b82f6" },
+  codex:    { glyph: "X", color: "text-emerald-500", accent: "#10b981" },
+  deepseek: { glyph: "D", color: "text-sky-500",     accent: "#0ea5e9" },
+  copilot:  { glyph: "H", color: "text-zinc-500 dark:text-zinc-300", accent: "#71717a" },
+  kimi:     { glyph: "K", color: "text-rose-500",    accent: "#f43f5e" },
+  cline:    { glyph: "L", color: "text-cyan-500",    accent: "#06b6d4" },
+  grok:     { glyph: "X", color: "text-zinc-500",    accent: "#71717a" },
 };
 
 function providerLook(id: string) {
   return (
     PROVIDER_LOOK[id] ?? {
-      glyph: "◉",
+      glyph: id.slice(0, 1).toUpperCase() || "A",
       color: "text-zinc-500",
-      accent: "linear-gradient(to right,#71717a,#52525b)",
+      accent: "#71717a",
     }
   );
 }
@@ -98,76 +91,178 @@ function isCliAgentProvider(p: {
   return true;
 }
 
-function applyDivisionsToAgents(clis: CliRuntime[], divisions: Division[]): CliRuntime[] {
-  if (!divisions.length) return clis;
-
-  const bySlug = new Map<string, Division[]>();
-  for (const division of divisions) {
-    const key = division.short.toLowerCase();
-    const bucket = bySlug.get(key) ?? [];
-    bucket.push(division);
-    bySlug.set(key, bucket);
-  }
-
-  return clis.map((cli) => {
-    const slug = cli.id.toLowerCase();
-    let matched =
-      bySlug.get(slug) ??
-      divisions.filter(
-        (d) =>
-          d.short.toLowerCase() === slug ||
-          d.agent.toLowerCase() === cli.name.toLowerCase() ||
-          d.agent.toLowerCase().includes(slug),
-      );
-
-    if (!matched.length) {
-      return cli;
-    }
-
-    const task = matched.map((d) => d.task).join(" · ");
-    const allDone = matched.every((d) => d.status === "done");
-    return {
-      ...cli,
-      task,
-      state: allDone ? "idle" : "executing",
-    };
-  });
-}
+type BrainInfo = {
+  provider_id: string;
+  display_name: string;
+  auth_type: "subscription_cli" | "api_key";
+  default_model: string;
+  models?: string[];
+  ready: boolean;
+  priority: number;
+};
 
 function Shell() {
-  const { onboarded, backendHydrated, setOnboarded, orchestrator, providers: prefProviders, createSession, prefs } =
-    useStore();
+  const {
+    onboarded,
+    backendHydrated,
+    setOnboarded,
+    orchestrator,
+    providers: prefProviders,
+    workspace, setWorkspace,
+    createSession,
+    prefs,
+  } = useStore();
+
   const prefProvidersRef = useRef(prefProviders);
   useEffect(() => {
     prefProvidersRef.current = prefProviders;
   }, [prefProviders]);
+
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [clis, setClis] = useState<CliRuntime[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
   const [chatInput, setChatInput] = useState("");
-  const [chatSending, setChatSending] = useState(false);
+  const [sending, setSending] = useState<Record<string, number>>({});
+  const [chatLoading, setChatLoading] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<string>("auto");
+  const [chatMode, setChatMode] = useState<ChatMode>("auto");
+  const [modelSelections, setModelSelections] = useState<Record<string, string>>({});
+  const [effortSelections, setEffortSelections] = useState<Record<string, string>>({});
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [ctxFiles, setCtxFiles] = useState<CtxFile[]>([]);
   const [contextFilePaths, setContextFilePaths] = useState<string[]>([]);
-  const chatAbortRef = useRef<AbortController | null>(null);
-  const chatSessionRef = useRef<number | null>(null);
+  const [brains, setBrains] = useState<BrainInfo[]>([]);
+  const sendKey = activeSessionId == null ? "draft-" + workspace?.path : "chat-" + activeSessionId;
+  const chatSending = Boolean(sending[sendKey]);
+  const selectedChatRef = useRef<number | null>(null);
+  const selectionVersionRef = useRef(0);
+  const historyRequestRef = useRef(0);
   const processesRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [providerDegraded, setProviderDegraded] = useState(false);
   const [highlightAgentId, setHighlightAgentId] = useState<string | null>(null);
+
   const enabledAgentIds = useMemo(
     () => new Set(clis.map((c) => c.id.toLowerCase())),
     [clis],
   );
 
+  // Discover active orchestrator brain (subscription CLIs + optional API keys).
+  usePolling(
+    async (signal) => {
+      try {
+        const res = await apiFetch("/orchestrator/brains", { signal, timeoutMs: 25_000 });
+        if (res.ok && !signal.aborted) {
+          const rows = (await res.json()) as BrainInfo[];
+          if (Array.isArray(rows)) setBrains(rows);
+        }
+      } catch {}
+    },
+    30_000,
+    onboarded,
+    view === "settings",
+  );
+
+  const modelChoice = modelSelections[selectedTarget] || "";
+  const [chosenProvider, chosenModel] = modelChoice.split("|");
+  const effortKey = selectedTarget + "|" + modelChoice;
+  const selectedEffort = effortSelections[effortKey] || "";
+  const effortProvider = chosenProvider || (selectedTarget === "auto" ? "" : selectedTarget + "-cli");
+  const effortOptions = effortProvider === "codex-cli"
+    ? ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    : effortProvider === "claude-cli"
+    ? ["low", "medium", "high", "xhigh", "max"]
+    : effortProvider === "gemini-cli"
+    ? (() => {
+        const suffix = /-(low|medium|high|xhigh|max)$/;
+        const family = chosenModel?.replace(suffix, "");
+        if (!family) return ["low", "medium", "high", "xhigh", "max"];
+        const group = brains.find((brain) => brain.provider_id === "gemini-cli");
+        return Array.from(new Set((group?.models || []).flatMap((model) =>
+          model.replace(suffix, "") === family ? [model.match(suffix)?.[1] || ""] : [],
+        ).filter(Boolean)));
+      })()
+    : [];
+  const modelGroups = brains
+    .filter((brain) => (
+      brain.ready && brain.auth_type === "subscription_cli" && (selectedTarget === "auto" || brain.provider_id === selectedTarget + "-cli")
+    ) || (selectedTarget === "auto" && brain.auth_type === "api_key" && brain.ready))
+    .map((brain) => ({
+      provider: brain.provider_id, label: brain.display_name,
+      models: Array.from(new Set(brain.models ?? [])),
+    }));
+
+  const agentsWithModels = useMemo(() => clis.map((agent) => {
+    const catalog = brains.find((brain) => brain.ready && brain.provider_id === `${agent.id}-cli`);
+    const models = catalog?.models;
+    if (!models?.length) return agent;
+    const model = models.includes(agent.model) ? agent.model : models[0];
+    return { ...agent, models, model };
+  }), [brains, clis]);
+
+  usePolling(
+    async (signal) => {
+      try {
+        const response = await apiFetch(
+          "/orchestrator/sessions/" + activeSessionId + "/runs",
+          { signal, timeoutMs: 3500 },
+        );
+        if (!response.ok) return;
+        const rows = (await response.json()) as (Pick<Division, "status" | "error" | "output" | "model" | "attempts" | "wait_reason" | "wait_until" | "reported_tokens"> & {
+          execution_id: string;
+          agent: string;
+        })[];
+        if (signal.aborted) return;
+        const byId = new Map(rows.map((row) => [row.execution_id, row]));
+        setMsgs((messages) => {
+          let changed = false;
+          const next = messages.map((message) => {
+            let changedDivisions = false;
+            const divisions = message.divisions?.map((division) => {
+              const run = byId.get(division.execution_id ?? "");
+              if (!run || (
+                division.status === run.status && division.output === run.output &&
+                division.error === run.error && division.model === run.model &&
+                division.active_agent === run.agent && division.wait_until === run.wait_until &&
+                division.reported_tokens === run.reported_tokens &&
+                division.wait_reason === run.wait_reason &&
+                JSON.stringify(division.attempts) === JSON.stringify(run.attempts)
+              )) return division;
+              changedDivisions = true;
+              return {
+                ...division, status: run.status, output: run.output, error: run.error, model: run.model,
+                active_agent: run.agent, reported_tokens: run.reported_tokens, attempts: run.attempts, wait_until: run.wait_until, wait_reason: run.wait_reason,
+              };
+            });
+            if (!changedDivisions) return message;
+            changed = true;
+            return { ...message, divisions };
+          });
+          return changed ? next : messages;
+        });
+      } catch {
+        // The backend keeps running jobs while this status request is unavailable.
+      }
+    },
+    850,
+    activeSessionId !== null && msgs.some((message) =>
+      message.divisions?.some((division) => division.execution_id && (division.status === "queued" || division.status === "running" || division.status === "waiting" || division.output === undefined)),
+    ),
+    activeSessionId,
+  );
+
   async function loadMessagesForSession(sid: number) {
+    const requestId = ++historyRequestRef.current;
+    const isCurrent = () => selectedChatRef.current === sid && historyRequestRef.current === requestId;
     try {
       const msgRes = await apiFetch(`/sessions/${sid}/messages`, { timeoutMs: 8000 });
       if (!msgRes.ok) return;
       const msgData = await msgRes.json();
+      if (!isCurrent()) return;
       const raw = msgData.messages ?? [];
       if (raw.length === 0) {
         setMsgs([]);
@@ -192,56 +287,154 @@ function Shell() {
           thinking: meta?.thinking || [],
           divisions: meta?.divisions || [],
           artifacts: meta?.artifacts || [],
+          mode: meta?.mode,
           model: meta?.model,
+          provider_id: meta?.provider_id,
+          reported_tokens: meta?.reported_tokens,
+          effort: meta?.effort,
+          plan_quality: meta?.plan_quality,
+          plan_quality_reason: meta?.plan_quality_reason,
+          repo_url: meta?.repo_url,
+          account: meta?.account,
+          auth_source: meta?.auth_source,
+          cli_usage: meta?.cli_usage,
         };
       });
       setMsgs(mapped);
     } catch (err) {
       console.error("Failed to load session messages:", err);
+    } finally {
+      if (isCurrent()) setChatLoading(false);
     }
   }
 
-  useEffect(() => {
-    const initSession = async () => {
-      try {
-        const preferred = loadLastSessionId();
-        if (preferred != null) {
-          setActiveSessionId(preferred);
-          await loadMessagesForSession(preferred);
-          return;
-        }
-        const res = await apiFetch("/sessions?limit=1&sort_by=created_at&sort_order=desc");
-        if (res.ok) {
-          const data = await res.json();
-          if (data.sessions && data.sessions.length > 0) {
-            const sid = data.sessions[0].id;
-            setActiveSessionId(sid);
-            saveLastSessionId(sid);
-            await loadMessagesForSession(sid);
-          }
-        }
-      } catch (err) {
-        console.error("Failed to load active session:", err);
-      }
-    };
-    void initSession();
-  }, []);
+  function selectChat(sid: number | null, loadHistory: boolean) {
+    selectedChatRef.current = sid;
+    selectionVersionRef.current++;
+    setActiveSessionId(sid);
+    if (sid != null) saveLastSessionId(sid);
+    setMsgs([]);
+    setChatInput("");
+    setContextFilePaths([]);
+    setSelectedSkills([]);
+    setChatLoading(loadHistory);
+    if (loadHistory && sid != null) void loadMessagesForSession(sid);
+  }
 
-  const send = async (text: string) => {
-    const v = text.trim();
-    if (!v || chatSending) return;
-    if (view !== "chat") setView("chat");
+  const [project, setProject] = useState<Project>();
+  const switching = useRef(false);
+  const [projectError, setProjectError] = useState(false);
+  const [reloadProjects, setReloadProjects] = useState(0);
+
+  useEffect(() => {
+    if (!backendHydrated || !onboarded || (project && workspace?.path === project.path)) return;
+    let ignore = false;
+    void loadProjects().then(({projects, chats}) => {
+      if (ignore) return;
+      const active = projects.find(p => p.is_active);
+      if (!active) throw new Error("Select a project folder to continue.");
+      const recent = chats.filter(c => c.workspace_id === active.id);
+      const last = recent.find(c => c.id === loadLastSessionId()) ?? recent[0];
+      setProject(active);
+      setWorkspace({name: active.name, path: active.path});
+      setProjectError(false);
+      setClis([]);
+      selectChat(last?.id ?? null, Boolean(last));
+    }).catch(() => { if (!ignore) setProjectError(true); });
+    return () => {ignore = true;};
+  }, [backendHydrated, onboarded, workspace?.path, project, reloadProjects]);
+
+  async function openProject(folder: Pick<Project,"path"|"name">, chat?: number, fileChat = false) {
+    if (switching.current) return false;
+    switching.current = true;
+    try {
+      const changed = !project || project.path !== folder.path;
+      const target = changed || fileChat
+        ? await activateProject(folder.path, folder.name, fileChat ? chat : undefined)
+        : project;
+      let sid = chat ?? null;
+      if (chat === 0) {
+        sid = await createSession("New chat", target.id);
+        if (!sid) throw new Error("Unable to start chat.");
+      } else if (!chat) {
+        const {chats} = await loadProjects();
+        sid = chats.find(c => c.workspace_id === target.id)?.id ?? null;
+      }
+      if (changed) {
+        setProject(target);
+        setWorkspace({path:target.path, name:target.name});
+        setProjectError(false);
+        setClis([]);
+        setCtxFiles([]);
+        setHighlightAgentId(null);
+      }
+      if (changed || sid !== selectedChatRef.current) selectChat(sid, sid != null && chat !== 0);
+      if (view !== "split") setView("chat");
+      notifySessionsChanged();
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not open project.");
+      return false;
+    } finally {
+      switching.current = false;
+    }
+  }
+
+  const handleNewSession = useCallback(async () => {
+    if (project) await openProject(project, 0);
+    else toast.info("Open a project folder first.");
+  }, [project, createSession, view]);
+
+  const send = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || chatSending || chatLoading || switching.current) return;
+    if (!project || workspace?.path !== project.path) return toast.info("Open a project first.");
+    const v =
+      selectedTarget !== "auto" && !trimmed.startsWith("@")
+        ? `@${selectedTarget} ${trimmed}`
+        : trimmed;
+
+    if (view === "settings" || view === "processes") setView("split");
     const ts = new Date().toTimeString().slice(0, 5);
     const userMsg: Msg = { id: `u${Date.now()}`, role: "user", content: v, ts };
-    const sessionAtSend = activeSessionId;
-    chatSessionRef.current = sessionAtSend;
+    const sessionAtSend = selectedChatRef.current;
+    const selectionVersion = selectionVersionRef.current;
+    const isVisible = () => selectionVersionRef.current === selectionVersion;
+    let replySessionId = sessionAtSend;
+    let busyKey = sendKey;
+    const started = Date.now();
+
+    function acceptReplySession(sid: number) {
+      replySessionId = sid;
+      const nextKey = "chat-" + sid;
+      if (busyKey !== nextKey) {
+        const previous = busyKey;
+        busyKey = nextKey;
+        setSending(current => {
+          const next = {...current, [nextKey]: started};
+          delete next[previous];
+          return next;
+        });
+      }
+      if (!isVisible() || selectedChatRef.current != null) return;
+      selectedChatRef.current = sid;
+      setActiveSessionId(sid);
+      saveLastSessionId(sid);
+    }
     setMsgs((m) => [...m, userMsg]);
     setChatInput("");
-    setChatSending(true);
+    setSending(current => ({...current, [sendKey]: started}));
 
-    chatAbortRef.current?.abort();
+    const [manualProvider, manualModel] = modelChoice.split("|");
+    const workerModels = { ...orchestrator.workerModels };
+    const effortModel = manualProvider === "gemini-cli" && manualModel && selectedEffort
+      ? manualModel.replace(/-(low|medium|high|xhigh|max)$/, "-" + selectedEffort)
+      : manualModel;
+    if (manualProvider && selectedTarget !== "auto" && selectedTarget !== "all") {
+      workerModels[selectedTarget] = effortModel || "";
+    }
+
     const controller = new AbortController();
-    chatAbortRef.current = controller;
 
     try {
       const res = await apiFetch("/orchestrator/chat", {
@@ -249,16 +442,27 @@ function Shell() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_id: sessionAtSend,
+          workspace_id: project.id,
+          parallelism: orchestrator.parallelism,
           message: v,
-          model_name: orchestrator.model,
+          model_name: selectedTarget === "auto" && manualProvider
+            ? (effortModel || undefined)
+            : (orchestrator.model === "auto" ? undefined : orchestrator.model),
+          planner_provider: selectedTarget === "auto" ? manualProvider || undefined : undefined,
+          effort: selectedTarget === "auto" ? selectedEffort || undefined : undefined,
+          worker_efforts: selectedTarget !== "auto" && selectedTarget !== "all" && selectedEffort
+            ? { [selectedTarget]: selectedEffort } : undefined,
+          mode: selectedTarget === "auto" ? chatMode : "auto",
+          skill_paths: selectedSkills,
           stream: true,
           context_files: contextFilePaths.length ? contextFilePaths : undefined,
+          worker_models: workerModels,
+          critical_models: orchestrator.criticalModels,
         }),
-        timeoutMs: 120_000,
+        timeoutMs: 300_000,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (chatSessionRef.current !== sessionAtSend && sessionAtSend != null) return;
 
       const isStream =
         res.ok &&
@@ -266,13 +470,14 @@ function Shell() {
 
       if (res.ok && isStream) {
         const streamMsgId = `stream-${Date.now()}`;
-        setMsgs((m) => [
+        if (isVisible()) setMsgs((m) => [
           ...m,
           {
             id: streamMsgId,
             role: "orchestrator",
             ts: new Date().toTimeString().slice(0, 5),
-            content: "",
+            content: "Checking your request and workspace…",
+            pending: true,
             thinking: [],
             divisions: [],
             artifacts: [],
@@ -283,27 +488,41 @@ function Shell() {
         let finalMetadata: Record<string, unknown> = {};
         let finalMessageId = streamMsgId;
         let tokensUsed = 0;
+        let streamedText = "";
+        let preview = "";
+        let finished = false;
         let streamError: string | null = null;
 
         await readSseJsonStream(res, (event) => {
           if (event.type === "start" && typeof event.session_id === "number") {
             finalSessionId = event.session_id;
-            if (!activeSessionId) {
-              setActiveSessionId(event.session_id);
-              chatSessionRef.current = event.session_id;
-              saveLastSessionId(event.session_id);
-            }
+            acceptReplySession(event.session_id);
+          } else if (event.type === "answer_delta" && typeof event.content === "string") {
+            preview += event.content;
+            const content = preview;
+            if (isVisible()) setMsgs(messages => messages.map(row =>
+              row.id === streamMsgId ? { ...row, content } : row,
+            ));
+          } else if (event.type === "activity" && typeof event.content === "string") {
+            if (event.content.startsWith("Contacting ")) preview = "";
+            if (preview) return;
+            if (isVisible()) setMsgs((messages) => messages.map((row) =>
+              row.id === streamMsgId ? { ...row, content: String(event.content) } : row,
+            ));
           } else if (event.type === "token" && typeof event.content === "string") {
-            setMsgs((m) =>
+            streamedText += event.content;
+            const content = streamedText;
+            if (isVisible()) setMsgs((m) =>
               m.map((row) =>
                 row.id === streamMsgId
-                  ? { ...row, content: row.content + event.content }
+                  ? { ...row, content, pending: false }
                   : row,
               ),
             );
           } else if (event.type === "error" && typeof event.message === "string") {
             streamError = event.message;
           } else if (event.type === "done") {
+            finished = true;
             if (typeof event.session_id === "number") finalSessionId = event.session_id;
             if (typeof event.message_id === "number") finalMessageId = String(event.message_id);
             if (typeof event.tokens_used === "number") tokensUsed = event.tokens_used;
@@ -313,28 +532,34 @@ function Shell() {
           }
         });
 
+        if (!finished && !streamError) streamError = "The connection ended before the response was confirmed. Reopen this chat to check whether the run was saved.";
+        if (finished) notifySessionsChanged();
+        if (!isVisible()) return;
         if (streamError) {
           toast.error(`Stream error: ${streamError}`);
           setMsgs((m) =>
             m.map((row) =>
               row.id === streamMsgId
-                ? {
-                    ...row,
-                    id: `err-${Date.now()}`,
-                    content: `[Error] ${streamError}`,
-                  }
+                ? { ...row, id: `err-${Date.now()}`, content: streamError!, pending: false }
                 : row,
             ),
           );
         } else {
-          notifySessionsChanged();
           const meta = finalMetadata as {
+            mode?: string;
             thinking?: string[];
             divisions?: Division[];
             artifacts?: Msg["artifacts"];
             model?: string;
+            provider_id?: string;
+            reported_tokens?: number | null;
+            effort?: string | null;
             plan_quality?: string;
             plan_quality_reason?: string;
+            repo_url?: Msg["repo_url"];
+            account?: string | null;
+            auth_source?: Msg["auth_source"];
+            cli_usage?: Msg["cli_usage"];
           };
           const divisions = (meta.divisions || []) as Division[];
           setMsgs((m) =>
@@ -343,41 +568,137 @@ function Shell() {
                 ? {
                     ...row,
                     id: finalMessageId,
+                    content: streamedText || "The response completed without any text.",
+                    pending: false,
                     thinking: meta.thinking || [],
                     divisions,
                     artifacts: meta.artifacts || [],
+                    mode: meta.mode,
                     model: meta.model,
+                    provider_id: meta.provider_id,
+                    reported_tokens: meta.reported_tokens,
+                    effort: meta.effort,
                     plan_quality: meta.plan_quality,
                     plan_quality_reason: meta.plan_quality_reason,
+                    repo_url: meta.repo_url,
+                    account: meta.account,
+                    auth_source: meta.auth_source,
+                    cli_usage: meta.cli_usage,
                   }
                 : row,
             ),
           );
-          if (divisions.length > 0) {
-            setClis((prev) => applyDivisionsToAgents(prev, divisions));
-            setView("processes");
-            requestAnimationFrame(() => {
-              processesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            });
-          }
           void trackAnalyticsEvent("message_received", {
             sessionId: finalSessionId,
             tokensUsed,
           });
-          if (divisions.length > 0) {
-            notifyUser("Orchestrator", "Task plan ready — agents dispatched.", prefs);
-          }
         }
       } else if (res.ok) {
         const data = await res.json();
-        if (!activeSessionId) {
-          setActiveSessionId(data.session_id);
-          chatSessionRef.current = data.session_id;
-          saveLastSessionId(data.session_id);
-        }
+        acceptReplySession(data.session_id);
         notifySessionsChanged();
+        if (!isVisible()) return;
+        const divisions = (data.metadata?.divisions || []) as Division[];
         const reply: Msg = {
           id: data.message_id.toString(),
+          role: "orchestrator",
+          ts: new Date().toTimeString().slice(0, 5),
+          content: data.content,
+          thinking: data.metadata?.thinking || [],
+          divisions,
+          artifacts: data.metadata?.artifacts || [],
+          mode: data.metadata?.mode,
+          model: data.metadata?.model,
+          provider_id: data.metadata?.provider_id,
+          reported_tokens: data.metadata?.reported_tokens,
+          effort: data.metadata?.effort,
+          plan_quality: data.metadata?.plan_quality,
+          plan_quality_reason: data.metadata?.plan_quality_reason,
+          repo_url: data.metadata?.repo_url,
+          account: data.metadata?.account,
+          auth_source: data.metadata?.auth_source,
+          cli_usage: data.metadata?.cli_usage,
+        };
+        setMsgs((m) => [...m, reply]);
+      } else {
+        const detail = await parseApiError(res);
+        if (!isVisible()) return;
+        toast.error(`Orchestrator error: ${detail}`);
+        setMsgs((m) => [
+          ...m,
+          {
+            id: `err-${Date.now()}`,
+            role: "orchestrator",
+            ts: new Date().toTimeString().slice(0, 5),
+            content: `Orchestrator error: ${detail}`,
+          },
+        ]);
+        setChatInput(trimmed);
+      }
+    } catch (err) {
+      if (!isVisible()) return;
+      if (controller.signal.aborted) {
+        setMsgs((m) => m.filter((row) => !row.id.startsWith("stream-")));
+        return;
+      }
+      const timedOut = err instanceof DOMException && err.name === "TimeoutError";
+      const errMsg = timedOut
+        ? "Orchestrator timed out waiting for response."
+        : "Cannot reach backend server. Ensure `python run.py` is running.";
+      toast.error(errMsg);
+      setMsgs((m) => [
+        ...m.filter((row) => !row.id.startsWith("stream-")),
+        {
+          id: `err-${Date.now()}`,
+          role: "orchestrator",
+          ts: new Date().toTimeString().slice(0, 5),
+          content: errMsg,
+        },
+      ]);
+      setChatInput(trimmed);
+    } finally {
+      setSending(current => {
+        const next = {...current};
+        delete next[busyKey];
+        return next;
+      });
+      if (!isVisible() && replySessionId != null && selectedChatRef.current === replySessionId) {
+        void loadMessagesForSession(replySessionId);
+      }
+    }
+  };
+
+  const handleReviewOutputs = useCallback(
+    async (agentSlugs?: string[]) => {
+      if (reviewing || activeSessionId == null) {
+        if (activeSessionId == null) toast.info("Start a chat session first to synthesize outputs.");
+        return;
+      }
+      const selectionVersion = selectionVersionRef.current;
+      setReviewing(true);
+      try {
+        const res = await apiFetch("/orchestrator/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: activeSessionId,
+            model_name: orchestrator.model === "auto" ? undefined : orchestrator.model,
+            agent_slugs: agentSlugs?.length ? agentSlugs : undefined,
+          }),
+          timeoutMs: 135_000,
+        });
+        if (!res.ok) {
+          const detail = await parseApiError(res);
+          if (selectionVersionRef.current === selectionVersion) toast.error(detail);
+          return;
+        }
+        const data = await res.json();
+        if (selectionVersionRef.current !== selectionVersion) {
+          if (selectedChatRef.current === activeSessionId) void loadMessagesForSession(activeSessionId);
+          return;
+        }
+        const reply: Msg = {
+          id: String(data.message_id ?? Date.now()),
           role: "orchestrator",
           ts: new Date().toTimeString().slice(0, 5),
           content: data.content,
@@ -385,120 +706,33 @@ function Shell() {
           divisions: data.metadata?.divisions || [],
           artifacts: data.metadata?.artifacts || [],
           model: data.metadata?.model,
+          provider_id: data.metadata?.provider_id,
+          reported_tokens: data.metadata?.reported_tokens,
+          effort: data.metadata?.effort,
           plan_quality: data.metadata?.plan_quality,
           plan_quality_reason: data.metadata?.plan_quality_reason,
         };
-        const divisions = (data.metadata?.divisions || []) as Division[];
-        if (divisions.length > 0) {
-          setClis((prev) => applyDivisionsToAgents(prev, divisions));
-          setView("processes");
-          requestAnimationFrame(() => {
-            processesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-          });
-        }
-        setMsgs((m) => [...m, reply]);
-        void trackAnalyticsEvent("message_received", {
-          sessionId: data.session_id,
-          tokensUsed: data.tokens_used,
-        });
-        if (divisions.length > 0) {
-          notifyUser("Orchestrator", "Task plan ready — agents dispatched.", prefs);
-        }
-      } else {
-        const detail = await parseApiError(res);
-        toast.error(`Orchestrator error: ${detail}`);
-        const errReply: Msg = {
-          id: `err-${Date.now()}`,
-          role: "orchestrator",
-          ts: new Date().toTimeString().slice(0, 5),
-          content: `Orchestrator error: ${detail}`,
-        };
-        setMsgs((m) => [...m, errReply]);
-        setChatInput(v);
-        void trackAnalyticsEvent("error_occurred", {
-          sessionId: sessionAtSend,
-          metadata: { detail },
-        });
+        setMsgs((prev) => [...prev, reply]);
+        toast.success("Synthesized agent outputs into chat");
+      } catch (err) {
+        if (selectionVersionRef.current === selectionVersion) toast.error(`Review failed: ${err}`);
+      } finally {
+        setReviewing(false);
       }
-    } catch (err) {
-      if (isAbortError(err)) {
-        setMsgs((m) => m.filter((row) => !row.id.startsWith("stream-")));
-        return;
-      }
-      console.error("Failed to send message:", err);
-      const timedOut = err instanceof DOMException && err.name === "TimeoutError";
-      const errMsg = timedOut
-        ? "Backend timed out. Press Ctrl+C in the terminal running `python run.py`, then start it again."
-        : "Network error: Failed to reach the backend. Is `python run.py` running?";
-      
-      toast.error(errMsg);
-      setMsgs((m) => {
-        const hasStream = m.some((row) => row.id.startsWith("stream-"));
-        if (hasStream) {
-          return m.map((row) =>
-            row.id.startsWith("stream-")
-              ? {
-                  ...row,
-                  id: `err-${Date.now()}`,
-                  content: `[Error] ${errMsg}`,
-                }
-              : row
-          );
-        } else {
-          return [
-            ...m,
-            {
-              id: `err-${Date.now()}`,
-              role: "orchestrator",
-              ts: new Date().toTimeString().slice(0, 5),
-              content: errMsg,
-            },
-          ];
-        }
-      });
-      setChatInput(v);
-    } finally {
-      setChatSending(false);
-    }
-  };
-
-  const handleReroute = useCallback(
-    async (msg: Msg) => {
-      if (!msg.divisions?.length) return;
-      const strategy = routingStrategyToBackend(orchestrator.routingStrategy);
-      for (const div of msg.divisions) {
-        try {
-          await apiFetch("/orchestrator/dispatch", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              task: div.task,
-              session_id: activeSessionId,
-              routing_strategy: strategy,
-            }),
-          });
-          void trackAnalyticsEvent("command_executed", {
-            sessionId: activeSessionId,
-            metadata: { division: div.short, strategy },
-          });
-        } catch (err) {
-          console.warn("Re-route dispatch failed:", err);
-        }
-      }
-      setClis((prev) => applyDivisionsToAgents(prev, msg.divisions!));
-      setView("processes");
     },
-    [orchestrator.routingStrategy, activeSessionId],
+    [activeSessionId, orchestrator.model, reviewing],
   );
 
   const handleOpenProcesses = useCallback((divisions?: Division[]) => {
     const first = divisions?.[0]?.short;
     if (first) setHighlightAgentId(first.toLowerCase());
-    setView("processes");
-    requestAnimationFrame(() => {
-      processesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+    setView("split");
   }, []);
+
+  const handleFocusAgent = useCallback((slug: string) => {
+    setHighlightAgentId(slug.toLowerCase());
+    if (view === "chat" || view === "settings") setView("split");
+  }, [view]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -511,74 +745,39 @@ function Shell() {
         setView("settings");
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        void (async () => {
-          const sid = await createSession();
-          if (sid == null) return;
-          setActiveSessionId(sid);
-          saveLastSessionId(sid);
-          setMsgs([]);
-          setChatInput("");
-          setView("chat");
-          notifySessionsChanged();
-        })();
+        void handleNewSession();
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
-        setView((v) => (v === "processes" ? "chat" : "processes"));
+        setView((v) => (v === "processes" ? "split" : "processes"));
+      } else if (mod && e.shiftKey && ["1","2","3"].includes(e.code.replace("Digit",""))) {
+        e.preventDefault();
+        setView(e.code==="Digit1" ? "chat" : e.code==="Digit2" ? "split" : "processes");
+      } else if (mod && e.shiftKey && e.key.toLowerCase()==="l") {
+        e.preventDefault();
+        setView("chat");
+        setSelectedTarget("auto");
+        setChatMode(m=>m==="plan"?"auto":"plan");
+        requestAnimationFrame(()=>chatInputRef.current?.focus());
       } else if (mod && e.key === "/") {
         e.preventDefault();
-        chatInputRef.current?.focus();
+        if (!chatInputRef.current) setView("chat");
+        requestAnimationFrame(()=>chatInputRef.current?.focus());
       } else if (e.key === "Escape") {
+        if (!paletteOpen && view === "settings") setView("chat");
         setPaletteOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [createSession]);
-
-  useEffect(() => {
-    const onDivision = (e: Event) => {
-      const detail = (e as CustomEvent).detail as { short?: string; status?: string };
-      if (!detail?.short) return;
-      const slug = detail.short.toLowerCase();
-      setMsgs((prev) =>
-        prev.map((m) =>
-          m.divisions?.length
-            ? {
-                ...m,
-                divisions: m.divisions.map((d) =>
-                  d.short.toLowerCase() === slug ||
-                  slug.includes(d.short.toLowerCase()) ||
-                  d.short.toLowerCase().includes(slug)
-                    ? { ...d, status: (detail.status as Division["status"]) ?? "done" }
-                    : d,
-                ),
-              }
-            : m,
-        ),
-      );
-      setClis((prev) =>
-        prev.map((c) =>
-          c.id.toLowerCase() === slug ? { ...c, state: "idle", task: undefined } : c,
-        ),
-      );
-      if (detail.status === "done") {
-        notifyUser("Agent finished", `${detail.short} completed its task.`, prefs);
-      }
-    };
-    window.addEventListener("orch:division-status", onDivision);
-    return () => window.removeEventListener("orch:division-status", onDivision);
-  }, [prefs]);
+  }, [handleNewSession, paletteOpen, view]);
 
   useEffect(() => {
     if (!backendHydrated) return;
     let cancelled = false;
     const boot = async () => {
       try {
-        const res = await apiFetch(healthCheckUrl(), { cache: "no-store" });
-        if (!res.ok) throw new Error("health check failed");
-      } catch {
-        /* still dismiss loader after hydration */
-      }
+        await apiFetch(healthCheckUrl(), { cache: "no-store" });
+      } catch {}
       if (!cancelled) setLoading(false);
     };
     void boot();
@@ -587,48 +786,31 @@ function Shell() {
     };
   }, [backendHydrated]);
 
-  // Load the providers the user enabled during onboarding from the backend,
-  // then build CliRuntime[] for the Parallel Terminals page.
   usePolling(
     async (signal) => {
       try {
         const provRes = await apiFetch("/providers?enabled_only=true", { signal });
-        const activeRes = await apiFetch("/runtimes/live", { signal }).catch((err) => {
-          if (!isAbortError(err)) console.warn("Failed to load live runtimes:", err);
-          return null;
-        });
-        const usageRes = await apiFetch("/analytics/usage?days=1", { signal }).catch((err) => {
-          if (!isAbortError(err)) console.warn("Failed to load usage analytics:", err);
-          return null;
-        });
+        const activeRes = await apiFetch("/runtimes/live", { signal }).catch(() => null);
+        const usageRes = await apiFetch("/analytics/usage?days=1", { signal }).catch(() => null);
         if (signal.aborted) return;
         if (!provRes.ok) {
-          setProviderDegraded(true);
           return;
         }
-        setProviderDegraded(false);
-        const provJson = provRes.ok ? await provRes.json() : { providers: [] };
+        const provJson = await provRes.json();
         const activeJson = activeRes?.ok ? await activeRes.json() : { runtimes: [] };
         const usageJson = usageRes && usageRes.ok ? await usageRes.json() : null;
 
         const activeByProvider = new Map<number, any>();
         for (const r of activeJson.runtimes ?? []) {
+          if (r.cwd !== project?.path) continue;
           if (r.provider_id != null) activeByProvider.set(r.provider_id, r);
         }
         const costByProvider = new Map<string, number>();
         if (usageJson?.providers) {
           for (const p of provJson.providers ?? []) {
             const info =
-              usageJson.providers[p.name] ??
-              usageJson.providers[p.display_name];
-            if (info) {
-              costByProvider.set(p.name, Number(info?.cost ?? 0));
-            }
-          }
-          for (const [name, info] of Object.entries<any>(usageJson.providers)) {
-            if (!costByProvider.has(name)) {
-              costByProvider.set(name, Number(info?.cost ?? 0));
-            }
+              usageJson.providers[p.name] ?? usageJson.providers[p.display_name];
+            if (info) costByProvider.set(p.name, Number(info?.cost ?? 0));
           }
         }
 
@@ -637,25 +819,39 @@ function Shell() {
           .map((p: any) => {
             const look = providerLook(p.name);
             const liveRuntime = activeByProvider.get(p.id);
-            const cap =
-              prefProvidersRef.current.find((pr) => pr.id === p.name)?.dailyCap ?? 20;
+            const pref = prefProvidersRef.current.find((pr) => pr.id === p.name);
+            const cap = pref?.dailyCap ?? 20;
+            const modelList = pref?.models?.length
+              ? pref.models
+              : p.default_model
+              ? [p.default_model]
+              : [];
+            const activeModel =
+              pref?.model && modelList.includes(pref.model)
+                ? pref.model
+                : p.default_model && modelList.includes(p.default_model)
+                ? p.default_model
+                : modelList[0] ?? "";
             return {
               id: p.name,
               providerId: p.id,
               runtimeId: liveRuntime?.runtime_id,
               wsUrl: liveRuntime?.ws_url,
-              name: p.display_name,
+              shellLabel: liveRuntime?.shell_label,
+              name: p.name === "gemini" ? "Antigravity CLI" : p.display_name,
               glyph: look.glyph,
               color: look.color,
               accent: look.accent,
-              model: p.default_model ?? "",
-              models: p.default_model ? [p.default_model] : [],
-              authMethod: "api_key" as const,
-              state: liveRuntime ? "executing" : "idle",
-              used: costByProvider.get(p.name) ?? costByProvider.get(p.display_name) ?? 0,
+              model: activeModel,
+              models: modelList,
+              authMethod: pref?.authMethod ?? "account",
+              accountPlan: pref?.accountPlan,
+              state: "idle",
+              used: costByProvider.get(p.name) ?? 0,
               cap,
             };
           });
+
         setClis((prev) => {
           const merged = next.map((cli) => {
             const existing = prev.find((c) => c.id === cli.id);
@@ -663,45 +859,62 @@ function Shell() {
             return {
               ...cli,
               task: existing.task,
-              state: cli.runtimeId || existing.state === "executing" ? "executing" : cli.state,
+              ownsFiles: existing.ownsFiles,
+              readsFiles: existing.readsFiles,
+              dependsOn: existing.dependsOn,
+              state: existing.state,
             };
           });
-          // Keep the previous array identity when nothing changed so the
-          // 15s poll doesn't re-render every terminal card for no reason.
           return JSON.stringify(merged) === JSON.stringify(prev) ? prev : merged;
         });
       } catch (err) {
         if (isAbortError(err)) return;
-        console.error("Failed to load enabled providers:", err);
-        setProviderDegraded(true);
       }
     },
     15000,
-    onboarded,
+    onboarded && !!project,
+    project?.id,
   );
 
   const loadSharedContext = async () => {
+    const version = selectionVersionRef.current;
     try {
       const res = await apiFetch("/workspace/shared", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as SharedContextResponse;
       const agentCount = Math.max(1, clis.length);
+      if (version !== selectionVersionRef.current || data.workspace_path !== project?.path) return;
       setCtxFiles(mapSharedFilesToCtx(data.files ?? [], agentCount));
-    } catch (err) {
-      console.error("Failed to load workspace shared context:", err);
-    }
+    } catch {}
   };
 
   useEffect(() => {
     if (!onboarded) return;
     void loadSharedContext();
-  }, [onboarded, clis.length]);
+  }, [onboarded, clis.length, project?.id]);
+
+  const handleRuntimeUpdate = useCallback(
+    (providerId: number | undefined, runtimeId: number | undefined) => {
+      if (providerId == null) return;
+      setClis((prev) =>
+        prev.map((c) =>
+          c.providerId === providerId
+            ? { ...c, runtimeId }
+            : c,
+        ),
+      );
+    },
+    [],
+  );
 
   const activeAgents = clis.filter((c) => c.runtimeId != null).length;
+  const workingAgents = new Set(msgs.flatMap((message) => (message.divisions ?? [])
+    .filter((division) => division.status === "running" && division.execution_id)
+    .map((division) => division.active_agent ?? division.short)));
 
   if (backendHydrated && !loading && !onboarded) {
     return (
-      <div className="relative h-screen w-full overflow-hidden bg-[#fafafa] font-sans text-zinc-900 antialiased dark:bg-[#070709] dark:text-zinc-100">
+      <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
         <Suspense fallback={null}>
           <Onboarding onDone={() => setOnboarded(true)} />
         </Suspense>
@@ -709,30 +922,67 @@ function Shell() {
     );
   }
 
-  const showChatBar = true;
+  const chatPane = (
+    <div className="flex h-full min-h-0 flex-col">
+      <ChatView
+        key={activeSessionId}
+        msgs={chatSending && !chatLoading && !msgs.some(m => m.pending)
+          ? [...msgs, {id:"pending",role:"orchestrator",content:"Waiting for the agent…",ts:"",pending:true}]
+          : msgs}
+        loading={chatLoading}
+        onSuggest={(t) => {setChatInput(t);chatInputRef.current?.focus();}}
+        onOpenProcesses={handleOpenProcesses}
+        onReviewOutputs={() => void handleReviewOutputs()}
+        reviewing={reviewing}
+        enabledAgentIds={enabledAgentIds}
+        activeAgents={clis.map((c) => ({ id: c.id, name: c.name }))}
+        workspaceName={workspace?.name}
+        onFocusAgent={handleFocusAgent}
+      />
+      <GlobalChatBar
+        projectId={project?.id}
+        value={chatInput}
+        onChange={setChatInput}
+        onSubmit={() => void send(chatInput)}
+        onVoice={(t) => void send(t)}
+        onPartial={setChatInput}
+        sessionId={activeSessionId}
+        disabled={chatLoading || chatSending}
+        allowDraftWhileBusy={!chatLoading}
+        attachedFiles={contextFilePaths}
+        onAttached={(paths) => {
+          if (selectedChatRef.current === activeSessionId) {
+            setContextFilePaths((prev) => Array.from(new Set([...prev, ...paths])));
+          }
+          void loadSharedContext();
+        }}
+        onRemoveAttachment={(fp) =>
+          setContextFilePaths((prev) => prev.filter((p) => p !== fp))
+        }
+        agents={clis.map((c) => ({ id: c.id, name: c.name }))}
+        selectedTarget={selectedTarget}
+        onSelectTarget={setSelectedTarget}
+        inputRef={chatInputRef}
+        mode={chatMode}
+        onModeChange={setChatMode}
+        modelGroups={modelGroups}
+        modelChoice={modelChoice}
+        onModelChange={(choice) => setModelSelections((previous) => ({ ...previous, [selectedTarget]: choice }))}
+        effort={selectedEffort}
+        effortOptions={effortOptions}
+        onEffortChange={(effort) => setEffortSelections((previous) => ({ ...previous, [effortKey]: effort }))}
+        busyLabel={chatMode === "plan" && selectedTarget === "auto" ? "Planning…" : chatMode === "answer" && selectedTarget === "auto" ? "Answering…" : "Working…"}
+        selectedSkills={selectedSkills}
+        onSkillsChange={setSelectedSkills}
+      />
+    </div>
+  );
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-[#fafafa] font-sans text-zinc-900 antialiased dark:bg-[#070709] dark:text-zinc-100">
+    <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
       <Loader visible={loading || !backendHydrated} />
 
-      <div
-        className="pointer-events-none absolute inset-0 opacity-60 dark:opacity-[0.4]"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 15% 0%, rgba(99,102,241,0.10), transparent 40%), radial-gradient(circle at 85% 100%, rgba(168,85,247,0.08), transparent 45%)",
-        }}
-      />
-      <div
-        className="pointer-events-none absolute inset-0 opacity-[0.04] dark:opacity-[0.02]"
-        style={{
-          backgroundImage:
-            "linear-gradient(currentColor 1px,transparent 1px),linear-gradient(90deg,currentColor 1px,transparent 1px)",
-          backgroundSize: "48px 48px",
-          color: "currentColor",
-        }}
-      />
-
-      <div className="relative z-10 flex h-full">
+      <div className="flex h-full">
         <Sidebar
           view={view}
           onView={(v) => {
@@ -743,16 +993,21 @@ function Shell() {
             setView("settings");
             setSidebarOpen(false);
           }}
+          onNewSession={() => void handleNewSession()}
           mobileOpen={sidebarOpen}
           onCloseMobile={() => setSidebarOpen(false)}
-          onSelectSession={(sid) => {
-            setActiveSessionId(sid);
-            saveLastSessionId(sid);
-            setView("chat");
-            setChatInput("");
-            void loadMessagesForSession(sid);
-          }}
+          activeSessionId={activeSessionId}
+          onProject={openProject}
+          projectId={project?.id}
+          activeAgents={clis.map((c) => ({
+            id: c.id,
+            name: c.name,
+            live: c.runtimeId != null,
+            executing: workingAgents.has(c.id),
+          }))}
+          onFocusAgent={handleFocusAgent}
         />
+
         <main className="flex min-w-0 flex-1 flex-col">
           <TopBar
             view={view}
@@ -762,99 +1017,67 @@ function Shell() {
             onToggleSidebar={() => setSidebarOpen((o) => !o)}
           />
 
-          {providerDegraded && (
-            <div className="border-b border-amber-300/40 bg-amber-50 px-4 py-1.5 text-center font-mono text-[10px] text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
-              Provider sync degraded — showing last-known agent cards. Retrying in background…
-            </div>
-          )}
-
-          <div className="relative min-h-0 flex-1 overflow-hidden">
-            <AnimatePresence mode="wait">
-              {view === "chat" && (
-                <motion.div
-                  key="chat"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.25 }}
-                  className="absolute inset-0"
-                >
-                  <ViewErrorBoundary label="chat">
-                    <ChatView
-                      msgs={msgs}
-                      onSuggest={(t) => send(t)}
-                      onOpenProcesses={handleOpenProcesses}
-                      onReroute={handleReroute}
-                      enabledAgentIds={enabledAgentIds}
+          <TaskActivity monitor={view==="processes"} busy={Object.keys(sending).length>0 || workingAgents.size>0}
+            openMonitor={()=>setView("processes")}/>
+          {projectError && <button onClick={() => setReloadProjects(n => n + 1)} className="bg-amber-500/10 py-2 text-xs">Projects unavailable · Retry</button>}
+          <div key={project?.id} className="relative min-h-0 flex-1 overflow-hidden">
+            {view === "split" && (
+              <ViewErrorBoundary label="workspace">
+                <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-12 lg:grid-rows-1">
+                  <div className="flex min-h-0 flex-col border-b border-zinc-200 dark:border-zinc-800/80 lg:col-span-6 lg:border-b-0 lg:border-r xl:col-span-5">
+                    {chatPane}
+                  </div>
+                  <div className="min-h-0 lg:col-span-6 xl:col-span-7">
+                    <AgentPanelsPane
+                      workingAgents={workingAgents}
+                      clis={agentsWithModels}
+                      parallelism={orchestrator.parallelism}
+                      activeSessionId={activeSessionId}
+                      focusedAgentId={highlightAgentId}
+                      onSelectAgent={(id) => setHighlightAgentId(id)}
+                      onRuntime={handleRuntimeUpdate}
+                      onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
+                      reviewing={reviewing}
+                      files={ctxFiles}
+                      setFiles={setCtxFiles}
+                      onResyncShared={() => void loadSharedContext()}
+                      onOpenSettings={() => setView("settings")}
                     />
-                  </ViewErrorBoundary>
-                </motion.div>
-              )}
-              {view === "processes" && (
-                <motion.div
-                  key="processes"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.25 }}
-                  className="absolute inset-0"
-                >
-                  <ViewErrorBoundary label="processes">
-                  <Suspense fallback={null}>
+                  </div>
+                </div>
+              </ViewErrorBoundary>
+            )}
+
+            {view === "chat" && (
+              <ViewErrorBoundary label="chat">{chatPane}</ViewErrorBoundary>
+            )}
+
+            {view === "processes" && (
+              <ViewErrorBoundary label="monitor">
+                <Suspense fallback={<ViewFallback />}>
                   <ProcessesView
                     ref={processesRef}
-                    clis={clis}
+                    clis={agentsWithModels}
                     parallelism={orchestrator.parallelism}
                     highlightAgentId={highlightAgentId}
                     files={ctxFiles}
                     setFiles={setCtxFiles}
                     onResyncShared={() => void loadSharedContext()}
                     activeSessionId={activeSessionId}
-                    onRuntime={(pid, rid) =>
-                      setClis((prev) =>
-                        prev.map((c) =>
-                          c.providerId === pid
-                            ? { ...c, runtimeId: rid, state: rid != null ? "executing" : "idle" }
-                            : c
-                        )
-                      )
-                    }
+                    onRuntime={handleRuntimeUpdate}
+                    onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
+                    reviewing={reviewing}
                   />
-                  </Suspense>
-                  </ViewErrorBoundary>
-                </motion.div>
-              )}
-              {view === "settings" && (
-                <motion.div
-                  key="settings"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.25 }}
-                  className="absolute inset-0"
-                >
-                  <ViewErrorBoundary label="settings">
-                    <Suspense fallback={null}>
-                      <Settings onClose={() => setView("chat")} clis={clis} />
-                    </Suspense>
-                  </ViewErrorBoundary>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                </Suspense>
+              </ViewErrorBoundary>
+            )}
 
-            {showChatBar && (
-              <GlobalChatBar
-                value={chatInput}
-                onChange={setChatInput}
-                onSubmit={() => send(chatInput)}
-                onVoice={(t) => send(t)}
-                onPartial={(t) => setChatInput(t)}
-                sessionId={activeSessionId}
-                disabled={chatSending}
-                onAttached={(paths) =>
-                  setContextFilePaths((prev) => [...new Set([...prev, ...paths])])
-                }
-              />
+            {view === "settings" && (
+              <ViewErrorBoundary label="settings">
+                <Suspense fallback={<ViewFallback />}>
+                  <Settings onClose={() => setView("split")} clis={agentsWithModels} />
+                </Suspense>
+              </ViewErrorBoundary>
             )}
           </div>
         </main>
@@ -863,98 +1086,59 @@ function Shell() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
-        onView={setView}
-        onNewChat={async () => {
-          const sid = await createSession();
-          if (sid == null) return;
-          setActiveSessionId(sid);
-          saveLastSessionId(sid);
-          setMsgs([]);
-          setChatInput("");
-          setView("chat");
-          notifySessionsChanged();
+        onView={(next) => {
+          setPaletteOpen(false);
+          setView(next);
+        }}
+        onNewChat={() => {
+          setPaletteOpen(false);
+          return handleNewSession();
         }}
       />
+      <Toaster position="bottom-right" richColors />
     </div>
   );
 }
 
-/**
- * Per-view boundary: a crash inside one view shows a local retry card instead
- * of unmounting the whole shell (which would drop chat/session state).
- */
-class ViewErrorBoundary extends Component<
-  { children: ReactNode; label: string },
-  { err: Error | null }
-> {
-  state = { err: null as Error | null };
-  static getDerivedStateFromError(err: Error) {
-    return { err };
-  }
-  componentDidCatch(err: Error) {
-    console.error(`${this.props.label} view crashed:`, err);
-  }
-  render() {
-    if (this.state.err) {
-      return (
-        <div className="flex h-full items-center justify-center p-8">
-          <div className="max-w-md rounded-xl border border-rose-300/40 bg-white p-5 text-center shadow-sm dark:border-rose-400/20 dark:bg-zinc-950">
-            <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-rose-500">
-              {this.props.label} · render error
-            </div>
-            <p className="mt-2 text-[12.5px] leading-relaxed text-zinc-600 dark:text-zinc-300">
-              This view crashed; the rest of the app is still running.
-            </p>
-            <button
-              onClick={() => this.setState({ err: null })}
-              className="mt-3 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
-            >
-              Retry
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
+function ViewFallback() {
+  return (
+    <div className="flex h-full items-center justify-center font-mono text-[11px] text-zinc-500">
+      Loading view…
+    </div>
+  );
 }
 
-class ErrorBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
-  state = { err: null as Error | null };
-  static getDerivedStateFromError(err: Error) {
-    return { err };
+class ViewErrorBoundary extends Component<
+  { label: string; children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
   }
-  componentDidCatch(err: Error) {
-    console.error("App crashed:", err);
+
+  componentDidCatch(error: Error) {
+    console.error(`[${this.props.label}] render failed:`, error);
   }
+
   render() {
-    if (this.state.err) {
+    if (this.state.error) {
       return (
-        <div className="flex h-screen w-full items-center justify-center bg-[#fafafa] p-8 text-zinc-800 dark:bg-[#070709] dark:text-zinc-100">
-          <div className="max-w-lg rounded-2xl border border-rose-300/40 bg-white p-6 shadow-lg dark:border-rose-400/20 dark:bg-zinc-950">
-            <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-rose-500">
-              orchestrator · render error
-            </div>
-            <h1 className="mt-2 text-[18px] tracking-tight">Something crashed during render.</h1>
-            <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-50 p-3 font-mono text-[11px] text-rose-600 dark:bg-black/40 dark:text-rose-300">
-              {String(this.state.err?.stack || this.state.err)}
-            </pre>
-            <button
-              onClick={() => {
-                if (window.confirm("Are you sure you want to clear your local state and reload the application? All unsaved settings and history will be lost.")) {
-                  try {
-                    Object.keys(localStorage)
-                      .filter((k) => k.startsWith("orch."))
-                      .forEach((k) => localStorage.removeItem(k));
-                  } catch {}
-                  location.reload();
-                }
-              }}
-              className="mt-4 rounded-md bg-zinc-900 px-3 py-1.5 text-[12px] text-white dark:bg-white dark:text-zinc-900"
-            >
-              Reset state & reload
-            </button>
-          </div>
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200">
+            The {this.props.label} view ran into an error.
+          </p>
+          <p className="max-w-md font-mono text-[11px] text-zinc-500">
+            {this.state.error.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="rounded-md bg-zinc-900 px-3 py-1.5 text-[12px] text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            Reload view
+          </button>
         </div>
       );
     }
@@ -964,25 +1148,22 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: Error | nu
 
 export default function App() {
   return (
-    <ErrorBoundary>
+    <BrowserRouter>
       <ThemeProvider>
         <StoreProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route
-                path="/terminal/:id"
-                element={
-                  <Suspense fallback={null}>
-                    <TerminalFullscreen />
-                  </Suspense>
-                }
-              />
-              <Route path="/*" element={<Shell />} />
-            </Routes>
-          </BrowserRouter>
-          <Toaster richColors position="top-right" />
+          <Routes>
+            <Route
+              path="/terminal/:runtimeId"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <TerminalFullscreen />
+                </Suspense>
+              }
+            />
+            <Route path="*" element={<Shell />} />
+          </Routes>
         </StoreProvider>
       </ThemeProvider>
-    </ErrorBoundary>
+    </BrowserRouter>
   );
 }
