@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.11 · 14 December 2026
+
+- Routed simple single-file questions in Auto to one read-only worker.
+- Added an optional project setting for including the requested small file to avoid an extra CLI read. A changed read-only input blocks completion.
+- Reduced repeated task context. Project history now compares jobs by role, size and access mode. Matching success rates favor lower median token usage.
+- Kept explicit assignments, budget approval, Team planning and review.
+
 ## 0.9.2-beta.10 · 14 December 2026
 
 - Kept direct mentions on the selected provider and recognized explicit read-only tasks.

@@ -136,7 +136,8 @@ def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capaciti
         if policy:
             division.route = {}
             from .policy import preference
-            route, reason = preference(division, policy, stats or {}, models or {})
+            available_models = {s: (models or {}).get(s, []) for s in fitting}
+            route, reason = preference(division, policy, stats or {}, available_models)
             if route and route.agent in fitting and (not route.model or route.model in (models or {}).get(route.agent, [])):
                 division.route = route.model_dump()
             elif route:

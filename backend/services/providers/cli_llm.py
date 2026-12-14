@@ -776,6 +776,8 @@ class CLISubscriptionProvider(LLMProvider):
         if on_activity:
             on_activity("Starting the provider CLI")
         argv = self._build_argv(exe, model, worker=worker, effort=effort, read_only=read_only)
+        if self.binary == "claude" and worker and local_tools and read_only:
+            argv.extend(["--tools", "Read,Glob,Grep", "--strict-mcp-config"])
         if self.binary == "codex" and local_tools:
             # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
             argv[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",

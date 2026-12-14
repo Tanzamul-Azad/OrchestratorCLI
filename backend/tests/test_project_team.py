@@ -80,7 +80,7 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         policy=Policy(routes={"design":Route(agent="claude",model="sonnet"),
                               "architecture":Route(agent="claude",model="opus")})
         agents={"codex":"Codex","claude":"Claude","gemini":"Google"}
-        options=dict(policy=policy,stats={("debugging","codex","sol"):[4,4,[300,340]]},
+        options=dict(policy=policy,stats={("debugging","medium",False,"codex","sol"):[4,4,[300,340]]},
                      models={"claude":["sonnet","opus"],"codex":["sol"]})
         prepare_team(ds,agents,{},**options)
         self.assertEqual([_selected_model({"division":vars(d)},d.short) for d in ds],["sonnet","opus","sol"])
@@ -168,3 +168,96 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
                 result=await _plan_chat_request(req,self.db,1,ctx,strategy)
                 self.assertIn("budget",result.content)
                 complete.assert_not_called()
+
+    def test_snapshot_requires_explicit_scope_and_consent(self):
+        from backend.services.orchestrator.economy import narrow_read, snapshot_target
+        task = {"read_only": True, "task":"Read only sample.csv and calculate the total."}
+        prompt = "@codex " + task["task"]
+        self.assertEqual(snapshot_target(prompt, task, "direct-mention", True), "sample.csv")
+        self.assertIsNone(snapshot_target(prompt, task, "direct-mention", False))
+        self.assertIsNone(snapshot_target("Go ahead", task, "local-dispatch", True))
+        self.assertIsNone(snapshot_target(task["task"], task, "sol", True))
+        self.assertEqual(narrow_read("Summarize src/doc.md."), "src/doc.md")
+        for text in ("Read only ../a.csv", "Read only .env", "Read only a.csv and b.csv",
+                     "Read only secret.txt", "Read only a.js then deploy", "Read only a.js and review it",
+                     "Read only C:/a.txt", "Read only a.md and run tests", "Explain /tmp/a.py",
+                     "Read only a.md and use my MCP", "Read only a.js. Use independent agents."):
+            self.assertIsNone(narrow_read(text),text)
+        edit = {"task_id":"single-edit","owns_files":["a.js"],"task":"Fix a.js. Change only a.js."}
+        self.assertEqual(snapshot_target(edit["task"], edit, "local-dispatch", True),"a.js")
+        edit["task"] += " Do not share the contents."
+        self.assertIsNone(snapshot_target(edit["task"], edit, "local-dispatch", True))
+
+    def test_snapshot_rejects_links_binary_large_and_sensitive_inputs(self):
+        import os
+        from backend.services.orchestrator.economy import snapshot
+        p = self.root/"input.txt"
+        for content in (b"",b"x"*4097,b"credentials=test",b"api_key=test",b"a\0b",b"\xff"):
+            p.write_bytes(content)
+            self.assertIsNone(snapshot(self.root,p.name))
+        p.write_bytes(b"a"*4096)
+        self.assertEqual(json.loads(snapshot(self.root,p.name))["text"], "a"*4096)
+        self.assertIsNone(snapshot(self.root,"../input.txt"))
+        self.assertIsNone(snapshot(self.root,"C:/input.txt"))
+        os.link(p,self.root/"second.txt")
+        self.assertIsNone(snapshot(self.root,p.name))
+        self.assertIsNone(snapshot(self.root,"second.txt"))
+
+    async def test_single_read_no_planner_and_unchanged_team_contract(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root), "Read only data.csv and count paid orders.")
+        ctx.task_state.update(policy=Policy(budget=500))
+        with (patch.object(engine.router, "health_check_all",return_value=[
+                  ProviderHealth("codex-cli",ProviderHealthStatus.HEALTHY)]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback") as complete):
+            plan = await engine.run(self.db,1,ctx)
+            self.assertEqual(plan.model, "local-dispatch")
+            self.assertTrue(plan.divisions[0].read_only)
+            self.assertEqual(plan.divisions[0].reads_files,["data.csv"])
+            for mode in ["team","plan"]:
+                other = await engine.run(self.db,1,ctx,mode=mode)
+                self.assertIn("budget",other.content)
+                self.assertFalse(other.divisions)
+            complete.assert_not_called()
+
+    async def test_snapshot_is_ephemeral_preserves_context_and_detects_changed_input(self):
+        p = self.root/"input.csv"
+        p.write_text("sku\nSNAP36\n")
+        request = "Read only input.csv and count rows."
+        ctx = SharedContext(1, str(self.root), request)
+        ctx.append_history("user","Preserve headers")
+        ctx.task_state.update(policy=Policy(inline_small_files=True),instructions="REF-473")
+        d = TaskDivision("Codex","codex",request,read_only=True,effort="small")
+        meta = OrchestratorPlan("Read",model="local-dispatch",divisions=[d]).to_metadata_dict()
+        await enqueue_plan(self.db,1,71,meta,ctx)
+        self.assertGreater(meta["estimated_total"],59000)
+        async def worker(prompt,*args,**kwargs):
+            self.assertTrue(kwargs["read_only"])
+            for text in ("SNAP36","Preserve headers","REF-473",request):
+                self.assertEqual(prompt.count(text),1)
+            p.write_text("a changed file")
+            return CompletionResult('{"status":"done","summary":"one"}',"sol","codex-cli")
+        with patch.object(WORKERS["codex"],"run_task",side_effect=worker):
+            await run_next(self.db)
+        row = await (await self.db.execute("SELECT payload,status FROM task_queue")).fetchone()
+        self.assertNotIn("SNAP36",row["payload"])
+        self.assertEqual(row["status"],"failed")
+        self.assertIn("changed during",row["payload"])
+
+    def test_token_routing_compares_similar_work_and_prioritizes_reliability(self):
+        from backend.services.orchestrator.policy import preference
+        agents={"codex":["sol"],"gemini":["carbon"]}
+        stats={("testing","small",True,"codex","sol"):[6,6,[60]*6],
+               ("testing","small",True,"gemini","carbon"):[3,3,[28,29,900]],
+               ("testing","small",False,"codex","sol"):[3,3,[1,1,1]]}
+        d=TaskDivision("","auto","Read data",role="testing",effort="small",read_only=True)
+        pick, reason=preference(d,Policy(),stats,agents)
+        self.assertEqual(pick.model,"carbon")
+        self.assertIn("29 tokens",reason)
+        stats["testing","small",True,"gemini","carbon"][0]=4
+        self.assertEqual(preference(d,Policy(),stats,agents)[0].model,"sol")
+        d.priority="critical"
+        self.assertIsNone(preference(d,Policy(),stats,agents)[0])

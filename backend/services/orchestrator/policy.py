@@ -1,6 +1,7 @@
 """Project preferences, short single-worker plans and per-run cost checks."""
 import json
 import re
+from statistics import median
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,7 @@ class Policy(BaseModel):
     decisions: str = Field(default="", max_length=3000)
     adapt: bool = True
     isolated: bool = False
+    inline_small_files: bool = False
 
 
 async def load_policy(db, user, project):
@@ -38,21 +40,26 @@ async def history(db, workspace, user):
         """SELECT q.status, json_extract(q.payload,'$.division.role'),
                   json_extract(q.payload,'$.attempts[#-1].agent'),
                   json_extract(q.payload,'$.attempts[#-1].model'),
-                  json_extract(q.payload,'$.attempts[#-1].reported_tokens')
+                  json_extract(q.payload,'$.attempts[#-1].reported_tokens'),
+                  json_extract(q.payload,'$.division.effort'),
+                  json_extract(q.payload,'$.division.read_only'),
+                  json_extract(q.payload,'$.attempts[#-1].cli_usage.cache_creation_input_tokens')
            FROM task_queue q JOIN sessions s ON q.session_id=s.id
            WHERE s.user_id=? AND q.status IN ('done','failed') AND q.division_id LIKE 'workflow:%'
            AND json_extract(q.payload,'$.workspace')=? ORDER BY q.id DESC LIMIT 100""",
         (user, workspace),
     ) as cur:
         stats = {}
-        for status, role, agent, model, tokens in await cur.fetchall():
+        for status, role, agent, model, tokens, size, readonly, cache_writes in await cur.fetchall():
             if not agent or not model:
                 continue
-            key = (role, agent, model)
+            key = (role, size, bool(readonly), agent, model)
             entry = stats.setdefault(key, [0, 0, []])
             entry[0] += 1
             entry[1] += int(status == "done")
-            if tokens:
+            # Avoid learning artificially cheap routes from partial failures or
+            # pre-beta.10 Claude receipts which omitted cache reads and writes.
+            if status == "done" and tokens and (agent != "claude" or cache_writes is not None):
                 entry[2].append(tokens)
     return stats
 
@@ -73,16 +80,22 @@ def preference(division, policy, stats, models):
     if not policy.adapt or division.priority == "critical":
         return None, ""
     candidates = []
-    for (past_role, slug, model), (count, done, costs) in stats.items():
+    for (past_role, size, readonly, slug, model), (count, done, costs) in stats.items():
+        if size != division.effort or readonly != division.read_only:
+            continue
         if past_role != division.role or count < 3 or done / count < .75 or slug not in models:
             continue
         if model != "CLI default" and model not in models[slug]:
             continue
-        candidates.append(((done+1)/(count+2), -sum(costs)/len(costs) if costs else -1e9, slug, model, done, count))
+        typical = median(costs) if len(costs) >= 3 else float("inf")
+        candidates.append((done/count, -typical, count, slug, model, done))
     if not candidates:
         return None, ""
-    _, _, slug, model, done, count = max(candidates)
-    return Route(agent=slug, model="" if model == "CLI default" else model), f"Project history {done}/{count} completed"
+    _, neg_cost, count, slug, model, done = max(candidates)
+    reason = f"Project history {done}/{count} completed"
+    if neg_cost != -float("inf"):
+        reason += f" · median {-neg_cost:,.0f} tokens"
+    return Route(agent=slug, model="" if model == "CLI default" else model), reason
 
 
 def estimate(division, chars=0):

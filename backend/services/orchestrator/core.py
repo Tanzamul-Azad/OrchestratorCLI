@@ -19,6 +19,7 @@ from ..providers.base import ChatMessage, ProviderConfig
 from ..providers.registry import get_provider_registry
 from .context import SharedContext
 from .policy import Policy, history as project_history, narrow_edit
+from .economy import narrow_read
 from .intent import is_broad_ui_request, is_quick_question, resolve_follow_up
 from .decomposer import (
     ORCHESTRATOR_SYSTEM_PROMPT,
@@ -372,7 +373,7 @@ class OrchestratorEngine:
         task = resolve_follow_up(ctx)
         if task is None:
             return OrchestratorPlan(content="Which task or link would you like me to check?", model="local-reply")
-        if mode == "auto" and is_quick_question(task) and not ctx.task_state.get("attachments"):
+        if mode == "auto" and is_quick_question(task) and not narrow_read(task) and not ctx.task_state.get("attachments"):
             mode = "answer"
         orch_cfg = await self.load_orchestrator_config(db, user_id)
         strategy = routing_strategy or orch_cfg.get("routing_strategy") or "auto"
@@ -430,15 +431,21 @@ class OrchestratorEngine:
         )
         if mode == "auto" and roster and ctx.workspace_path and not ctx.task_state.get("attachments"):
             edit = narrow_edit(task)
-            if edit and (not preferred_provider_key or preferred_provider_key.removesuffix("-cli") in roster) and not (model and not preferred_provider_key and model not in {"auto","codex-cli","claude-cli","gemini-cli"}):
+            read = narrow_read(task)
+            if (edit or read) and (not preferred_provider_key or preferred_provider_key.removesuffix("-cli") in roster) and not (model and not preferred_provider_key and model not in {"auto","codex-cli","claude-cli","gemini-cli"}):
                 target = preferred_provider_key.removesuffix("-cli") if preferred_provider_key else "auto"
-                d = TaskDivision(agent="", short=target, task=task, task_id="single-edit", role=edit[1],
-                                 effort="small", owns_files=[edit[0]], acceptance=["Respect the requested scope and report test results."])
+                if read:
+                    d = TaskDivision(agent="", short=target, task=task, task_id="single-read", role="testing",
+                                     effort="small", read_only=True, reads_files=[read])
+                else:
+                    d = TaskDivision(agent="", short=target, task=task, task_id="single-edit", role=edit[1],
+                                     effort="small", owns_files=[edit[0]], acceptance=["Respect the requested scope and report test results."])
                 if target != "auto":
                     d.route = {"agent": target, "model": model if model and model != preferred_provider_key else "", "effort": effort or ""}
                 prepare_team([d], roster, capacities, **{**options, "policy": None if d.route else policy})
-                return OrchestratorPlan(content=f"One scoped edit · {d.agent} will edit {edit[0]} and report checks.",
-                                        model="local-dispatch", divisions=[d])
+                description = (f"{d.agent} will read {read} without editing it." if read else
+                               f"One scoped edit · {d.agent} will edit {edit[0]} and report checks.")
+                return OrchestratorPlan(content=description, model="local-dispatch", divisions=[d])
         planner_estimate = 16000 + (len(task) + sum(len(m.content) for m in ctx.brief(10, exclude_request=True))) // 3
         allowance = {"remaining": policy.budget, "estimate": planner_estimate, "reserved": 0} if policy.budget else None
         if policy.budget and planner_estimate > policy.budget:
@@ -460,7 +467,7 @@ class OrchestratorEngine:
                         llm_configs, messages, model=model, max_tokens=1800 if plan_only else 700,
                         session_id=ctx.session_id, deadline=deadline,
                         routing_strategy="fastest", preferred_provider_id=preferred_llm,
-                        user_id=user_id, db=db, quick=True, allowance=allowance, effort=effort, on_activity=ctx.on_activity,
+                        user_id=user_id, db=db, quick=True, local_tools=True, allowance=allowance, effort=effort, on_activity=ctx.on_activity,
                         on_answer_delta=ctx.on_answer_delta,
                     )
                 return OrchestratorPlan(

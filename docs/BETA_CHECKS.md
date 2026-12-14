@@ -10,6 +10,23 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.11 token usage
+
+Two isolated tasks were repeated with the same signed-in Codex CLI, requested gpt-6.2-sol at low effort and the project setting **Include small files to save a read** enabled. The earlier read measurement used the beta.10 development backend, and the earlier edit used the beta.8 Auto measurement below. The new measurements used the beta.11 development backend. Each task used a fresh project and chat. Elapsed time includes waiting for the queue. These are two examples, with different cache states and no guarantee of savings.
+
+| Task | Reported before → after | Cached input before → after | Uncached input + output before → after | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Read one CSV and total paid less refunds | 33,191 → 14,559 | 29,696 → 11,648 | 3,495 → 2,911 | 11.22 → 7.72 |
+| Fix the addition bug and run the original test | 59,986 → 44,590 | 29,696 → 38,016 | 30,290 → 6,574 | 17.92 → 13.35 |
+
+The CSV task returned the expected total, preserved the project reference and left the input unchanged. The edit touched only sum.js with one patch, preserved the saved reference, ran node test.js once and passed the independent check. The two account receipts summed to 59,149 reported tokens. Neither worker issued a separate file read command. Total reported tokens fell by 56.1% for the CSV and 25.7% for the edit. CLI usage is not a provider bill.
+
+A separate repeat on the packaged Windows beta.11 app finished the same edit in 15.52 seconds with 44,486 reported tokens. Of those, 20,992 were cached input and 23,494 were uncached input plus output. The agent issued one patch, no read command and one successful test command. The original test file, project reference and independent test all passed again. The substantially different cache mix is why the gross reduction cannot be translated into a promised quota saving.
+
+The new setting is off by default. It allows the app to attach an explicitly named small file without a CLI access prompt. A size check, link check and simple filters reject unsuitable inputs. They cannot identify every secret. Use trusted projects only. Team review, quota handling and budget checks remain in place.
+
+87 backend tests and 3 usage display tests passed. A browser test verified the opt-in, saved settings and the narrow layout.
+
 ## Beta.10 live checks
 
 Three connected subscription CLIs advertised 34 selections. Each assignment read a local CSV and computed the paid amount less refunds, ignoring void rows. Each input had a different expected result. The project reference was supplied through saved instructions. Checks covered the result, reference, unchanged input, actual worker, selected model and a matching account receipt. An alias can be the requested CLI identifier when the provider does not return a model identifier. CLI counters include cached context and cannot establish subscription charges.

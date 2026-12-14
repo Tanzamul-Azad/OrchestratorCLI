@@ -10,7 +10,7 @@ const roles = {
   implementation: "Implementation", debugging: "Debugging", routine: "Small tasks", testing: "Tests", review: "Final review",
 };
 type Choice = {agent:string; model:string; effort:string};
-type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; decisions:string; isolated:boolean; instructions:string};
+type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; decisions:string; isolated:boolean; instructions:string};
 const field = "min-w-0 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-[#141419] dark:text-zinc-100";
 const tabs = ["Roles", "Memory", "Limits"] as const;
 
@@ -70,9 +70,11 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
     }catch{setError("Could not save. Check the local engine and retry.");}
     finally{setSaving(false);}
   }
-  const lightweight = target!=="auto" || /^@/.test(draft) || (mode==="auto" && /^(please )?(fix|update|edit|change) /i.test(draft) && / (change|edit|modify|update) only /i.test(draft));
+  const singleRead = /^(please )?(read[- ]only|explain|summari[sz]e) [\w/-]+\.\w+/i.test(draft);
+  const lightweight = (mode==="auto" && singleRead) || target!=="auto" || /^@/.test(draft) || (mode==="auto" && /^(please )?(fix|update|edit|change) /i.test(draft) && / (change|edit|modify|update) only /i.test(draft));
   const estimate= Math.ceil((draft.length+(saved?.instructions.length??0)+(saved?.decisions.length??0))/3)
-    +(lightweight?55000:mode==="team"?118000:16000);
+    +(lightweight?55000:mode==="team"?118000:16000)
+    +(saved?.inline_small_files && lightweight?4608:0);
   const over = Boolean(saved?.budget && estimate>saved.budget);
   return <>
     <button type="button" className="flex items-center gap-1.5 rounded-md border border-violet-500/30 px-2 py-1 text-xs font-medium text-violet-700 dark:text-violet-300"
@@ -128,7 +130,12 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
           {tab==="Limits" && <>
             <label className="block font-medium">Token budget per request<input className={field+" mt-2"} type="number" min={0} max={10000000} step={1} value={form.budget} onChange={e=>setForm({...form,budget:e.target.valueAsNumber})}/></label>
             <p className="text-xs leading-relaxed">Includes cached input. Zero turns off the budget. Estimates are checked between assignments. A call already running can exceed the budget. This cannot limit provider billing.</p>
-            <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use recent project outcomes to choose workers for unassigned roles.</label>
+            <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.inline_small_files} onChange={e=>setForm({...form,inline_small_files:e.target.checked})}/>
+              <span>Include small files to save a read
+                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">For a single-file Auto edit or “Read only file.csv”, send the named file (up to 4 KB) directly to the worker. Enable only for projects safe to share. This reads the file before the CLI asks for access.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>Run independent single-file edits in parallel copies.</label>
             <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Changes to one existing file can be applied after a successful report. Leave this off for tasks that need a full build.</p>
           </>}
