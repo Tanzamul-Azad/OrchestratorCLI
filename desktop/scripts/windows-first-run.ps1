@@ -1,8 +1,8 @@
 # Disposable hosted Windows runners only. Do not install over a developer's desktop.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
-$version = '0.9.2-beta.8'
-$expected = '3392c782e67ea1ce0d4920e0bd3740491ae18b842f1314b6c5e4138aad188cec'
+$version = '0.9.2-beta.9'
+$expected = '5d6454b1e690eb878690d1e0a76961cfb8c536c8e5a414a47c9fa7a0b8f0ca2c'
 $index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
 $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
 if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
@@ -77,12 +77,20 @@ try {
   if (!$workspace.workspace_id -or $workspace.enabled_providers -contains 'codex') { throw 'Invalid onboarding result' }
   $chat = Post-Json 'sessions' @{workspace_id=$workspace.workspace_id; user_id=1; title='First run'}
   if (!$chat.id) { throw 'No session' }
+  $teamRoute = "workspace/projects/$($workspace.workspace_id)/team"
+  $teamConfig = @{budget=42000; instructions='Use the local checks'; decisions='Keep the form accessible'; routes=@{debugging=@{agent='codex'; effort='low'}}}
+  $saved = Invoke-RestMethod -Headers $auth -Uri "$url/api/$teamRoute" -Method Put -ContentType 'application/json' -Body (ConvertTo-Json -Depth 5 -InputObject $teamConfig)
+  if ($saved.budget -ne 42000) { throw 'Project budget missing' }
   Write-Host 'PASS invalid folder rejected, setup without accounts and new chat'
   Stop-Beta
   Start-Beta
   $restored = Invoke-RestMethod -Headers $auth -Uri "$url/api/sessions/$($chat.id)"
   if ($restored.title -ne 'First run') { throw 'Session missing after restart' }
   Write-Host 'PASS session survived restart'
+  $againTeam = Invoke-RestMethod -Headers $auth -Uri "$url/api/$teamRoute"
+  $againInstructions = Invoke-RestMethod -Headers $auth -Uri "$url/api/workspace/projects/$($workspace.workspace_id)/instructions"
+  if ($againTeam.budget -ne 42000 -or $againTeam.routes.debugging.agent -ne 'codex' -or $againTeam.routes.debugging.effort -ne 'low' -or $againTeam.decisions -ne $teamConfig.decisions -or $againInstructions.text -ne $teamConfig.instructions) { throw 'Project team missing after restart' }
+  Write-Host 'PASS roles, effort, instructions, decisions and budget survived restart'
   $result = Invoke-WebRequest -Headers $auth -Uri "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
   foreach ($line in ($result.Content -split "\n")) {
     if ($line.StartsWith("data: ")) {

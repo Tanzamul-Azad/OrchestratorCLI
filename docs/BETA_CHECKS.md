@@ -10,6 +10,10 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.9 for Windows
+
+Beta.9 updates the desktop About screen and uses the same orchestration engine as beta.8. The measurements below were taken during beta.8 development.
+
 ## Beta.8 vs Direct Codex on 14 December 2026
 
 **Result.** Both tools fixed the same addition bug and passed the unchanged test independently. In the final pair, Auto used 7,371 fewer total tokens (10.9%) but took 2.06 seconds longer and used 19,253 more uncached input plus output tokens. Cache hits changed substantially between runs. There is no evidence of reduced subscription quota or a consistent speed advantage.

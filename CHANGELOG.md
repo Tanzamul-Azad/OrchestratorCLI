@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.9 · 14 December 2026
+
+- Linked the desktop About screen to the creator portfolio and moved attribution to Credits.
+- Extended the clean Windows check to reload project roles, effort, budget and memory after restarting.
+
 ## 0.9.2-beta.8 · 14 December 2026
 
 - Added project role templates, saved decisions and optional routing from recent project outcomes.

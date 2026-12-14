@@ -4,13 +4,13 @@
 
 Give your team a project brief, choose a model for each role and follow the work in one chat. Start with one connected account and add others when you need them.
 
-**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.8) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
+**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.9) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
-Windows 10 or 11 · x64 · 0.9.2-beta.8 · Unsigned test build
+Windows 10 or 11 · x64 · 0.9.2-beta.9 · Unsigned test build
 
 ## Try it on a project
 
-1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.8/AI-Orchestrator-Setup-0.9.2-beta.8.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
+1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.9/AI-Orchestrator-Setup-0.9.2-beta.9.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
 2. Run Setup and open **AI Orchestrator Beta**. Pick one CLI. For Codex or Claude, select **Install & sign in** if needed. Setup can download a private Node.js runtime. Sign in through your browser and return to the app. If the page expires, select **Restart sign-in**. Add more under **Settings → Providers**.
 3. Open a disposable copy of your project. Open **Team & instructions** in the composer. Save your conventions and test command under **Memory**.
 4. Start in **Plan only**. Try “Find where settings are saved. Propose a fix for invalid values and list the tests you would run.”
@@ -72,7 +72,7 @@ Each provider controls its own models, free or paid access and limits. The usage
 
 Windows beta by [Tanzamul Azad](https://tanzamul.dev/). Visit the portfolio for contact details or [open an issue](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new) for product feedback.
 
-This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.8), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
+This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.9), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
 
 ### Run from source
 

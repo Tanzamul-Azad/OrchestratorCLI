@@ -1691,7 +1691,7 @@ function AboutPanel() {
   >("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.8";
+  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.9";
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -1727,7 +1727,7 @@ function AboutPanel() {
 
   return (
     <>
-      <SectionTitle title="About" sub="Windows beta maintained by Tanzamul Azad · Based on work by Md Ahbab." />
+      <SectionTitle title="About" sub="One project. Your team of agents." />
       <div className="rounded-2xl border border-zinc-200/70 bg-gradient-to-br from-indigo-50 to-white px-6 py-6 dark:border-white/[0.06] dark:from-indigo-500/[0.06] dark:to-zinc-950/40">
         <div className="flex items-center gap-3">
           <OrchestratorLogo size={40} className="drop-shadow-[0_0_18px_rgba(139,92,246,0.55)]" />
@@ -1741,8 +1741,9 @@ function AboutPanel() {
           </div>
         </div>
         <p className="mt-4 max-w-md text-[12.5px] leading-relaxed text-zinc-600 dark:text-zinc-300">
-          MIT licensed. Multi-agent orchestration platform that coordinates Claude, Gemini,
-          Codex, Copilot, DeepSeek, Kimi, Cline, and Grok orchestrator routing.
+          Windows beta by <a href="https://tanzamul.dev/" target="_blank" rel="noopener noreferrer"
+            className="font-medium text-violet-700 underline underline-offset-4 dark:text-violet-300">Tanzamul Azad ↗</a>
+          <span className="mt-2 block">Choose models for each role, share project instructions and track work across Claude Code, Codex and Antigravity.</span>
         </p>
         <div className="mt-4 flex items-center gap-3">
           {appVersion.includes("-") ? (
@@ -1779,7 +1780,9 @@ function AboutPanel() {
             <span role="status" className="text-[11.5px] text-amber-700 dark:text-amber-300">Could not check for updates.</span>
           )}
         </div>
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
+          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI#credits" target="_blank" rel="noopener noreferrer"
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Credits &amp; license</a>
           <a
             href="https://github.com/Tanzamul-Azad/OrchestratorCLI"
             target="_blank"
