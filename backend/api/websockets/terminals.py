@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import time
 from typing import Any, Dict, Optional, Set
 
 import aiosqlite
@@ -18,6 +20,7 @@ from backend.services.pty_service import pty_manager
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+_DEVICE_ATTRIBUTES_QUERY = re.compile(r"\x1b\[(?:[=>])?0?c")
 
 # Track pending WS send tasks per connection (MED-019)
 _pending_sends: Dict[int, Set[asyncio.Task]] = {}
@@ -91,7 +94,9 @@ async def terminal_socket(
             }
         )
     )
-    history = session.buffer_snapshot()
+    # Replaying device queries makes xterm send new replies into an idle shell.
+    # Keep live negotiation and the rest of the transcript intact.
+    history = _DEVICE_ATTRIBUTES_QUERY.sub("", session.buffer_snapshot())
     if history:
         await websocket.send_text(_safe_json({"type": "output", "data": history}))
 
@@ -101,7 +106,68 @@ async def terminal_socket(
         except Exception:
             pass
 
+    # Rolling tail buffer for split-chunk sentinel detection + throttled live quota scan.
+    sentinel_tail = ""
+    last_quota_scan = 0.0
+
+    async def handle_completion_sentinel(slug: str, exit_code: int) -> None:
+        """Persist output snapshot, flip divisions.md status, and push live update to UI."""
+        try:
+            from backend.api.dependencies import fetch_active_workspace_path
+            from backend.api.routes.orchestrator import update_division_status_for_provider
+            from backend.services.orchestrator.dispatch import save_agent_output_snapshot
+            from backend.services import cli_usage as _cli_usage
+            from backend.services import quota_service as _quota_service
+
+            ws_user_id = await get_current_user_id()
+            next_status = "done" if exit_code == 0 else "failed"
+            await update_division_status_for_provider(db, ws_user_id, slug, next_status)
+
+            workspace = await fetch_active_workspace_path(db, ws_user_id)
+            snapshot = session.buffer_snapshot()
+            await save_agent_output_snapshot(workspace, slug, snapshot, exit_code=exit_code)
+
+            if session.provider_id is not None:
+                parsed = _cli_usage.parse_usage_from_text(snapshot[-8000:])
+                if parsed is not None:
+                    await _quota_service.record_cli_usage(
+                        db,
+                        provider_db_id=session.provider_id,
+                        user_id=ws_user_id,
+                        parsed=parsed,
+                    )
+
+            await safe_send({
+                "type": "division.status",
+                "short": slug,
+                "status": next_status,
+                "exit_code": exit_code,
+            })
+        except Exception:
+            logger.debug("live sentinel handling failed", exc_info=True)
+
+    async def handle_live_quota_scan(text_chunk: str) -> None:
+        """Parse live quota/rate-limit signals mid-session so QuotaBar updates immediately."""
+        if session.provider_id is None:
+            return
+        try:
+            from backend.services import cli_usage as _cli_usage
+            from backend.services import quota_service as _quota_service
+
+            parsed = _cli_usage.parse_usage_from_text(text_chunk)
+            if parsed is not None:
+                ws_user_id = await get_current_user_id()
+                await _quota_service.record_cli_usage(
+                    db,
+                    provider_db_id=session.provider_id,
+                    user_id=ws_user_id,
+                    parsed=parsed,
+                )
+        except Exception:
+            logger.debug("live quota scan skipped", exc_info=True)
+
     def on_chunk(chunk: str) -> None:
+        nonlocal sentinel_tail, last_quota_scan
         if not chunk:
             return
         try:
@@ -113,6 +179,33 @@ async def terminal_socket(
             if pending is not None:
                 pending.add(task)
                 task.add_done_callback(lambda t: pending.discard(t))
+
+            # Inspect cleaned rolling tail for __ORCH_DONE__:<slug>:<exit_code>
+            from backend.services.orchestrator.dispatch import COMPLETION_SENTINEL_RE, strip_ansi
+            clean_chunk = strip_ansi(chunk)
+            sentinel_tail = (sentinel_tail + clean_chunk)[-512:]
+            for m in COMPLETION_SENTINEL_RE.finditer(sentinel_tail):
+                slug = m.group(1).lower()
+                try:
+                    code = int(m.group(2))
+                except ValueError:
+                    code = 0
+                # Clear tail after consuming sentinel so it fires once.
+                sentinel_tail = sentinel_tail[m.end():]
+                asyncio.run_coroutine_threadsafe(
+                    handle_completion_sentinel(slug, code),
+                    loop,
+                )
+
+            now = time.monotonic()
+            if now - last_quota_scan > 15.0 and any(
+                kw in clean_chunk.lower() for kw in ("limit", "quota", "429", "reset")
+            ):
+                last_quota_scan = now
+                asyncio.run_coroutine_threadsafe(
+                    handle_live_quota_scan(clean_chunk),
+                    loop,
+                )
         except RuntimeError:
             pass
 

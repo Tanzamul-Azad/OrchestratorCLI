@@ -5,6 +5,11 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from .base import LLMProvider, ProviderConfig
+from .cli_llm import (
+    CLAUDE_CLI_PROVIDER,
+    CODEX_CLI_PROVIDER,
+    GEMINI_CLI_PROVIDER,
+)
 from .deepseek import DEEPSEEK_PROVIDER
 from .gemini import GEMINI_PROVIDER
 from .grok import GROK_PROVIDER
@@ -15,6 +20,9 @@ class ProviderRegistry:
 
     def __init__(self) -> None:
         self._providers: Dict[str, LLMProvider] = {}
+        self.register(CLAUDE_CLI_PROVIDER)
+        self.register(GEMINI_CLI_PROVIDER)
+        self.register(CODEX_CLI_PROVIDER)
         self.register(GROK_PROVIDER)
         self.register(DEEPSEEK_PROVIDER)
         self.register(GEMINI_PROVIDER)

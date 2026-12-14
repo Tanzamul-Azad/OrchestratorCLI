@@ -45,6 +45,15 @@ async def create_session(
     
     # Override user_id with authenticated user
     session_data.user_id = user_id
+    async with db.execute(
+        "SELECT id FROM workspaces WHERE user_id=? AND "
+        "((? IS NULL AND is_active=1) OR id=?) ORDER BY updated_at DESC LIMIT 1",
+        (user_id, session_data.workspace_id, session_data.workspace_id),
+    ) as cur:
+        project = await cur.fetchone()
+    if not project:
+        raise HTTPException(404, "Choose an available project.")
+    session_data.workspace_id = project[0]
     
     cursor = await db.execute(
         """

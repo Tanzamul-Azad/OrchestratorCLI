@@ -28,6 +28,39 @@ logger = logging.getLogger(__name__)
 _BENCH_PATH = Path(__file__).resolve().parent / "cli_benchmarks.json"
 _DEFAULT_SCORE = 50.0
 
+# Map DB short slugs <-> cli_benchmarks.json keys so benchmark lookup and
+# prompt guidance never drift out of sync.
+_TO_BENCH_KEY: Dict[str, str] = {
+    "claude": "claude-code",
+    "claude-code": "claude-code",
+    "claude-cli": "claude-code",
+    "gemini": "gemini-cli",
+    "gemini-cli": "gemini-cli",
+    "codex": "codex-cli",
+    "codex-cli": "codex-cli",
+    "copilot": "copilot-cli",
+    "copilot-cli": "copilot-cli",
+    "kimi": "kimi-code",
+    "kimi-code": "kimi-code",
+    "qwen": "qwen-code",
+    "qwen-code": "qwen-code",
+}
+
+_TO_DB_SLUG: Dict[str, str] = {
+    "claude-code": "claude",
+    "gemini-cli": "gemini",
+    "codex-cli": "codex",
+    "copilot-cli": "copilot",
+    "kimi-code": "kimi",
+    "qwen-code": "qwen",
+}
+
+
+def canonical_agent_slug(slug: str) -> str:
+    """Normalize any CLI alias ('claude-code', 'gemini-cli', ...) to its DB provider slug."""
+    s = (slug or "").strip().lower()
+    return _TO_DB_SLUG.get(s, s)
+
 
 @lru_cache(maxsize=1)
 def _load() -> Dict[str, Any]:
@@ -48,7 +81,8 @@ def get_benchmarks() -> Dict[str, Any]:
 
 
 def _norm(slug: str) -> str:
-    return (slug or "").strip().lower()
+    s = (slug or "").strip().lower()
+    return _TO_BENCH_KEY.get(s, s)
 
 
 def bench_score(slug: str) -> float:
@@ -99,9 +133,12 @@ def routing_guidance_block(installable_only: bool = True) -> str:
     for slug, data in sorted(clis.items(), key=lambda kv: float(kv[1].get("rank_score", 0)), reverse=True):
         if installable_only and not data.get("installable"):
             continue
+        if data.get("role") == "orchestrator":
+            continue
+        db_slug = canonical_agent_slug(slug)
         rank = data.get("rank_score", "?")
         bestfor = ", ".join(data.get("best_for") or []) or "general"
-        rows.append(f"| {slug} | {rank} | {bestfor} |")
+        rows.append(f"| {db_slug} | {rank} | {bestfor} |")
 
     if not rows:
         return ""

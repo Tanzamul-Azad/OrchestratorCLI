@@ -20,7 +20,7 @@ from backend.database.models import (
 )
 from backend.api.dependencies import (
     get_db, get_current_user_id, verify_runtime_exists,
-    fetch_active_workspace_path,
+    fetch_active_workspace_path, session_workspace,
 )
 from backend.services.pty_service import pty_manager, PtyLimitError, PTY_AVAILABLE
 from backend.config import settings as app_settings
@@ -252,8 +252,18 @@ async def spawn_runtime(
             detail="Native PTY unavailable on this platform.",
         )
 
+    from pathlib import Path
+    requested = spawn.workspace_path
+    if spawn.session_id is not None:
+        pinned = await session_workspace(db, user_id, spawn.session_id)
+        if requested and Path(normalize_workspace_path(requested)) != Path(pinned):
+            raise HTTPException(409, "Terminal project differs from the chat folder.")
+        requested = pinned
+    if requested and not Path(normalize_workspace_path(requested)).is_dir():
+        raise HTTPException(400, "Project folder unavailable.")
+    cwd = await _resolve_pty_cwd(db, user_id, requested)
     if spawn.provider_id is not None:
-        existing = pty_manager.active_for_provider(spawn.provider_id, user_id)
+        existing = pty_manager.active_for_provider(spawn.provider_id, user_id, cwd)
         if existing is not None:
             return SpawnResponse(
                 runtime_id=existing.runtime_id,
@@ -265,7 +275,6 @@ async def spawn_runtime(
                 status=existing.status,
             )
 
-    cwd = await _resolve_pty_cwd(db, user_id, spawn.workspace_path)
     provider_name = spawn.provider_name or ""
 
     if spawn.provider_id is not None and not provider_name:

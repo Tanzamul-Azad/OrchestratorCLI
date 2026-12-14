@@ -13,8 +13,13 @@ mirrors UI prefs into `user_preferences`, and marks `ui.onboarded = true`.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
+import sys
+import uuid
+from backend.services.providers import accounts
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -24,6 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from backend.api.dependencies import get_current_user_id, get_db
+from backend.config import settings
 from backend.utils.credentials import encrypt_credential
 from backend.utils.paths import normalize_workspace_path
 
@@ -69,6 +75,7 @@ class OnboardingRequest(BaseModel):
     )
     cli_configs: Dict[str, OnboardingCliConfig] = Field(default_factory=dict)
     shared_email: Optional[str] = None
+    preferred_planner: str = "auto"
 
 
 class OnboardingResponse(BaseModel):
@@ -245,13 +252,15 @@ async def complete_onboarding(
     user_id: int = Depends(get_current_user_id),
 ) -> OnboardingResponse:
     """Persist everything the onboarding wizard collected."""
-    if not payload.workspace.path:
+    if not payload.workspace.path.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="workspace.path is required",
         )
 
     path_resolved = normalize_workspace_path(payload.workspace.path)
+    if not Path(path_resolved).is_dir():
+        raise HTTPException(status_code=400, detail="Choose an existing project folder.")
     workspace_id = await _upsert_workspace(
         db,
         user_id,
@@ -259,11 +268,14 @@ async def complete_onboarding(
     )
 
     selected = set(payload.selected)
+    preferred = payload.preferred_planner
+    if preferred not in {f"{name}-cli" for name in selected & {"claude", "codex", "gemini"}}:
+        preferred = "auto"
 
     enabled_map: Dict[str, bool] = {}
 
     # Look up every known provider so we can flip the ones not selected to disabled.
-    cur = await db.execute("SELECT id, name FROM providers")
+    cur = await db.execute("SELECT id, name, is_enabled FROM providers")
     rows = await cur.fetchall()
     all_provider_names = {row["name"]: int(row["id"]) for row in rows}
 
@@ -271,7 +283,9 @@ async def complete_onboarding(
     stored_credentials: List[str] = []
 
     for name, pid in all_provider_names.items():
-        is_selected = name in selected
+        existing = next(row for row in rows if row["name"] == name)
+        managed = name in {"claude", "codex", "gemini"}
+        is_selected = name in selected if managed or name in selected else bool(existing["is_enabled"])
         # Keep orchestrator LLM + infra providers enabled regardless of CLI picks
         if name in ORCHESTRATOR_LLM_NAMES or name in INFRA_PROVIDER_NAMES:
             is_selected = True
@@ -290,6 +304,7 @@ async def complete_onboarding(
         ("ui.onboarded", True, "ui"),
         ("ui.workspace.path", path_resolved, "ui"),
         ("ui.workspace.name", payload.workspace.name or Path(path_resolved).name, "ui"),
+        ("ui.orchestrator.model", preferred, "ui"),
     ]
     for name in all_provider_names:
         cfg = payload.cli_configs.get(name)
@@ -329,3 +344,292 @@ async def complete_onboarding(
         stored_credentials=stored_credentials,
         preferences_written=prefs_written,
     )
+
+
+# ---------------------------------------------------------------------------
+# Live CLI Subscription Auth Detection & 1-Click Login
+# ---------------------------------------------------------------------------
+
+_ONBOARDING_CLI_SPECS = [
+    {
+        "id": "claude",
+        "installer_slug": "claude-code",
+        "name": "Claude Code",
+        "plan_label": "Eligible Claude plans",
+        "binary": "claude",
+        "login_command": "claude auth login --claudeai",
+        "auth_hint": "Choose your Claude account when Anthropic opens in your browser. Access depends on your Claude plan.",
+        "login_args": ("auth", "login", "--claudeai"),
+        "specialty": "Architecture, complex refactors & hard debugging",
+    },
+    {
+        "id": "gemini",
+        "installer_slug": "antigravity-cli",
+        "name": "Antigravity CLI",
+        "plan_label": "Free or Google AI plan",
+        "binary": "agy",
+        "login_command": "agy login",
+        "auth_hint": "Choose the Google account in the browser and complete sign-in.",
+        "login_args": ("login",),
+        "specialty": "Frontend UI, TypeScript & large-context analysis",
+    },
+    {
+        "id": "codex",
+        "installer_slug": "codex-cli",
+        "name": "Codex CLI",
+        "plan_label": "ChatGPT Free or paid",
+        "binary": "codex",
+        "login_command": "codex login",
+        "auth_hint": "Choose the ChatGPT account you want when OpenAI opens in your browser.",
+        "login_args": ("login",),
+        "specialty": "Backend APIs, scripts, DevOps & algorithms",
+    },
+    {
+        "id": "copilot",
+        "installer_slug": "copilot-cli",
+        "name": "Copilot CLI",
+        "plan_label": "GitHub Copilot",
+        "binary": "copilot",
+        "login_command": "copilot",
+        "auth_hint": "Signs in with your GitHub account.",
+        "login_args": (),
+        "specialty": "Tests, GitHub workflows & glue code",
+    },
+]
+
+
+async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -> Dict[str, Any]:
+    """Detect installed state + real OAuth/subscription login state for one CLI."""
+    from backend.services.providers.cli_llm import resolve_cli_executable, run_cli
+
+    cli_id = spec["id"]
+    exe = resolve_cli_executable(spec["binary"])
+    home = Path.home()
+
+    result: Dict[str, Any] = {
+        "id": cli_id,
+        "installer_slug": spec["installer_slug"],
+        "name": spec["name"],
+        "plan_label": spec["plan_label"],
+        "specialty": spec["specialty"],
+        "login_command": spec["login_command"],
+        "auth_hint": spec["auth_hint"],
+        "installed": exe is not None,
+        "version": None,
+        "logged_in": False,
+        "auth_method": None,
+        "auth_detail": "Not installed" if exe is None else "Sign in required",
+    }
+
+    if not exe:
+        return result
+
+    if not fresh:
+        try:
+            version_rc, version, stderr = await run_cli([exe, "--version"], spec["binary"], timeout=5.0)
+            if version_rc == 0 and (version or stderr):
+                result["version"] = (version or stderr).splitlines()[0][:80]
+        except (OSError, asyncio.TimeoutError):
+            pass
+
+    from backend.services.orchestrator.workflow import WORKERS
+    from backend.services.providers.base import ProviderConfig, ProviderHealthStatus
+
+    if cli_id in WORKERS:
+        provider = WORKERS[cli_id]
+        health = await provider.health_check(
+            ProviderConfig(provider.provider_id, provider.display_name), force=fresh,
+        )
+        result["logged_in"] = health.status == ProviderHealthStatus.HEALTHY
+        result["auth_method"] = "account" if result["logged_in"] else None
+        result["auth_detail"] = health.message or "Account check unavailable."
+        return result
+
+    if cli_id == "copilot":
+        if (home / ".copilot").is_dir() or (home / ".config" / "gh" / "hosts.yml").is_file():
+            result["logged_in"] = True
+            result["auth_method"] = "oauth"
+            result["auth_detail"] = "Signed in · GitHub account"
+
+    return result
+
+
+@router.get("/cli-auth-status")
+async def get_cli_auth_status(
+    provider: Optional[str] = None,
+    fresh: bool = False,
+    _user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
+    """Detect installation and real OAuth login state for subscription CLIs."""
+    specs = [spec for spec in _ONBOARDING_CLI_SPECS if provider is None or spec["id"] == provider]
+    if not specs:
+        raise HTTPException(status_code=404, detail="Unknown provider.")
+    items = await asyncio.gather(*(_probe_single_cli_auth(spec, fresh=fresh) for spec in specs))
+    ready_count = sum(1 for item in items if item["installed"] and item["logged_in"])
+    return {
+        "clis": list(items),
+        "ready_count": ready_count,
+        "total": len(items),
+    }
+
+
+@router.get("/accounts")
+async def account_list(db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    from backend.services.orchestrator.capacity import worker_capacities, schedule_capacity_refresh
+    async with db.execute("SELECT * FROM cli_profiles ORDER BY slug, active DESC, rowid") as cur:
+        profiles = [dict(row) for row in await cur.fetchall()]
+    async with db.execute(
+        """SELECT slug,profile,account,model,SUM(tokens) AS tokens, COUNT(*) AS calls
+           FROM cli_usage_receipts GROUP BY slug,profile,account,model ORDER BY MAX(id) DESC"""
+    ) as cur:
+        usage = [dict(row) for row in await cur.fetchall()]
+    caps = await worker_capacities(db, user_id)
+    schedule_capacity_refresh(set(caps))
+    for row in profiles:
+        key = (row["slug"], row["profile"])
+        row["account"] = accounts.identities.get(key)
+        cap = caps.get(row["slug"])
+        row["remaining"] = cap.remaining if row["active"] and cap and cap.source != "Configured cap" else None
+    return {"profiles": profiles, "usage": usage}
+
+
+async def _known_profile(db, slug, profile):
+    async with db.execute("SELECT 1 FROM cli_profiles WHERE slug=? AND profile=?", (slug, profile)) as cur:
+        if not await cur.fetchone():
+            raise HTTPException(404, "Unknown provider profile.")
+
+
+class NewProfile(BaseModel):
+    label: str = Field(min_length=1, max_length=48)
+
+
+@router.post("/accounts/{slug}")
+async def add_profile(slug: str, body: NewProfile, db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    if slug not in accounts.VARIABLES or not body.label.strip():
+        raise HTTPException(400, "Choose a profile name for Codex or Claude.")
+    profile = uuid.uuid4().hex
+    await db.execute("INSERT INTO cli_profiles(slug,profile,label) VALUES (?,?,?)", (slug,profile,body.label.strip()))
+    await db.commit()
+    return {"profile": profile}
+
+
+@router.post("/accounts/{slug}/{profile}/verify")
+async def verify_profile(slug: str, profile: str, activate: bool = False, db=Depends(get_db),
+                         user_id: int = Depends(get_current_user_id)):
+    from backend.services.orchestrator.workflow import WORKERS
+    from backend.services.orchestrator import capacity
+    await _known_profile(db, slug, profile)
+    account = await accounts.verify(slug, profile)
+    if activate and not account:
+        raise HTTPException(409, "The CLI has not verified this profile yet. Finish signing in first.")
+    if activate:
+        async with accounts.switch_lock:
+            async with db.execute("SELECT 1 FROM task_queue WHERE status='running' AND agent_slug=?", (slug,)) as cur:
+                running = await cur.fetchone()
+            if running or accounts.busy.get(slug):
+                raise HTTPException(409, "This provider is working. Switch after the current task finishes.")
+            await db.execute("UPDATE cli_profiles SET active=0 WHERE slug=?", (slug,))
+            await db.execute("UPDATE cli_profiles SET active=1 WHERE slug=? AND profile=?", (slug,profile))
+            await db.commit()
+            accounts.active[slug] = profile
+            WORKERS[slug]._auth_cache = None
+            capacity.invalidate_capacity(slug)
+            await db.execute("""UPDATE task_queue SET payload=json_remove(payload,'$.wait_until','$.wait_reason')
+                               WHERE status='queued' AND division_id LIKE 'workflow:%' AND json_valid(payload)""")
+            await db.commit()
+    return {"account": account, "active": accounts.profile_for(slug) == profile}
+
+
+@router.post("/cli-login/{slug}")
+async def start_cli_login_terminal(
+    slug: str,
+    profile: Optional[str] = None,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
+    """Spawn a live interactive terminal and start the CLI's official browser OAuth login."""
+    from backend.services.orchestrator.benchmarks import canonical_agent_slug
+    from backend.services.pty_service import pty_manager, PtyLimitError, PTY_AVAILABLE
+    from backend.services.providers.cli_llm import build_subscription_env, resolve_cli_executable
+
+    if not PTY_AVAILABLE:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Native terminal is unavailable on this platform.",
+        )
+
+    canon = canonical_agent_slug(slug)
+    spec = next((s for s in _ONBOARDING_CLI_SPECS if s["id"] == canon), None)
+    if not spec:
+        raise HTTPException(status_code=404, detail=f"Unknown CLI '{slug}'")
+
+    executable = resolve_cli_executable(spec["binary"])
+    if not executable:
+        raise HTTPException(status_code=409, detail=f"Install {spec['name']} before signing in.")
+    argv = [executable, *spec["login_args"]]
+    if sys.platform == "win32" and Path(executable).suffix.lower() in (".cmd", ".bat"):
+        # Windows npm launchers are scripts. Run only the resolved, known vendor login command.
+        ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        quoted_executable = executable.replace("'", "''")
+        vendor_args = " ".join(spec["login_args"])
+        argv = [str(ps), "-NoLogo", "-NoProfile", "-Command", f"& '{quoted_executable}' {vendor_args}"]
+    if canon in {"claude", "codex", "gemini"}:
+        profile = profile or accounts.profile_for(canon)
+        await _known_profile(db, canon, profile)
+        if accounts.busy.get(canon):
+            raise HTTPException(409, "Wait for the provider to finish before signing in.")
+        for directory in accounts.profile_env(canon, profile).values():
+            Path(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif profile:
+        raise HTTPException(400, "Unsupported profile.")
+    env = build_subscription_env(spec["binary"], profile)
+    env.pop("CI", None)
+    cwd = settings.temp_dir / "account-setup"
+    cwd.mkdir(parents=True, exist_ok=True)
+
+    # Account setup runs outside the workspace and is separate from provider shells.
+    now = utc_now_iso()
+    cur = await db.execute(
+        """
+        INSERT INTO cli_runtimes (
+            session_id, provider_id, process_id, command,
+            working_directory, status, started_at
+        ) VALUES (NULL, ?, NULL, ?, ?, 'running', ?)
+        """,
+        (None, spec["login_command"], str(cwd), now),
+    )
+    await db.commit()
+    runtime_id = int(cur.lastrowid or 0)
+    pty_manager.bind_loop(asyncio.get_running_loop())
+    try:
+        session = await asyncio.to_thread(
+            pty_manager.create,
+            runtime_id=runtime_id, provider_id=None,
+            provider_name=f"{spec['name']} sign-in", cwd=str(cwd), user_id=user_id,
+            argv=argv, env=env,
+        )
+    except (PtyLimitError, RuntimeError) as exc:
+        await db.execute(
+            "UPDATE cli_runtimes SET status = 'failed', completed_at = ? WHERE id = ?",
+            (utc_now_iso(), runtime_id),
+        )
+        await db.commit()
+        if isinstance(exc, PtyLimitError):
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        logger.exception("Could not start %s account sign-in", canon)
+        raise HTTPException(status_code=503, detail="Could not open the provider sign-in window.") from None
+    if session.pid is not None:
+        await db.execute(
+            "UPDATE cli_runtimes SET process_id = ? WHERE id = ?",
+            (session.pid, runtime_id),
+        )
+        await db.commit()
+
+    token = pty_manager.generate_ws_token(runtime_id)
+    return {
+        "runtime_id": runtime_id,
+        "ws_url": f"/ws/terminals/{runtime_id}?token={token}",
+        "login_command": spec["login_command"],
+        "name": spec["name"],
+        "auth_hint": spec["auth_hint"],
+    }

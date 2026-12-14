@@ -1,0 +1,797 @@
+"""Subscription-backed CLI LLM providers for the Central Orchestrator.
+
+Allows using already-logged-in local AI CLIs (Claude Code via Claude Pro/Max,
+Gemini / Antigravity CLI via Google sign-in, Codex CLI via ChatGPT Plus/Pro)
+as the Central Orchestrator brain with zero paid API keys required.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import subprocess
+import time
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from datetime import datetime
+from typing import Dict, List, Optional, Sequence
+
+from . import accounts
+from .base import (
+    CompletionRequest,
+    CompletionResult,
+    LLMProvider,
+    ProviderConfig,
+    ProviderHealth,
+    ProviderHealthStatus,
+)
+
+logger = logging.getLogger(__name__)
+
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+_CLAUDE_MODELS = (
+    ((2, 1, 284), "claude-sonnet-5-5", "claude-sonnet-4-6"),
+    ((2, 1, 280), "claude-opus-5-5", "claude-opus-4-6"),
+    ((2, 1, 293), "claude-haiku-5-5", "claude-haiku-4-5"),
+)
+
+
+def _claude_cli_models(version_output: str) -> List[str]:
+    match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", version_output)
+    version = tuple(map(int, match.groups())) if match else ()
+    return [latest if version >= minimum else legacy for minimum, latest, legacy in _CLAUDE_MODELS]
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
+def _augmented_path() -> str:
+    """Include ~/.ai-clis bin dirs alongside the system PATH."""
+    base = os.environ.get("PATH", "")
+    personal_bins = [Path.home() / ".local" / "bin"]
+    if sys.platform == "win32":
+        if local_app_data := os.environ.get("LOCALAPPDATA"):
+            personal_bins.append(Path(local_app_data) / "agy" / "bin")
+        if app_data := os.environ.get("APPDATA"):
+            personal_bins.append(Path(app_data) / "npm")
+    extra = []
+    try:
+        from backend.services.cli_installer import get_cli_bin_dirs
+
+        extra = [str(p) for p in get_cli_bin_dirs()]
+    except Exception:
+        pass
+    return os.pathsep.join([*extra, base, *(str(path) for path in personal_bins if path.is_dir())]).strip(os.pathsep)
+
+
+def resolve_cli_executable(binary: str) -> Optional[str]:
+    """Resolve an executable path suitable for subprocess_exec on Windows/POSIX."""
+    search_path = _augmented_path()
+    if sys.platform == "win32":
+        if binary == "claude":
+            # Respect PATH order when the official npm launcher and a native copy coexist.
+            preferred = shutil.which(binary, path=search_path)
+            if preferred and preferred.lower().endswith((".exe", ".cmd", ".bat")):
+                return preferred
+        for candidate in (f"{binary}.exe", f"{binary}.cmd", f"{binary}.bat", binary):
+            found = shutil.which(candidate, path=search_path)
+            if found and not found.lower().endswith(".ps1"):
+                return found
+    return shutil.which(binary, path=search_path)
+
+
+def discover_codex_models() -> List[str]:
+    """Read accessible ChatGPT Plus/Pro models from ~/.codex/models_cache.json when present."""
+    home = build_subscription_env("codex").get("CODEX_HOME") or (Path.home() / ".codex")
+    cache_fp = Path(home) / "models_cache.json"
+    if not cache_fp.is_file():
+        return []
+    try:
+        data = json.loads(cache_fp.read_text(encoding="utf-8", errors="replace"))
+        models = data.get("models") if isinstance(data, dict) else data
+        if not isinstance(models, list):
+            return []
+        out: List[str] = []
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            slug = str(item.get("slug") or item.get("id") or "").strip()
+            if not slug or slug in ("codex-auto-review", "gpt-reserve"):
+                continue
+            if slug not in out:
+                out.append(slug)
+        return out
+    except Exception:
+        return []
+
+
+def build_subscription_env(binary: str, profile=None) -> Dict[str, str]:
+    """Build subprocess environment isolated from conflicting/stale API keys.
+
+    Prevents a $0 ANTHROPIC_API_KEY or OPENAI_API_KEY in OS env from hijacking
+    the user's Claude Pro / ChatGPT Plus OAuth session.
+    """
+    env = dict(os.environ)
+    env["PATH"] = _augmented_path()
+    env.setdefault("NO_COLOR", "1")
+    env.setdefault("CI", "1")
+    strip_auth_overrides(env, binary)
+    env.update(accounts.profile_env(binary, profile or accounts.profile_for(binary)))
+    return env
+
+
+def strip_auth_overrides(env: Dict[str, str], binary: str) -> None:
+    if binary == "claude":
+        remove = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+    elif binary == "codex":
+        remove = ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")
+    else:
+        remove = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH")
+    for key in remove:
+        env.pop(key, None)
+
+
+async def _communicate_lines(proc, payload: bytes | None, on_stdout: Callable[[bytes], None]):
+    loop = asyncio.get_running_loop()
+
+    def read_stdout():
+        lines = []
+        for line in proc.stdout:
+            lines.append(line)
+            loop.call_soon_threadsafe(on_stdout, line)
+        return b"".join(lines)
+
+    def write_stdin():
+        if payload is not None:
+            try:
+                with proc.stdin:
+                    proc.stdin.write(payload)
+            except BrokenPipeError:
+                pass
+
+    stdout, stderr, _ = await asyncio.gather(
+        asyncio.to_thread(read_stdout), asyncio.to_thread(proc.stderr.read), asyncio.to_thread(write_stdin),
+    )
+    await asyncio.to_thread(proc.wait)
+    return stdout, stderr
+
+
+async def run_cli(
+    argv: List[str], binary: str, *, profile=None, prompt: Optional[str] = None,
+    cwd: Optional[str] = None, timeout: float, on_stdout: Callable[[bytes], None] | None = None,
+) -> tuple[int, str, str]:
+    # Windows ASGI reload uses a selector loop without asyncio subprocess support.
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=build_subscription_env(binary, profile),
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    payload = prompt.encode("utf-8") if prompt is not None else None
+    if on_stdout is None:
+        communication = asyncio.create_task(asyncio.to_thread(proc.communicate, payload))
+    else:
+        communication = asyncio.create_task(_communicate_lines(proc, payload, on_stdout))
+
+    def close_pipes(task: asyncio.Task) -> None:
+        if not task.cancelled():
+            task.exception()
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe and not pipe.closed:
+                pipe.close()
+
+    communication.add_done_callback(close_pipes)
+    try:
+        stdout, stderr = await asyncio.wait_for(asyncio.shield(communication), timeout)
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        if proc.poll() is None:
+            proc.kill()
+        await asyncio.to_thread(proc.wait)
+        if isinstance(exc, TimeoutError):
+            raise asyncio.TimeoutError from None
+        raise
+    return proc.returncode, *(_strip_ansi(data.decode("utf-8", errors="replace")).strip() for data in (stdout, stderr))
+
+
+def _activity_from_cli(binary: str, line: bytes) -> str | None:
+    """Allowlist observable work events without exposing model reasoning, commands, or tool output."""
+    try:
+        event = json.loads(line)
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(event, dict):
+        return None
+    kind = event.get("type")
+    if binary == "codex":
+        item = event.get("item")
+        item_kind = item.get("type") if isinstance(item, dict) else None
+        if kind == "turn.started":
+            return "Model turn started"
+        if kind == "item.started":
+            return {
+                "command_execution": "Running a workspace command",
+                "mcp_tool_call": "Calling a workspace tool",
+                "web_search": "Searching the web",
+            }.get(item_kind) if isinstance(item_kind, str) else None
+        if kind == "item.completed":
+            return {
+                "command_execution": "Workspace command finished",
+                "file_change": "Workspace files changed",
+                "mcp_tool_call": "Workspace tool returned",
+                "agent_message": "Agent posted an update",
+            }.get(item_kind) if isinstance(item_kind, str) else None
+        if kind == "turn.completed":
+            return "Model turn finished"
+    elif binary == "claude":
+        if kind == "system" and event.get("subtype") == "init":
+            return "Model session initialized"
+        message = event.get("message")
+        parts = message.get("content") if isinstance(message, dict) else None
+        if isinstance(parts, list):
+            if any(isinstance(part, dict) and part.get("type") == "tool_use" for part in parts):
+                return "Agent requested a tool"
+            if any(isinstance(part, dict) and part.get("type") == "tool_result" for part in parts):
+                return "Tool result received"
+        if kind == "result" and event.get("subtype") == "success" and not event.get("is_error"):
+            return "Agent response received"
+    elif binary == "agy":
+        if event.get("event") == "init":
+            return "Model session initialized"
+        step = event.get("step_update")
+        if event.get("event") == "step_update" and isinstance(step, dict):
+            step_type, state = step.get("step_type"), step.get("state")
+            if step_type == "user_input" and state == "DONE":
+                return "Model turn started"
+            if step_type == "agent_response" and state in ("ACTIVE", "DONE"):
+                return "Agent is responding" if state == "ACTIVE" else "Agent posted an update"
+            if step_type in ("run_command", "tool_use", "tool_call", "tool") and state in ("ACTIVE", "DONE"):
+                return "Running a workspace tool" if state == "ACTIVE" else "Workspace tool returned"
+        result = event.get("result")
+        if event.get("event") == "result" and isinstance(result, dict) and result.get("status") == "SUCCESS" and result.get("response"):
+            return "Agent response received"
+    return None
+
+
+def _answer_delta(binary: str, line: bytes) -> str:
+    """Expose only public answer text, excluding tool inputs and reasoning events."""
+    try:
+        event = json.loads(line)
+        if binary == "claude" and event.get("type") == "stream_event":
+            part = event["event"]
+            if part["type"] == "content_block_delta" and part["delta"]["type"] == "text_delta":
+                value = part["delta"]["text"]
+                return value if isinstance(value, str) else ""
+        if binary == "agy" and event.get("event") == "step_update":
+            step = event["step_update"]
+            if step["step_type"] == "agent_response" and isinstance(step.get("text_delta"), str):
+                return step["text_delta"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return ""
+
+
+def _agy_stream_response(events: list[dict]) -> str:
+    """Recover a completed response from the last public step if the result envelope omits it."""
+    index = None
+    parts: list[str] = []
+    done = False
+    for event in events:
+        if event.get("event") == "result":
+            break
+        step = event.get("step_update")
+        if event.get("event") != "step_update" or not isinstance(step, dict):
+            continue
+        if step.get("step_type") != "agent_response":
+            index, parts, done = None, [], False
+            continue
+        next_index = step.get("step_index")
+        if index != next_index:
+            index, parts, done = next_index, [], False
+        delta = step.get("text_delta")
+        if isinstance(delta, str):
+            parts.append(delta)
+        done = step.get("state") == "DONE"
+    return "".join(parts) if done else ""
+
+
+def _summarize_cli_error(binary: str, stdout: str, stderr: str, rc: int) -> str:
+    """Extract a concise, human-actionable error message (avoiding noisy CLI banners)."""
+    combined = f"{stderr}\n{stdout}".strip()
+    low = combined.lower()
+    if "credit balance is too low" in low:
+        return (
+            "Claude Code used ANTHROPIC_API_KEY with $0 credit instead of Claude Pro. "
+            "Sign in with Claude Pro (`claude auth login`) in Onboarding or Settings."
+        )
+    if "ineligibletiererror" in low or "unsupported_client" in low:
+        return (
+            "Gemini CLI individual OAuth is deprecated by Google (use Antigravity CLI `agy` "
+            "or a Gemini API key)."
+        )
+    if any(term in low for term in ("not logged in", "not logged into", "please log in", "authentication required", "please sign in", "login required")):
+        return f"{binary} is not signed in yet. Click Sign in inside Setup Wizard."
+    if any(term in low for term in ("model_not_found", "model_not_in_accessible_catalog", "invalid model selection")):
+        return f"{binary} rejected the selected model (not available on your current plan)."
+
+    # Prefer the tail of stderr where the actual ERROR line lives (Codex prints banner first).
+    lines = [ln.strip() for ln in (stderr or stdout).splitlines() if ln.strip()]
+    err_lines = [ln for ln in lines if "error" in ln.lower() or "failed" in ln.lower()]
+    tail = "\n".join(err_lines[-3:] if err_lines else lines[-4:])
+    return (tail or f"exit code {rc}")[:360]
+
+
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+class ProviderLimitError(RuntimeError):
+    """A provider rejected this turn because its quota or rate limit was reached."""
+
+    def __init__(self, message: str, *, partial: str = "", reset_at: Optional[int] = None):
+        super().__init__(message)
+        self.partial = partial
+        self.reset_at = reset_at
+
+
+class ProviderResponseError(RuntimeError):
+    """The CLI finished without a usable result."""
+
+
+_LIMIT_ERROR = re.compile(
+    r"usage[_ ]limit.{0,24}(?:reached|exceeded)|(?:usage_limit_reached|rate_limit_error|"
+    r"rate_limit_exceeded|resource_exhausted|insufficient_quota)|"
+    r"rate limit(?:ed| exceeded| reached)|too many requests|"
+    r"(?:daily|weekly|model|subscription) quota.{0,24}(?:reached|exhausted|exceeded)|"
+    r"quota (?:exceeded|exhausted)|you(?:'ve| have) (?:hit|reached) (?:your|the) (?:usage )?limit|"
+    r"\bhttp(?: status)?[: ]+429\b",
+    re.IGNORECASE,
+)
+
+
+def _limit_error(binary: str, stdout: str, stderr: str, failed_exit: bool) -> Optional[ProviderLimitError]:
+    errors = [stderr] if failed_exit else []
+    partial = ""
+    reset_at = None
+    rejected = False
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if binary == "codex":
+            if event.get("type") == "item.completed" and event.get("item", {}).get("type") == "agent_message":
+                partial = str(event["item"].get("text") or "")
+            if event.get("type") in {"error", "turn.failed"}:
+                errors.append(json.dumps(event))
+        elif binary == "agy" and event.get("event") == "result":
+            result = event.get("result") or {}
+            if result.get("status") == "ERROR":
+                errors.append(str(result.get("error") or ""))
+                partial = str(result.get("response") or "")
+        elif binary == "claude":
+            if event.get("type") == "rate_limit_event":
+                quota = event.get("rate_limit_info") or {}
+                if quota.get("status") == "rejected":
+                    rejected = True
+                    if type(quota.get("resetsAt")) is int:
+                        reset_at = quota["resetsAt"]
+            elif event.get("type") == "assistant" and not rejected:
+                parts = event.get("message", {}).get("content", [])
+                partial = "\n".join(
+                    block["text"] for block in parts
+                    if block.get("type") == "text" and isinstance(block.get("text"), str)
+                ) or partial
+            elif event.get("is_error") or event.get("subtype") == "error_during_execution":
+                errors.append(str(event.get("result") or event.get("errors") or ""))
+
+    details = "\n".join(errors)
+    if not rejected and not _LIMIT_ERROR.search(details):
+        return None
+    match = re.search(r"(?i)(?:reset(?:s|_at|At)?(?: at)?|retry after)\W{0,5}(\d{4}-\d\d-\d\dT[0-9:]+(?:Z|[+-][0-9:]+))", details)
+    if match:
+        try:
+            reset_at = int(datetime.fromisoformat(match.group(1).replace("Z", "+00:00")).timestamp())
+        except (ValueError, OverflowError, OSError):
+            pass
+    return ProviderLimitError(
+        "Provider quota or rate limit reached.", partial=partial[:8000], reset_at=reset_at,
+    )
+
+
+def _format_messages_for_cli(request: CompletionRequest) -> str:
+    """Serialize structured chat messages into a clean single prompt for headless CLI stdin."""
+    system_parts: List[str] = []
+    convo_parts: List[str] = []
+
+    for msg in request.messages:
+        role = (msg.role or "user").strip().lower()
+        content = (msg.content or "").strip()
+        if not content:
+            continue
+        if role == "system":
+            system_parts.append(content)
+        elif role == "assistant":
+            convo_parts.append(f"Assistant:\n{content}")
+        else:
+            convo_parts.append(f"User:\n{content}")
+
+    sections: List[str] = []
+    if system_parts:
+        sections.append("### SYSTEM INSTRUCTIONS\n" + "\n\n".join(system_parts))
+    if convo_parts:
+        sections.append("### CONVERSATION\n" + "\n\n".join(convo_parts))
+    return "\n\n".join(sections).strip()
+
+
+class CLISubscriptionProvider(LLMProvider):
+    """Runs an authenticated local coding CLI headlessly as an orchestrator LLM."""
+
+    def __init__(
+        self,
+        *,
+        provider_id: str,
+        display_name: str,
+        binary: str,
+        default_models: List[str],
+        model_prefixes: Sequence[str],
+        timeout_seconds: float = 40.0,
+    ) -> None:
+        self.provider_id = provider_id
+        self.display_name = display_name
+        self.binary = binary
+        self._static_models = list(default_models)
+        self._model_prefixes = tuple(p.lower() for p in model_prefixes)
+        self.timeout_seconds = timeout_seconds
+        self._auth_lock = asyncio.Lock()
+
+    @property
+    def default_models(self) -> List[str]:  # type: ignore[override]
+        if self.binary == "codex":
+            discovered = discover_codex_models()
+            if discovered:
+                return discovered
+        return list(self._static_models)
+
+    def resolve_binary(self) -> Optional[str]:
+        return resolve_cli_executable(self.binary)
+
+    def _resolve_model_override(
+        self, config: ProviderConfig, request: CompletionRequest
+    ) -> Optional[str]:
+        candidate = (request.model or "").strip()
+        if (
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", candidate)
+            and any(candidate.lower().startswith(prefix) for prefix in self._model_prefixes)
+        ):
+            return candidate
+        if not candidate and request.metadata.get("quick"):
+            if self.binary == "agy":
+                for fast_model in ("gemini-4-hydrogen-low", "flash-lite", "flash"):
+                    if model := next((slug for slug in self.default_models if fast_model in slug), None):
+                        return model
+            if self.binary == "claude":
+                return next((slug for slug in self.default_models if "haiku" in slug), None)
+        return None
+
+    def _build_argv(
+        self, exe: str, model: Optional[str], *, worker: bool = False, effort: Optional[str] = None, read_only: bool = False
+    ) -> List[str]:
+        if self.binary == "claude":
+            argv = [
+                exe, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+                "--permission-mode", "acceptEdits" if worker and not read_only else "plan",
+            ]
+            if not worker:
+                argv.extend(["--tools", "", "--strict-mcp-config"])
+        elif self.binary == "agy":
+            argv = [
+                exe, "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
+                "--settings", '{"useG1Credits":false,"modelProvider":""}',
+                "--mode", "accept-edits" if worker and not read_only else "plan",
+            ]
+        else:
+            argv = [
+                exe, "-a", "never", "-c", 'model_provider="openai"', "exec", "--json", "--ephemeral", "--skip-git-repo-check",
+                "-s", "workspace-write" if worker and not read_only else "read-only",
+            ]
+        if model:
+            argv.extend(["--model", model])
+        if effort:
+            allowed = EFFORTS if self.binary == "codex" else EFFORTS[2:]
+            if effort not in allowed:
+                raise RuntimeError(f"Effort '{effort}' is unavailable for {self.display_name}.")
+            if self.binary == "codex":
+                argv.extend(["-c", f'model_reasoning_effort="{effort}"'])
+            else:
+                argv.extend(["--effort", effort])
+        if self.binary == "codex":
+            argv.append("-")
+        return argv
+
+    def is_configured(self, config: ProviderConfig) -> bool:
+        return config.enabled and self.resolve_binary() is not None
+
+    async def health_check(self, config: ProviderConfig, *, force: bool = False) -> ProviderHealth:
+        exe = self.resolve_binary()
+        if not exe or not config.enabled:
+            return ProviderHealth(
+                self.provider_id, ProviderHealthStatus.UNCONFIGURED,
+                message=f"{self.binary} CLI is missing or disabled.",
+            )
+
+        async with self._auth_lock:
+            return await self._probe_account(exe, force)
+
+    async def _probe_account(self, exe: str, force: bool) -> ProviderHealth:
+        cached = getattr(self, "_auth_cache", None)
+        now = time.monotonic()
+        if not force and cached and cached[0] == (exe, accounts.profile_for(self.binary)) and now - cached[1] < (60 if cached[2].status == ProviderHealthStatus.HEALTHY else 8):
+            return cached[2]
+
+        args = {
+            "claude": ["auth", "status"],
+            "codex": ["login", "status"],
+            "agy": ["models"],
+        }[self.binary]
+        try:
+            rc, stdout, stderr = await run_cli([exe, *args], self.binary, timeout=16 if self.binary == "agy" else 8)
+            combined = (stdout + "\n" + stderr).lower()
+            signed_in = False
+            if self.binary == "claude":
+                auth = json.loads(stdout) if stdout else {}
+                method = str(auth.get("authMethod") or "").lower()
+                signed_in = rc == 0 and auth.get("loggedIn") is True and method in {
+                    "claude.ai", "oauth", "subscription",
+                }
+                if signed_in:
+                    try:
+                        version_rc, version, version_err = await run_cli([exe, "--version"], self.binary, timeout=4)
+                        if version_rc == 0:
+                            self._static_models = _claude_cli_models(version or version_err)
+                    except (OSError, asyncio.TimeoutError):
+                        pass
+            elif self.binary == "codex":
+                signed_in = rc == 0 and "logged in using chatgpt" in combined
+            else:
+                catalog = [
+                    match.group(1)
+                    for line in stdout.splitlines()
+                    if (match := re.match(r"^\s*((?:gemini|claude)-[a-zA-Z0-9_.-]+)\s+\S", line))
+                ]
+                signed_in = rc == 0 and bool(catalog)
+                self._static_models = list(dict.fromkeys(catalog))
+            health = ProviderHealth(
+                self.provider_id,
+                ProviderHealthStatus.HEALTHY if signed_in else ProviderHealthStatus.DEGRADED,
+                latency_ms=int((time.monotonic() - now) * 1000),
+                message="Account verified by CLI" if signed_in else f"{self.binary} account sign-in could not be verified.",
+            )
+        except (OSError, ValueError, asyncio.TimeoutError):
+            health = ProviderHealth(
+                self.provider_id, ProviderHealthStatus.UNAVAILABLE,
+                message=f"{self.binary} account check did not complete.",
+            )
+        self._auth_cache = ((exe, accounts.profile_for(self.binary)), now, health)
+        return health
+
+    def _parse_result(self, stdout: str) -> tuple[str, Optional[str], int, dict]:
+        if self.binary == "codex":
+            events = [json.loads(line) for line in stdout.splitlines()]
+            if not any(event.get("type") == "turn.completed" for event in events):
+                raise RuntimeError("Codex did not report a completed turn.")
+            messages = [
+                event["item"].get("text", "")
+                for event in events if event.get("type") == "item.completed"
+                and event.get("item", {}).get("type") == "agent_message"
+            ]
+            usage = next((event.get("usage", {}) for event in reversed(events) if event.get("type") == "turn.completed"), {})
+            counts = {
+                key: usage[key] for key in ("input_tokens", "cached_input_tokens", "output_tokens")
+                if type(usage.get(key)) is int and usage[key] >= 0
+            }
+            return (messages[-1] if messages else ""), None, counts.get("input_tokens", 0) + counts.get("output_tokens", 0), counts
+
+        if self.binary == "agy":
+            events = [json.loads(line) for line in stdout.splitlines()]
+            result = next((event["result"] for event in reversed(events) if event.get("event") == "result"), {})
+            if result.get("status") != "SUCCESS":
+                raise RuntimeError(str(result.get("error") or "Antigravity did not report success.")[:360])
+            content = result.get("response")
+            if not isinstance(content, str) or not content.strip():
+                content = _agy_stream_response(events)
+            usage = result.get("usage") or {}
+            counts = {
+                key: usage[key] for key in ("input_tokens", "output_tokens")
+                if type(usage.get(key)) is int and usage[key] >= 0
+            }
+            if type(usage.get("cache_read_tokens")) is int and usage["cache_read_tokens"] >= 0:
+                counts["cached_input_tokens"] = usage["cache_read_tokens"]
+            return content, result.get("model"), usage.get("total_tokens", 0), counts
+
+        events = [json.loads(line) for line in stdout.splitlines()]
+        result = next((event for event in reversed(events) if event.get("type") == "result"), {})
+        if result.get("is_error") or result.get("subtype") != "success":
+            raise RuntimeError(str(result.get("result") or "Claude Code did not report success.")[:360])
+        models = result.get("modelUsage") or {}
+        primary_model = next(iter(models)) if len(models) == 1 else None
+        usage = result.get("usage") or {}
+        return result.get("result", ""), primary_model, usage.get("input_tokens", 0) + usage.get("output_tokens", 0), {}
+
+    async def _complete_prompt(self, *args, **kwargs):
+        slug = self.provider_id.removesuffix("-cli")
+        async with accounts.switch_lock:
+            profile = accounts.profile_for(slug)
+            accounts.busy[slug] = accounts.busy.get(slug, 0) + 1
+        identity_task = asyncio.create_task(accounts.verify(slug, profile))
+        try:
+            choice = accounts.request_choice(slug)
+            if choice and await identity_task != choice["account"]:
+                raise RuntimeError("The approved login changed. Check your account before continuing.")
+            with accounts.for_request(slug, choice or {"profile": profile}):
+                result = await self._run_prompt(*args, **kwargs)
+            account = await identity_task
+            if result.raw is not None:
+                result.raw["account"] = account
+                result.raw["profile"] = profile
+                try:
+                    await accounts.receipt(slug, profile, account, result.model, result.raw.get("reported_tokens"))
+                except (OSError, sqlite3.Error):
+                    logger.warning("Could not store CLI usage receipt for %s", slug)
+            return result
+        except ProviderLimitError as exc:
+            exc.profile = profile
+            raise
+        finally:
+            accounts.busy[slug] -= 1
+            if not identity_task.done():
+                identity_task.cancel()
+            await asyncio.gather(identity_task, return_exceptions=True)
+
+    async def _run_prompt(
+        self, prompt: str, model: Optional[str], cwd: Optional[str], *, worker: bool,
+        effort: Optional[str] = None, read_only: bool = False,
+        on_activity: Callable[[str], None] | None = None,
+        on_answer_delta: Callable[[str], None] | None = None,
+    ) -> CompletionResult:
+        exe = self.resolve_binary()
+        if not exe:
+            raise RuntimeError(f"{self.display_name}: '{self.binary}' executable not found")
+        auth_source = None
+        if self.binary == "codex":
+            health = await self.health_check(ProviderConfig(self.provider_id, self.display_name))
+            if health.status != ProviderHealthStatus.HEALTHY:
+                raise RuntimeError("Codex could not verify a ChatGPT sign-in. Connect the account in Providers.")
+            auth_source = "chatgpt"
+        cli_input = prompt
+        if self.binary == "agy":
+            cli_input = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+        def on_stdout(line: bytes) -> None:
+            if on_answer_delta and (delta := _answer_delta(self.binary, line)):
+                on_answer_delta(delta)
+                return
+            if on_activity and (activity := _activity_from_cli(self.binary, line)):
+                on_activity(activity)
+
+        if on_activity:
+            on_activity("Starting the provider CLI")
+        argv = self._build_argv(exe, model, worker=worker, effort=effort, read_only=read_only)
+        if on_answer_delta and self.binary == "claude":
+            argv.append("--include-partial-messages")
+        try:
+            rc, stdout, stderr = await run_cli(
+                argv, self.binary, prompt=cli_input, cwd=cwd,
+                timeout=900 if worker else self.timeout_seconds,
+                on_stdout=on_stdout if on_activity or on_answer_delta else None,
+            )
+        except asyncio.TimeoutError:
+            raise RuntimeError(f"{self.display_name} timed out.") from None
+
+        if rc != 0 or self.binary == "claude":
+            limit = _limit_error(self.binary, stdout, stderr, failed_exit=rc != 0)
+            if limit:
+                raise limit
+        if rc != 0:
+            raise RuntimeError(f"{self.display_name}: {_summarize_cli_error(self.binary, stdout, stderr, rc)}")
+        try:
+            content, reported_model, tokens, usage = self._parse_result(stdout)
+        except RuntimeError:
+            limit = _limit_error(self.binary, stdout, stderr, failed_exit=False)
+            if limit:
+                raise limit from None
+            raise
+        except (ValueError, TypeError, KeyError):
+            raise ProviderResponseError(f"{self.display_name} did not return a valid JSON result.") from None
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderResponseError(f"{self.display_name} returned no final response.")
+
+        return CompletionResult(
+            content=content.strip(),
+            model=reported_model or model or "CLI default",
+            provider_id=self.provider_id,
+            tokens_used=tokens or max(1, (len(prompt) + len(content)) // 4),
+            cost_estimate=0.0,
+            finish_reason="stop",
+            raw={
+                "cli_binary": self.binary,
+                "effort": effort,
+                "reported_tokens": tokens or None,
+                "cli_usage": usage,
+                "auth_source": auth_source,
+                "capacity_events": self._claude_capacity_events(stdout) if self.binary == "claude" else [],
+            },
+        )
+
+    def _claude_capacity_events(self, stdout: str) -> list[dict]:
+        events = [json.loads(line) for line in stdout.splitlines()]
+        return [
+            event["rate_limit_info"] for event in events
+            if event.get("type") == "rate_limit_event" and isinstance(event.get("rate_limit_info"), dict)
+        ]
+
+    async def complete(self, config: ProviderConfig, request: CompletionRequest) -> CompletionResult:
+        # Planner prompts include their own bounded context. Keep the CLI out of the
+        # working tree so workspace hooks and agent instructions are not needed here.
+        with tempfile.TemporaryDirectory() as directory:
+            effort = request.metadata.get("effort")
+            if self.binary == "codex" and not effort and request.metadata.get("quick"):
+                effort = "low"
+            return await self._complete_prompt(
+                _format_messages_for_cli(request), self._resolve_model_override(config, request),
+                directory, worker=False, effort=effort,
+                on_activity=request.metadata.get("on_activity"),
+                on_answer_delta=request.metadata.get("on_answer_delta"),
+            )
+
+    async def run_task(
+        self, prompt: str, workspace: str, model: Optional[str] = None, effort: Optional[str] = None,
+        *, read_only: bool = False, on_activity: Callable[[str], None] | None = None,
+    ) -> CompletionResult:
+        if model and not self._resolve_model_override(ProviderConfig(self.provider_id, self.display_name), CompletionRequest(messages=[], model=model)):
+            raise RuntimeError(f"Invalid model selection for {self.display_name}.")
+        return await self._complete_prompt(
+            prompt, model, workspace, worker=True, effort=effort, read_only=read_only, on_activity=on_activity,
+        )
+
+
+CLAUDE_CLI_PROVIDER = CLISubscriptionProvider(
+    provider_id="claude-cli",
+    display_name="Claude Code",
+    binary="claude",
+    default_models=_claude_cli_models(""),
+    model_prefixes=("claude", "sonnet", "opus", "haiku"),
+)
+
+GEMINI_CLI_PROVIDER = CLISubscriptionProvider(
+    provider_id="gemini-cli",
+    display_name="Antigravity CLI",
+    binary="agy",
+    default_models=[],
+    model_prefixes=("gemini-", "claude-"),
+)
+
+CODEX_CLI_PROVIDER = CLISubscriptionProvider(
+    provider_id="codex-cli",
+    display_name="Codex CLI",
+    binary="codex",
+    default_models=["gpt-5.6-sol", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-luna"],
+    model_prefixes=("gpt-", "o1", "o3", "o4", "codex"),
+)
+
+CLI_SUBSCRIPTION_PROVIDERS = (
+    CLAUDE_CLI_PROVIDER,
+    GEMINI_CLI_PROVIDER,
+    CODEX_CLI_PROVIDER,
+)

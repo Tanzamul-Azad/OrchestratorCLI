@@ -378,36 +378,36 @@ class DatabaseInitializer:
                 'display_name': 'Claude Code',
                 'provider_type': 'llm',
                 'base_url': 'https://api.anthropic.com/v1',
-                'is_enabled': 0,
+                'is_enabled': 1,
                 'supports_streaming': 1,
                 'supports_function_calling': 1,
                 'max_tokens': 200000,
-                'default_model': 'claude-3-5-sonnet-latest',
-                'config_schema': json.dumps({'api_key': {'type': 'string', 'required': True}})
+                'default_model': 'claude-sonnet-4-6',
+                'config_schema': json.dumps({'auth': 'account', 'api_key': {'type': 'string', 'required': False}})
             },
             {
                 'name': 'gemini',
                 'display_name': 'Gemini CLI',
                 'provider_type': 'llm',
                 'base_url': 'https://generativelanguage.googleapis.com/v1',
-                'is_enabled': 0,
+                'is_enabled': 1,
                 'supports_streaming': 1,
                 'supports_function_calling': 1,
                 'max_tokens': 1000000,
-                'default_model': 'gemini-1.5-flash',
-                'config_schema': json.dumps({'api_key': {'type': 'string', 'required': True}})
+                'default_model': 'gemini-2.5-pro',
+                'config_schema': json.dumps({'auth': 'account', 'api_key': {'type': 'string', 'required': False}})
             },
             {
                 'name': 'codex',
                 'display_name': 'Codex CLI',
                 'provider_type': 'llm',
                 'base_url': 'https://api.openai.com/v1',
-                'is_enabled': 0,
+                'is_enabled': 1,
                 'supports_streaming': 1,
                 'supports_function_calling': 1,
-                'max_tokens': 128000,
-                'default_model': 'gpt-4o-mini',
-                'config_schema': json.dumps({'api_key': {'type': 'string', 'required': True}})
+                'max_tokens': 200000,
+                'default_model': 'gpt-5.4',
+                'config_schema': json.dumps({'auth': 'account', 'api_key': {'type': 'string', 'required': False}})
             },
             {
                 'name': 'copilot',
@@ -563,7 +563,7 @@ class DatabaseInitializer:
         Returns the workspace id (existing or newly created).
         """
         try:
-            project_root = str(Path(__file__).resolve().parents[2])
+            project_root = Path(__file__).resolve().parents[2]
             with self.get_connection() as conn:
                 cur = conn.cursor()
                 cur.execute(
@@ -573,12 +573,16 @@ class DatabaseInitializer:
                 row = cur.fetchone()
                 if row:
                     return int(row[0])
+                user_data = os.environ.get("ORCHESTRATOR_USER_DATA", "").strip()
+                if user_data:
+                    project_root = Path(user_data).resolve() / "workspace"
+                    project_root.mkdir(parents=True, exist_ok=True)
                 cur.execute(
                     """
                     INSERT INTO workspaces (user_id, name, description, path, is_active)
                     VALUES (?, ?, ?, ?, 1)
                     """,
-                    (user_id, "workspace", "Default workspace", project_root)
+                    (user_id, "workspace", "Default workspace", str(project_root))
                 )
                 wid = cur.lastrowid
                 logger.info(f"Created default workspace with id={wid}")

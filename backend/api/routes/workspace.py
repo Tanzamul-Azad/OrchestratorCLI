@@ -7,7 +7,7 @@ from typing import List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse, Response
 from datetime import datetime, timezone
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import aiosqlite
 import json
 import hashlib
@@ -25,7 +25,7 @@ from backend.database.models import (
 )
 from backend.api.dependencies import (
     get_db, get_current_user_id, validate_file_type, validate_file_size,
-    fetch_active_workspace_path,
+    fetch_active_workspace_path, session_workspace,
 )
 from backend.config import settings
 from backend.utils.paths import normalize_workspace_path
@@ -33,6 +33,82 @@ from backend.utils.paths import normalize_workspace_path
 
 router = APIRouter(prefix="/workspace", tags=["workspace"])
 logger = logging.getLogger(__name__)
+
+
+class ProjectSelection(BaseModel):
+    path: str
+    name: Optional[str] = None
+    file_chat: Optional[int] = None
+
+
+class ProjectInstructions(BaseModel):
+    text: str = Field(max_length=4000)
+
+
+@router.get("/projects/{project_id}/instructions")
+async def instructions(project_id: int, db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    async with db.execute(
+        """SELECT p.preference_value FROM workspaces w LEFT JOIN user_preferences p
+           ON p.user_id=w.user_id AND p.preference_key='project.instructions.' || w.id
+           WHERE w.id=? AND w.user_id=?""", (project_id, user_id),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        raise HTTPException(404, "Project unavailable.")
+    return {"text": row[0] or ""}
+
+
+@router.put("/projects/{project_id}/instructions")
+async def save_instructions(project_id: int, body: ProjectInstructions, db=Depends(get_db),
+                            user_id: int = Depends(get_current_user_id)):
+    from .onboarding import _set_preference
+    await instructions(project_id, db, user_id)
+    await _set_preference(db, user_id, f"project.instructions.{project_id}", body.text.strip(), "workspace")
+    await db.commit()
+    return {"text": body.text.strip()}
+
+
+@router.get("/projects")
+async def projects(db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    async with db.execute(
+        "SELECT id, name, path, is_active FROM workspaces WHERE user_id=? ORDER BY is_active DESC, updated_at DESC, id DESC",
+        (user_id,),
+    ) as cur:
+        folders = [dict(row) for row in await cur.fetchall()]
+    async with db.execute(
+        """SELECT s.id, s.workspace_id, s.title, s.updated_at,
+           EXISTS (SELECT 1 FROM task_queue q WHERE q.session_id=s.id AND q.status='running') AS busy
+           FROM sessions s WHERE s.user_id=? AND s.status != 'archived'
+           ORDER BY julianday(s.updated_at) DESC, s.id DESC""", (user_id,),
+    ) as cur:
+        chats = [dict(row) for row in await cur.fetchall()]
+    return {"projects": folders, "chats": chats}
+
+
+@router.post("/projects")
+async def open_project(selection: ProjectSelection, db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    from .onboarding import OnboardingWorkspace, _upsert_workspace, _set_preference
+    path = normalize_workspace_path(selection.path)
+    if not path or not path.strip() or not Path(path).is_dir():
+        raise HTTPException(400, "Select an existing local project folder.")
+    name = (selection.name or "").strip() or Path(path).name or path
+    await db.execute("BEGIN IMMEDIATE")
+    try:
+        wid = await _upsert_workspace(db, user_id, OnboardingWorkspace(path=path, name=name))
+        if selection.file_chat is not None:
+            changed = await db.execute(
+                "UPDATE sessions SET workspace_id=? WHERE id=? AND user_id=? AND workspace_id IS NULL",
+                (wid, selection.file_chat, user_id),
+            )
+            if changed.rowcount != 1:
+                raise HTTPException(409, "Chat is missing or already belongs to a project.")
+        await _set_preference(db, user_id, "ui.workspace.path", path, "ui")
+        await _set_preference(db, user_id, "ui.workspace.name", name, "ui")
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return {"id": wid, "name": name, "path": path}
 
 # Files typically authored by the orchestrator inside workspace/shared/.
 ORCHESTRATOR_SHARED_NAMES: Set[str] = {
@@ -103,6 +179,7 @@ class GitStatus(BaseModel):
     branch: Optional[str] = None
     head_short: Optional[str] = None
     head_subject: Optional[str] = None
+    github_url: Optional[str] = None
     ahead: int = 0
     behind: int = 0
     files_changed: int = 0
@@ -173,20 +250,51 @@ async def _active_workspace_path(
 
 
 @router.get("/validate-path")
-async def validate_path_endpoint(path: str) -> dict:
+async def validate_path_endpoint(path: str, require_existing: bool = False) -> dict:
     from pathlib import Path
     try:
         # Expand user (~) and resolve absolute path
-        p = Path(path).expanduser().resolve()
+        p = Path(normalize_workspace_path(path))
         # It's valid if it exists as a directory, or if it doesn't exist but its parent exists and is a directory
         is_valid = False
         if p.exists():
             is_valid = p.is_dir()
-        else:
+        elif not require_existing:
             is_valid = p.parent.exists() and p.parent.is_dir()
         return {"valid": is_valid, "path": str(p)}
     except Exception as e:
         return {"valid": False, "error": str(e)}
+
+
+def _github_repo_url(remote: str) -> Optional[str]:
+    import re
+    remote = remote.strip()
+    match = re.fullmatch(
+        r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+        r"([a-zA-Z0-9][a-zA-Z0-9-]{0,38})/([a-zA-Z0-9_.-]{1,110})/?",
+        remote, re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    repo = match[2].removesuffix(".git")
+    if repo in {"", ".", ".."}:
+        return None
+    return f"https://github.com/{match[1]}/{repo}"
+
+
+@router.get("/skills")
+async def list_workspace_skills(
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> list[dict[str, str]]:
+    import asyncio
+    from backend.services.tools.workspace_skills import workspace_skills
+
+    workspace = await _active_workspace_path(db, user_id)
+    if not workspace:
+        return []
+    skills = await asyncio.to_thread(workspace_skills, workspace)
+    return [{"path": relative, "name": Path(relative).parent.name} for relative in skills]
 
 
 @router.get("/git", response_model=GitStatus)
@@ -195,10 +303,13 @@ async def workspace_git_status(
     user_id: int = Depends(get_current_user_id),
 ) -> GitStatus:
     """Run git status / branch / log in the active workspace and return a snapshot."""
+    return await read_workspace_git_status(await _active_workspace_path(db, user_id))
+
+
+async def read_workspace_git_status(ws: Optional[str]) -> GitStatus:
     import asyncio as _asyncio
     import subprocess
 
-    ws = await _active_workspace_path(db, user_id)
     if not ws or not Path(ws).is_dir():
         return GitStatus(error="No active workspace configured")
 
@@ -223,6 +334,7 @@ async def workspace_git_status(
         _asyncio.to_thread(run, ["git", "log", "-1", "--format=%s"]),
         _asyncio.to_thread(run, ["git", "status", "--porcelain"]),
         _asyncio.to_thread(run, ["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"]),
+        _asyncio.to_thread(run, ["git", "remote", "get-url", "origin"]),
     )
 
     _, branch, _ = results[0]
@@ -245,6 +357,7 @@ async def workspace_git_status(
         branch=branch.strip() or None,
         head_short=sh.strip() or None,
         head_subject=subj.strip() or None,
+        github_url=_github_repo_url(results[5][1]) if results[5][0] == 0 else None,
         ahead=ahead,
         behind=behind,
         files_changed=len([line for line in porc.splitlines() if line.strip()]),
@@ -543,7 +656,7 @@ async def list_session_artifacts(
     List all artifact files in the shared artifact directory for a session.
     The directory is: <workspace>/shared/artifacts/<session_id>/
     """
-    ws = await _active_workspace_path(db, user_id)
+    ws = await session_workspace(db, user_id, session_id)
     if not ws:
         return SessionArtifactDirResponse(session_id=session_id, exists=False, total=0)
 
@@ -612,7 +725,7 @@ async def get_session_artifact_file(
     Serve a specific file from the per-session shared artifact directory.
     Supports text (returned as plain text) and binary (returned as file download).
     """
-    ws = await _active_workspace_path(db, user_id)
+    ws = await session_workspace(db, user_id, session_id)
     if not ws:
         raise HTTPException(status_code=404, detail="No active workspace configured")
 

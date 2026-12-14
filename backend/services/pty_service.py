@@ -14,6 +14,7 @@ import logging
 import os
 import secrets
 import shlex
+import subprocess
 import sys
 import threading
 import time
@@ -166,11 +167,9 @@ if sys.platform != "win32":
     _NativePTY = PosixPTY
 
 
-def _build_cli_env() -> Dict[str, str]:
-    """Return a copy of os.environ with ~/.ai-clis bin dirs prepended to PATH.
-
-    This makes CLIs installed by the app available inside every spawned PTY
-    without the user having to modify their global shell profile.
+def _build_cli_env(provider_name: str = "") -> Dict[str, str]:
+    """Return a copy of os.environ with ~/.ai-clis bin dirs prepended to PATH
+    and subscription-safe env isolation so $0 API keys don't hijack OAuth logins.
     """
     env = dict(os.environ)
     try:
@@ -180,6 +179,16 @@ def _build_cli_env() -> Dict[str, str]:
         extra_dirs = []
     if extra_dirs:
         env["PATH"] = os.pathsep.join(extra_dirs) + os.pathsep + env.get("PATH", "")
+
+    from backend.services.providers import accounts
+    from backend.services.providers.cli_llm import strip_auth_overrides
+
+    # A worker panel can run any of the signed-in CLIs.
+    if any(name in provider_name.lower() for name in ("claude", "codex", "gemini", "antigravity")):
+        for binary in ("claude", "codex", "agy"):
+            strip_auth_overrides(env, binary)
+    for slug in accounts.VARIABLES:
+        env.update(accounts.profile_env(slug, accounts.profile_for(slug)))
     return env
 
 
@@ -285,7 +294,10 @@ class PtySession:
         with self._lock:
             return "".join(self._buffer)
 
-    def start(self, loop: asyncio.AbstractEventLoop) -> None:
+    def start(
+        self, loop: asyncio.AbstractEventLoop, *, argv: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
+    ) -> None:
         """Spawn the underlying shell and begin pumping output."""
         if not PTY_AVAILABLE or _NativePTY is None:
             msg = (
@@ -297,10 +309,12 @@ class PtySession:
             raise RuntimeError(msg)
         self._loop = loop
 
-        aug_env = _build_cli_env()
-        argv = _default_shell()
+        aug_env = env if env is not None else _build_cli_env(self.provider_name)
+        if argv is not None:
+            self._shell_label = self.provider_name
+        argv = argv or _default_shell()
         appname = argv[0]
-        cmdline_args = " ".join(f'"{a}"' if " " in a else a for a in argv[1:]) if len(argv) > 1 else None
+        cmdline_args = (subprocess.list2cmdline(argv[1:]) if sys.platform == "win32" else shlex.join(argv[1:])) or None
         try:
             self._pty = _NativePTY(self.cols, self.rows)
             if sys.platform == "win32":
@@ -527,33 +541,46 @@ class PtyManager:
         self._sessions: Dict[int, PtySession] = {}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._lock = threading.Lock()
-        self._ws_tokens: Dict[int, Tuple[str, float]] = {}
+        # Map runtime_id -> {token: expires_ts}. Each request mints a unique
+        # short-lived token so concurrent StrictMode mounts or pop-out windows
+        # never consume each other's single-use token.
+        self._ws_tokens: Dict[int, Dict[str, float]] = {}
 
     def generate_ws_token(self, runtime_id: int) -> str:
         with self._lock:
             now = time.time()
-            if runtime_id in self._ws_tokens:
-                token, expires = self._ws_tokens[runtime_id]
-                if expires - now > 15.0:
-                    return token
+            bucket = self._ws_tokens.setdefault(runtime_id, {})
+            # Prune expired tokens and cap bucket size
+            expired = [t for t, exp in bucket.items() if exp <= now]
+            for t in expired:
+                bucket.pop(t, None)
+            if len(bucket) > 16:
+                oldest = sorted(bucket.items(), key=lambda kv: kv[1])[: len(bucket) - 16]
+                for t, _ in oldest:
+                    bucket.pop(t, None)
             token = secrets.token_hex(16)
-            self._ws_tokens[runtime_id] = (token, now + 30.0)
+            bucket[token] = now + 60.0
             return token
 
     def verify_ws_token(self, runtime_id: int, token: Optional[str]) -> bool:
         if not token:
             return False
         with self._lock:
-            if runtime_id not in self._ws_tokens:
+            bucket = self._ws_tokens.get(runtime_id)
+            if not bucket:
                 return False
-            stored_token, expires = self._ws_tokens[runtime_id]
-            if time.time() > expires:
-                del self._ws_tokens[runtime_id]
+            now = time.time()
+            matched_key: Optional[str] = None
+            for stored_token in list(bucket.keys()):
+                if secrets.compare_digest(stored_token, token):
+                    matched_key = stored_token
+                    break
+            if matched_key is None:
                 return False
-            is_valid = secrets.compare_digest(stored_token, token)
-            if is_valid:
-                del self._ws_tokens[runtime_id]
-            return is_valid
+            expires = bucket.pop(matched_key, 0.0)
+            if not bucket:
+                self._ws_tokens.pop(runtime_id, None)
+            return now <= expires
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -573,13 +600,15 @@ class PtyManager:
             return self._sessions.get(runtime_id)
 
     def active_for_provider(
-        self, provider_id: int, user_id: Optional[int] = None
+        self, provider_id: int, user_id: Optional[int] = None, cwd: Optional[str] = None
     ) -> Optional[PtySession]:
         with self._lock:
             for session in list(self._sessions.values()):
                 if session.provider_id != provider_id or not session.is_alive():
                     continue
                 if user_id is not None and session.user_id not in (None, user_id):
+                    continue
+                if cwd is not None and os.path.normcase(session.cwd) != os.path.normcase(cwd):
                     continue
                 return session
             return None
@@ -595,6 +624,9 @@ class PtyManager:
         provider_name: str,
         cwd: str,
         user_id: Optional[int] = None,
+        *,
+        argv: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
     ) -> PtySession:
         with self._lock:
             if runtime_id in self._sessions:
@@ -619,7 +651,7 @@ class PtyManager:
             cwd=cwd,
         )
         session.user_id = user_id
-        session.start(self.loop)
+        session.start(self.loop, argv=argv, env=env)
 
         with self._lock:
             existing = self._sessions.get(runtime_id)

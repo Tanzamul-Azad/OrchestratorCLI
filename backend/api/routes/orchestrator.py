@@ -10,15 +10,17 @@ from datetime import datetime, timezone
 from pydantic import BaseModel
 import aiosqlite
 import asyncio
+from contextlib import suppress
 import json
 import re
+import subprocess
 from pathlib import Path
 from backend.services import quota_service
 from backend.services import artifact_lock as _alock
-from backend.services.quota_service import QUOTA_PREEMPT_PCT
 
 
 from backend.utils import utc_now
+from backend.config import settings
 
 import logging
 from backend.database.models import (
@@ -27,14 +29,25 @@ from backend.database.models import (
     ChatRequest, ChatResponse, MessageRole, ContentType
 )
 from backend.api.dependencies import (
-    fetch_active_workspace_path,
+    fetch_active_workspace_path, session_workspace,
     get_db,
     get_current_user_id,
     verify_session_owned_by_user,
 )
+from backend.services.orchestrator import switching
 from backend.services.orchestrator.core import get_orchestrator_engine
 from backend.services.orchestrator.context import SharedContext
-from backend.services.orchestrator.aggregator import aggregate_agent_results
+from backend.services.orchestrator.intent import is_repo_link_request, resolve_follow_up
+from backend.services.orchestrator.capacity import Capacity, schedule_capacity_refresh, worker_capacities
+from backend.services.orchestrator.workflow import enqueue_plan, session_runs
+from backend.services.orchestrator.benchmarks import canonical_agent_slug
+from backend.services.orchestrator.dispatch import (
+    build_panel_dispatch_command,
+    parse_direct_agent_mentions,
+    write_agent_context_brief,
+)
+from backend.services.orchestrator.messages import OrchestratorPlan, TaskDivision
+from backend.services.orchestrator.decomposer import AGENT_COLORS
 
 router = APIRouter(prefix="/orchestrator", tags=["orchestrator"])
 logger = logging.getLogger(__name__)
@@ -83,25 +96,42 @@ async def _load_session_history(
 
 
 async def _resolve_context_files(
-    db: aiosqlite.Connection,
-    user_id: int,
+    db: aiosqlite.Connection, user_id: int, session_id: int,
     file_ids: Optional[List[str]],
 ) -> List[str]:
-    """Resolve context file ids/paths for SharedContext (HIGH-041)."""
+    """Read selected text from shared workspace or this conversation's uploads."""
     if not file_ids:
         return []
-    workspace = await fetch_active_workspace_path(db, user_id)
-    if not workspace:
-        return []
-    shared = Path(workspace) / "shared"
-    resolved: List[str] = []
-    for fid in file_ids:
-        candidate = shared / fid
-        if candidate.is_file():
-            try:
-                resolved.append(candidate.read_text(encoding="utf-8")[:8000])
-            except Exception:
-                pass
+    workspace = await session_workspace(db, user_id, session_id)
+    root = Path(workspace).resolve() if workspace else None
+    shared = (root / "shared").resolve() if root else None
+    if shared and not shared.is_relative_to(root):
+        shared = None
+    uploads = settings.context_files_dir.resolve()
+
+    def read_text(path: Path) -> str:
+        with path.open(encoding="utf-8") as handle:
+            return handle.read(8000)
+
+    resolved = []
+    for fid in list(dict.fromkeys(file_ids))[:10]:
+        candidate = (shared / fid).resolve() if shared else None
+        if not candidate or not candidate.is_relative_to(shared) or not candidate.is_file():
+            async with db.execute(
+                """SELECT stored_path FROM context_files
+                   WHERE user_id = ? AND session_id = ? AND filename = ?
+                   ORDER BY id DESC LIMIT 1""",
+                (user_id, session_id, fid),
+            ) as cursor:
+                row = await cursor.fetchone()
+            candidate = Path(row["stored_path"]).resolve() if row else None
+            if not candidate or not candidate.is_relative_to(uploads) or not candidate.is_file():
+                continue
+        try:
+            content = await asyncio.to_thread(read_text, candidate)
+        except (OSError, UnicodeDecodeError):
+            continue
+        resolved.append(f"Attachment {fid}\n{content}")
     return resolved
 
 
@@ -179,6 +209,12 @@ async def _record_routing_history(
     return int(routing_id)
 
 
+def _provider_row_name(provider_id: str) -> str:
+    return {"claude-cli": "claude", "codex-cli": "codex", "gemini-cli": "gemini", "gemini": "gemini-api"}.get(
+        provider_id, provider_id
+    )
+
+
 async def _resolve_provider_id_from_plan(
     db: aiosqlite.Connection,
     plan_provider_name: Optional[str],
@@ -186,9 +222,10 @@ async def _resolve_provider_id_from_plan(
 ) -> tuple[int, str]:
     """Resolve SQLite provider id + display name from engine plan."""
     if plan_provider_name:
+        name = _provider_row_name(plan_provider_name)
         cursor = await db.execute(
             "SELECT id, display_name FROM providers WHERE name = ? LIMIT 1",
-            (plan_provider_name,),
+            (name,),
         )
         row = await cursor.fetchone()
         if row:
@@ -210,151 +247,6 @@ async def _resolve_provider_id_from_plan(
     )
 
 
-async def _delegate_divisions_to_agents(
-    db: aiosqlite.Connection,
-    user_id: int,
-    session_id: int,
-    divisions: List[Dict[str, Any]],
-) -> List[str]:
-    """Assign tasks to CLI agents via A2A bus (HIGH-006).
-
-    A-CRIT-01: Providers with exhausted quota are skipped; 'warn' providers are
-    still used but the reroute is annotated in the division metadata.
-    """
-    from backend.services.agents.cli_agent import CLIAgentAdapter
-    from backend.services.agents.registry import AgentDescriptor, get_agent_registry
-
-    registry = get_agent_registry()
-    cur = await db.execute(
-        """
-        SELECT id, name, display_name FROM providers
-        WHERE is_enabled = 1 AND name NOT IN ('grok', 'gemini-api', 'deepseek-api',
-            'openai', 'anthropic', 'google', 'ollama', 'bob')
-        """
-    )
-    all_agents = {str(r["name"]): r for r in await cur.fetchall()}
-
-    # Load quota states for all agent providers in one bulk query (A-CRIT-01).
-    quota_states = await quota_service.get_quota_states_bulk(db, user_id)
-
-    delegated: List[str] = []
-    for div in divisions:
-        slug = str(div.get("short") or div.get("agent") or "").lower()
-        task = str(div.get("task") or "")
-        if not slug or not task:
-            continue
-
-        # Exact slug match only (A-MED-02: exact slug required, fuzzy matching removed to prevent misrouting).
-        row = all_agents.get(slug)
-        if not row:
-            # Planner LLMs occasionally invent agent names; skip that division
-            # instead of failing the whole dispatch and dropping valid ones.
-            logger.error(
-                "_delegate_divisions_to_agents: no enabled agent provider matches "
-                "exact slug %r (available: %s) — skipping division.",
-                slug, list(all_agents.keys()),
-            )
-            div["delegation_error"] = "unknown_agent"
-            continue
-
-        provider_db_id = int(row["id"])
-        qstate = quota_states.get(provider_db_id, {"status": "unlimited"})
-
-        # Q-2: treat pct >= QUOTA_PREEMPT_PCT (90%) as ineligible, not only exhausted (100%).
-        # This covers both the pre-empt threshold and the hard-exhausted case.
-        agent_pct = float(qstate.get("pct", 0.0))
-        agent_status = str(qstate.get("status", "unlimited"))
-        is_ineligible = (agent_pct >= QUOTA_PREEMPT_PCT) or (agent_status == "exhausted")
-
-        if is_ineligible:
-            # Determine reroute reason for annotation.
-            if agent_status == "exhausted":
-                reroute_reason = "quota_exhausted"
-            else:
-                reroute_reason = "quota_preempt"
-
-            # Q-3 / Q-2: pick the best alternate via handoff.pick_alternate.
-            from backend.services.orchestrator import handoff as _handoff
-            fallback_agent = _handoff.pick_alternate(slug, all_agents, quota_states)
-
-            if fallback_agent:
-                old_slug = slug
-                slug = fallback_agent
-                row = all_agents[slug]
-                provider_db_id = int(row["id"])
-                qstate = quota_states.get(provider_db_id, {"status": "unlimited"})
-                logger.warning(
-                    "Agent %s ineligible (pct=%.0f%%, status=%s, reason=%s). "
-                    "Rerouting to %s.",
-                    old_slug, agent_pct * 100, agent_status, reroute_reason, fallback_agent,
-                )
-                div["rerouted_from"] = old_slug
-                div["reroute_reason"] = reroute_reason
-
-                # Q-3: enqueue the task on the alternate agent's queue.
-                try:
-                    division_id = str(div.get("short") or div.get("agent") or old_slug)
-                    payload = {
-                        "task": task,
-                        "owns_files": div.get("owns_files"),
-                        "reads_files": div.get("reads_files"),
-                        "depends_on": div.get("depends_on"),
-                    }
-                    await _handoff.enqueue(
-                        db,
-                        session_id=session_id,
-                        division_id=division_id,
-                        agent_slug=fallback_agent,
-                        payload=payload,
-                        rerouted_from=old_slug,
-                    )
-                except Exception as enq_err:
-                    logger.warning(
-                        "Failed to enqueue rerouted task: %s", enq_err, exc_info=True
-                    )
-
-                # Emit a quota.reroute WS event (reuse existing emit pattern).
-                try:
-                    from backend.api.websockets.manager import connection_manager
-                    await connection_manager.broadcast({
-                        "type": "quota.reroute",
-                        "from": old_slug,
-                        "to": fallback_agent,
-                        "session_id": session_id,
-                        "reason": reroute_reason,
-                        "pct": round(agent_pct, 4),
-                    })
-                except Exception as ws_err:
-                    logger.warning("Failed to emit quota.reroute event: %s", ws_err, exc_info=True)
-            else:
-                logger.error(
-                    "Agent %s ineligible (pct=%.0f%%, status=%s) and no alternate available "
-                    "— skipping division (used=%s / limit=%s).",
-                    slug, agent_pct * 100, agent_status,
-                    qstate.get("used"), qstate.get("limit"),
-                )
-                div["rerouted_from"] = slug
-                div["reroute_reason"] = reroute_reason
-                continue
-
-        if qstate.get("status") == "warn" and not is_ineligible:
-            logger.info(
-                "Quota warn for agent %s (%.0f%% used) — proceeding but flagging.",
-                slug, (qstate.get("pct", 0) * 100),
-            )
-
-        desc = AgentDescriptor.from_provider_row(
-            name=str(row["name"]),
-            display_name=str(row["display_name"] or row["name"]),
-            provider_id=provider_db_id,
-        )
-        registry.register(desc)
-        adapter = CLIAgentAdapter(desc)
-        await adapter.assign_task(task, session_id=session_id)
-        delegated.append(str(row["name"]))
-    return delegated
-
-
 @router.post("/dispatch", response_model=DispatchResponse)
 async def dispatch_task(
     request: DispatchRequest,
@@ -363,7 +255,7 @@ async def dispatch_task(
 ) -> DispatchResponse:
     """
     Dispatch a task to an appropriate provider based on routing strategy.
-    Runs the orchestrator engine and delegates divisions to CLI agents.
+    Plans the task and queues its divisions for the backend workers.
     """
     session_id = request.session_id
     if session_id is None:
@@ -371,17 +263,17 @@ async def dispatch_task(
         cursor = await db.execute(
             """
             INSERT INTO sessions (
-                user_id, title, status, session_type, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                user_id, workspace_id, title, status, session_type, created_at, updated_at
+            ) VALUES (?, (SELECT id FROM workspaces WHERE user_id=? AND is_active=1 LIMIT 1), ?, ?, ?, ?, ?)
             """,
-            (user_id, request.task[:100], "active", "dispatch", now, now),
+            (user_id, user_id, request.task[:100], "active", "dispatch", now, now),
         )
         await db.commit()
         session_id = cursor.lastrowid
     else:
         await verify_session_owned_by_user(int(session_id), user_id, db)
 
-    workspace = await fetch_active_workspace_path(db, user_id)
+    workspace = await session_workspace(db, user_id, session_id)
     ctx = SharedContext(
         session_id=int(session_id),
         workspace_path=workspace,
@@ -404,16 +296,10 @@ async def dispatch_task(
         preferred_provider_db_id=request.provider_id,
     )
     metadata = plan.to_metadata_dict()
-    if request.metadata:
-        metadata.update(request.metadata)
-    divisions = metadata.get("divisions") or []
-    delegated: List[str] = []
-    if divisions:
-        delegated = await _delegate_divisions_to_agents(
-            db, user_id, int(session_id), divisions
-        )
-        metadata["delegated_agents"] = delegated
-        aggregate_agent_results(plan, {a: "task assigned" for a in delegated})
+    await _persist_assistant_message(
+        db, user_id=user_id, session_id=int(session_id), plan=plan, metadata=metadata,
+        execution_context=ctx,
+    )
 
     try:
         await _write_divisions_artifact(db, user_id, request.task, metadata, session_id=int(session_id))
@@ -666,9 +552,9 @@ async def _write_divisions_artifact(
 ) -> None:
     """Persist task divisions to workspace/shared/divisions.md."""
     divisions = plan_metadata.get("divisions") or []
-    if not divisions:
+    if not divisions or all(d.get("read_only") or d.get("independent_review") for d in divisions):
         return
-    workspace = await fetch_active_workspace_path(db, user_id)
+    workspace = await session_workspace(db, user_id, session_id)
     if not workspace:
         return
 
@@ -771,47 +657,66 @@ async def _persist_assistant_message(
     session_id: int,
     plan,
     metadata: Dict[str, Any],
-    request_message: str,
+    execution_context: Optional[SharedContext] = None,
 ) -> tuple[int, int, Optional[int]]:
     """Insert assistant message + analytics; returns (message_id, tokens_used, orch_provider_id)."""
     orch_provider_id = None
     if plan.provider_id:
+        provider_name = _provider_row_name(plan.provider_id)
         cur = await db.execute(
             "SELECT id FROM providers WHERE name = ? LIMIT 1",
-            (plan.provider_id,),
+            (provider_name,),
         )
         prow = await cur.fetchone()
         if prow:
             orch_provider_id = int(prow["id"])
 
-    tokens_used = max(
-        1, plan.tokens_used or (len(request_message) + len(plan.content)) // 4
-    )
+    tokens_used = max(0, plan.tokens_used)
     now = utc_now().isoformat()
 
-    cursor = await db.execute(
-        """
-        INSERT INTO messages (
-            session_id, role, content, content_type, metadata,
-            agent_name, model_name, provider_id, tokens_used, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            session_id,
-            "assistant",
-            plan.content,
-            "text",
-            json.dumps(metadata),
-            "Orchestrator",
-            plan.model,
-            orch_provider_id,
-            tokens_used,
-            now,
-            now,
-        ),
-    )
-    await db.commit()
-    ai_msg_id = cursor.lastrowid or 0
+    if execution_context is not None and getattr(plan, "model", None) != "local-router":
+        # Chat plans live in SQLite. Do not overwrite user files with planning notes.
+        metadata["artifacts"] = [a for a in metadata.get("artifacts", [])
+                                 if isinstance(a, dict) and a.get("name") != "divisions.md"]
+    if execution_context is not None and metadata.get("divisions"):
+        for division in metadata["divisions"]:
+            division["status"] = "queued"
+
+    async with aiosqlite.connect(settings.database_path.resolve()) as writer:
+        await writer.execute("PRAGMA foreign_keys = ON")
+        cursor = await writer.execute(
+            """
+            INSERT INTO messages (
+                session_id, role, content, content_type, metadata,
+                agent_name, model_name, provider_id, tokens_used, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                "assistant",
+                plan.content,
+                "text",
+                json.dumps(metadata),
+                "Orchestrator",
+                plan.model,
+                orch_provider_id,
+                tokens_used,
+                now,
+                now,
+            ),
+        )
+        ai_msg_id = cursor.lastrowid or 0
+        if execution_context is not None and metadata.get("divisions") and plan.model != "local-router":
+            try:
+                await enqueue_plan(writer, session_id, ai_msg_id, metadata, execution_context)
+                await writer.execute(
+                    "UPDATE messages SET metadata = ? WHERE id = ?",
+                    (json.dumps(metadata), ai_msg_id),
+                )
+            except Exception:
+                await writer.rollback()
+                raise
+        await writer.commit()
 
     if orch_provider_id is not None:
         await db.execute(
@@ -835,15 +740,6 @@ async def _persist_assistant_message(
         )
         await db.commit()
 
-        # A-CRIT-01: increment quota_used for the provider that served this request.
-        await quota_service.record_usage(
-            db,
-            provider_db_id=orch_provider_id,
-            user_id=user_id,
-            tokens=tokens_used,
-            requests=1,
-        )
-
     return int(ai_msg_id), tokens_used, orch_provider_id
 
 
@@ -858,16 +754,30 @@ async def _prepare_chat_context(
     if session_id is not None:
         await verify_session_owned_by_user(int(session_id), user_id, db)
 
+    async with db.execute(
+        """SELECT id FROM workspaces WHERE user_id=? AND
+           ((? IS NULL AND is_active=1) OR id=?) LIMIT 1""",
+        (user_id, request.workspace_id, request.workspace_id),
+    ) as cur:
+        project = await cur.fetchone()
+    if request.workspace_id is not None and not project:
+        raise HTTPException(404, "Project unavailable.")
+    if session_id is not None and request.workspace_id is not None:
+        async with db.execute("SELECT workspace_id FROM sessions WHERE id=?", (session_id,)) as cur:
+            if (await cur.fetchone())[0] != request.workspace_id:
+                raise HTTPException(409, "Chat belongs to a different project. Reopen it from Projects.")
+    if session_id is None and not project:
+        raise HTTPException(409, "Choose a project before starting a chat.")
     if session_id is None:
         now = utc_now().isoformat()
         cursor = await db.execute(
             """
             INSERT INTO sessions (
-                user_id, title, status, session_type, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                user_id, workspace_id, title, status, session_type, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                user_id,
+                user_id, project[0],
                 request.message[:100] if len(request.message) > 100 else request.message,
                 "active",
                 "chat",
@@ -878,7 +788,14 @@ async def _prepare_chat_context(
         await db.commit()
         session_id = cursor.lastrowid
 
+    workspace = await session_workspace(db, user_id, session_id)
     now = utc_now().isoformat()
+    await db.execute(
+        """UPDATE sessions SET updated_at=?, title=CASE WHEN title IN ('New chat','New session','')
+            AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id=sessions.id)
+            THEN ? ELSE title END WHERE id=? AND user_id=?""",
+        (now, " ".join(request.message.split())[:90], session_id, user_id),
+    )
     await db.execute(
         """
         INSERT INTO messages (
@@ -889,27 +806,150 @@ async def _prepare_chat_context(
     )
     await db.commit()
 
-    workspace = await fetch_active_workspace_path(db, user_id)
     ctx = SharedContext(
         session_id=int(session_id),
         workspace_path=workspace,
         user_message=request.message,
     )
+    async with db.execute(
+        """SELECT p.preference_value FROM sessions s JOIN user_preferences p ON p.user_id=s.user_id
+           AND p.preference_key='project.instructions.' || s.workspace_id WHERE s.id=? AND s.user_id=?""",
+        (session_id, user_id),
+    ) as cur:
+        instructions = await cur.fetchone()
+    if instructions:
+        ctx.task_state["instructions"] = instructions[0][:4000]
     if session_id:
         history = await _load_session_history(db, int(session_id), limit=30)
         for msg in history[:-1]:
             ctx.append_history(msg["role"], msg["content"])
-    ctx_files = await _resolve_context_files(db, user_id, request.context_files)
+    if workspace:
+        runs = await session_runs(db, int(session_id), workspace, completed_only=True, limit=4)
+        if runs:
+            results = "\n\n".join(f"{run['agent']}: {run['output'][:3500]}" for run in runs if run["output"])
+            ctx.append_history("assistant", "Recorded worker outputs for this workspace:\n" + results)
+    ctx_files = await _resolve_context_files(db, user_id, int(session_id), request.context_files)
     if ctx_files:
         ctx.append_history(
             "system",
             "Attached context files:\n" + "\n---\n".join(ctx_files),
         )
+    if request.skill_paths:
+        from backend.services.tools.workspace_skills import read_workspace_skills
+        try:
+            selected_skills = await asyncio.to_thread(read_workspace_skills, workspace, request.skill_paths) if workspace else []
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        if not selected_skills:
+            raise HTTPException(status_code=400, detail="Select an active workspace before attaching skills.")
+        ctx.append_history("system", "User-selected workspace skills:\n" + "\n\n".join(
+            f"{relative}\n{body}" for relative, body in selected_skills
+        ))
     ctx.append_history("user", request.message)
+    ctx.task_state["parallelism"] = request.parallelism
+    ctx.task_state["attachments"] = bool(request.context_files or request.skill_paths)
+    ctx.task_state["worker_models"] = request.worker_models or {}
+    ctx.task_state["worker_efforts"] = request.worker_efforts or {}
+    ctx.task_state["critical_models"] = request.critical_models or {}
 
     config_row = await _fetch_orchestrator_config_row(db, user_id)
     routing_strategy = RoutingStrategy(config_row["routing_strategy"])
     return int(session_id), ctx, routing_strategy
+
+
+async def _maybe_direct_mention_plan(
+    db: aiosqlite.Connection,
+    user_id: int,
+    ctx: SharedContext,
+) -> Optional[OrchestratorPlan]:
+    """If the user explicitly targeted @claude / @gemini / @codex / @all, build a direct plan."""
+    engine = get_orchestrator_engine()
+    if not ctx.user_message.lstrip().startswith("@"):
+        return None
+    enabled = await engine.load_enabled_agents(db, user_id)
+    if not enabled:
+        return None
+    slugs = [a["name"] for a in enabled]
+    directive = re.match(r"^\s*((?:@[a-zA-Z0-9_-]+\s+)+)(.+)$", ctx.user_message, re.DOTALL)
+    if directive is None:
+        return None
+    targets, _ = parse_direct_agent_mentions(directive[1], slugs)
+    cleaned_task = directive[2].strip()
+    if not targets:
+        return None
+
+    config = await engine.load_orchestrator_config(db, user_id)
+    ctx.task_state["auto_failover"] = config.get("auto_failover", True)
+    by_slug = {a["name"].lower(): a for a in enabled}
+    divisions: List[TaskDivision] = []
+    for t in targets:
+        info = by_slug.get(t, {"name": t, "display_name": t})
+        divisions.append(
+            TaskDivision(
+                agent=info["display_name"],
+                short=t,
+                color=AGENT_COLORS.get(t, "#6366f1"),
+                task=cleaned_task,
+                status="queued",
+                parallel_group=0,
+            )
+        )
+    names = ", ".join(d.agent for d in divisions)
+    plan = OrchestratorPlan(
+        content=f"Queued for {names} with the shared session context.",
+        thinking=[
+            f"Detected direct @mention target(s): {', '.join(targets)}",
+            "Bypassed full decomposition and preserved shared session context.",
+        ],
+        divisions=divisions,
+        artifacts=[{"name": "divisions.md", "kind": "md"}],
+        model="direct-mention",
+        provider_id=None,
+    )
+    plan.metadata["plan_quality"] = "ok"
+    plan.metadata["direct_targets"] = targets
+    return plan
+
+
+async def _plan_chat_request(
+    request: ChatRequest, db: aiosqlite.Connection, user_id: int,
+    ctx: SharedContext, routing_strategy: RoutingStrategy,
+) -> OrchestratorPlan:
+    task = resolve_follow_up(ctx)
+    if request.mode == "auto" and request.message.strip().casefold().rstrip("?!।") in {
+        "/status", "task status", "agent status", "what is running", "কাজের অবস্থা", "কি চলছে", "কী চলছে",
+    }:
+        runs = await session_runs(db, ctx.session_id, ctx.workspace_path, limit=24)
+        active = [run for run in runs if run["status"] in {"running", "queued", "waiting"}]
+        latest = [r for r in runs if r["message_id"] == runs[-1]["message_id"]]
+        lines = [f"{r['agent']} · {r['status']}" + (f" · {r['wait_reason']}" if r['wait_reason'] else "")
+                 for r in (active or latest)]
+        return OrchestratorPlan(model="local-reply", content="\n".join(lines) or "No worker tasks in this chat yet.")
+    if task and is_repo_link_request(task):
+        from backend.api.routes.workspace import read_workspace_git_status
+
+        git = await read_workspace_git_status(ctx.workspace_path)
+        if not git.is_repo:
+            return OrchestratorPlan(content="The active folder has no Git repository I can read.", model="local-reply")
+        if not git.github_url:
+            return OrchestratorPlan(content="This repository has no recognized GitHub link on its origin remote.", model="local-reply")
+        content = f"This is the GitHub repository configured for the active workspace. Branch: {git.branch or 'unknown'}."
+        if git.files_changed:
+            content += f" This workspace also has {git.files_changed} uncommitted changes."
+        return OrchestratorPlan(content=content, model="local-reply", metadata={"repo_url": git.github_url})
+
+    if request.mode == "auto":
+        direct = await _maybe_direct_mention_plan(db, user_id, ctx)
+        if direct is not None:
+            return direct
+
+    return await get_orchestrator_engine().run(
+        db, user_id, ctx, model=request.model_name,
+        routing_strategy=routing_strategy.value,
+        preferred_provider_db_id=request.provider_id,
+        preferred_provider_key=request.planner_provider,
+        mode=request.mode, effort=request.effort,
+    )
 
 
 async def _stream_chat_events(
@@ -923,49 +963,36 @@ async def _stream_chat_events(
         session_id, ctx, routing_strategy = await _prepare_chat_context(request, db, user_id)
         yield f"data: {json.dumps({'type': 'start', 'session_id': session_id})}\n\n"
 
-        engine = get_orchestrator_engine()
-        plan = await engine.run(
-            db,
-            user_id,
-            ctx,
-            model=request.model_name,
-            routing_strategy=routing_strategy.value,
-            preferred_provider_db_id=request.provider_id,
-        )
+        activity: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
+        ctx.on_activity = lambda label: activity.put_nowait(("activity", label))
+        ctx.on_answer_delta = lambda delta: activity.put_nowait(("answer_delta", delta))
+        planning = asyncio.create_task(_plan_chat_request(request, db, user_id, ctx, routing_strategy))
+        planning.add_done_callback(lambda _: activity.put_nowait(None))
+        try:
+            while (phase := await activity.get()) is not None:
+                yield f"data: {json.dumps({'type': phase[0], 'content': phase[1]})}\n\n"
+            plan = await planning
+        finally:
+            if not planning.done():
+                planning.cancel()
+                with suppress(asyncio.CancelledError):
+                    await planning
 
         metadata = plan.to_metadata_dict()
-        if request.metadata:
-            metadata.update(request.metadata)
-        divisions = metadata.get("divisions") or []
-        if divisions:
-            delegated = await _delegate_divisions_to_agents(
-                db, user_id, int(session_id), divisions
-            )
-            metadata["delegated_agents"] = delegated
-            aggregate_agent_results(plan, {a: "task assigned" for a in delegated})
-            metadata = plan.to_metadata_dict()
-
-        try:
-            await _write_divisions_artifact(db, user_id, request.message, metadata)
-        except Exception:
-            logger.exception("failed to write divisions.md")
-            metadata.setdefault("thinking", []).append(
-                "Warning: could not write divisions.md to workspace shared folder."
-            )
-
-        content = plan.content or ""
-        for i in range(0, len(content), 80):
-            chunk = content[i : i + 80]
-            yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
-
         ai_msg_id, tokens_used, _ = await _persist_assistant_message(
             db,
             user_id=user_id,
             session_id=int(session_id),
             plan=plan,
             metadata=metadata,
-            request_message=request.message,
+            execution_context=ctx,
         )
+
+        content = plan.content or ""
+        for i in range(0, len(content), 80):
+            chunk = content[i : i + 80]
+            yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
+
 
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'message_id': ai_msg_id, 'tokens_used': tokens_used, 'metadata': metadata})}\n\n"
 
@@ -979,6 +1006,32 @@ async def _stream_chat_events(
         yield f"data: {err_payload}\n\n"
         # Always close with a done event so the client can unblock chatSending.
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'message_id': None, 'tokens_used': 0, 'metadata': {}})}\n\n"
+
+
+class AccountDecision(BaseModel):
+    profile: str | None
+
+
+@router.get("/activity")
+async def task_activity(db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    async with db.execute(
+        """SELECT q.session_id, s.title, w.name as project, q.agent_slug as agent, q.status,
+                  json_extract(q.payload,'$.wait_reason') as reason,
+                  json_extract(q.payload,'$.division.task_id') as task,
+                  json_extract(q.payload,'$.started_at') as started_at
+           FROM task_queue q JOIN sessions s ON q.session_id=s.id LEFT JOIN workspaces w ON s.workspace_id=w.id
+           WHERE s.user_id=? AND q.status IN ('running','queued') AND q.division_id LIKE 'workflow:%'
+           ORDER BY q.status DESC, q.id LIMIT 50""", (user_id,),
+    ) as cursor:
+        jobs = [dict(row) for row in await cursor.fetchall()]
+    return {"jobs": jobs, "approvals": await switching.pending(db, user_id)}
+
+
+@router.post("/activity/{ticket_id}")
+async def approve_resume(ticket_id: str, decision: AccountDecision, db=Depends(get_db),
+                         user_id: int = Depends(get_current_user_id)):
+    await switching.decide(db, user_id, ticket_id, decision.profile)
+    return {"resuming": bool(decision.profile)}
 
 
 @router.get("/providers/health")
@@ -1032,8 +1085,7 @@ async def chat_inference(
     user_id: int = Depends(get_current_user_id),
 ) -> ChatResponse:
     """
-    Chat with the central orchestrator. Uses Grok / DeepSeek / Gemini with
-    automatic fallback, then delegates work to enabled CLI agents.
+    Chat with the central orchestrator and queue any worker divisions.
     """
     if len(request.message) > MAX_CHAT_MESSAGE_LEN:
         raise HTTPException(
@@ -1042,53 +1094,306 @@ async def chat_inference(
         )
 
     if request.stream:
+        async def events():
+            # FastAPI may release request dependencies before the first SSE chunk.
+            from contextlib import asynccontextmanager
+            async with asynccontextmanager(get_db)() as stream_db:
+                async for event in _stream_chat_events(request, stream_db, user_id):
+                    yield event
         return StreamingResponse(
-            _stream_chat_events(request, db, user_id),
+            events(),
             media_type="text/event-stream",
         )
 
     session_id, ctx, routing_strategy = await _prepare_chat_context(request, db, user_id)
 
-    engine = get_orchestrator_engine()
-    plan = await engine.run(
-        db,
-        user_id,
-        ctx,
-        model=request.model_name,
-        routing_strategy=routing_strategy.value,
-        preferred_provider_db_id=request.provider_id,
-    )
+    plan = await _plan_chat_request(request, db, user_id, ctx, routing_strategy)
 
     metadata = plan.to_metadata_dict()
-    if request.metadata:
-        metadata.update(request.metadata)
-    divisions = metadata.get("divisions") or []
-    if divisions:
-        delegated = await _delegate_divisions_to_agents(
-            db, user_id, int(session_id), divisions
-        )
-        metadata["delegated_agents"] = delegated
-        aggregate_agent_results(plan, {a: "task assigned" for a in delegated})
-        metadata = plan.to_metadata_dict()
-    try:
-        await _write_divisions_artifact(db, user_id, request.message, metadata)
-    except Exception:
-        logger.exception("failed to write divisions.md")
-        metadata.setdefault("thinking", []).append(
-            "Warning: could not write divisions.md to workspace shared folder."
-        )
-
     ai_msg_id, tokens_used, _ = await _persist_assistant_message(
         db,
         user_id=user_id,
         session_id=int(session_id),
         plan=plan,
         metadata=metadata,
-        request_message=request.message,
+        execution_context=ctx,
     )
+
 
     return ChatResponse(
         session_id=session_id,
+        message_id=ai_msg_id,
+        content=plan.content,
+        role=MessageRole.ASSISTANT,
+        agent_name="Orchestrator",
+        tokens_used=tokens_used,
+        metadata=metadata,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Brains discovery, Shared-context Panel Dispatch, and Agent Review Loop
+# ---------------------------------------------------------------------------
+
+
+class BuildDispatchRequest(BaseModel):
+    """Build (and optionally execute) a shared-context CLI command for an agent panel."""
+    agent_slug: str
+    task: str
+    session_id: Optional[int] = None
+    model: Optional[str] = None
+    mode: str = "auto"  # auto | yolo | interactive
+    shell: Optional[str] = None
+    owns_files: Optional[List[str]] = None
+    reads_files: Optional[List[str]] = None
+    depends_on: Optional[List[str]] = None
+    runtime_id: Optional[int] = None
+    execute: bool = False
+
+
+class ReviewSessionRequest(BaseModel):
+    """Request the Central Orchestrator to review completed agent panel outputs."""
+    session_id: int
+    model_name: Optional[str] = None
+    agent_slugs: Optional[List[str]] = None
+    note: Optional[str] = None
+
+
+@router.get("/brains")
+async def list_orchestrator_brains(
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> List[Dict[str, Any]]:
+    """Return all available Central Orchestrator brains (subscription CLIs + API keys)."""
+    engine = get_orchestrator_engine()
+    workspace = await fetch_active_workspace_path(db, user_id)
+    configs = await engine.load_llm_configs(db, user_id, workspace_path=workspace)
+    cli_configs = [cfg for cfg in configs if cfg.extra.get("cli_subscription") and cfg.enabled]
+    health_by_provider = {
+        item.provider_id: item for item in await engine.router.health_check_all(cli_configs)
+    }
+    schedule_capacity_refresh({
+        pid.removesuffix("-cli") for pid, result in health_by_provider.items()
+        if result.status.value == "healthy"
+    })
+    capacities = await worker_capacities(db, user_id)
+    brains: List[Dict[str, Any]] = []
+    for cfg in sorted(configs, key=lambda c: c.priority):
+        impl = engine.registry.get(cfg.provider_id)
+        is_cli = bool(cfg.extra.get("cli_subscription"))
+        health = health_by_provider.get(cfg.provider_id)
+        capacity = capacities.get(cfg.provider_id.removesuffix("-cli"), Capacity())
+        ready = (
+            health.status.value == "healthy" if health is not None
+            else bool(impl and impl.is_configured(cfg))
+        )
+        brains.append({
+            "provider_id": cfg.provider_id,
+            "display_name": cfg.display_name,
+            "auth_type": "subscription_cli" if is_cli else "api_key",
+            "default_model": cfg.default_model or "",
+            "models": list(impl.default_models) if impl else [],
+            "ready": ready,
+            "enabled": cfg.enabled,
+            "priority": cfg.priority,
+            "quota_status": (cfg.extra or {}).get("quota_status", "unlimited"),
+            "status_detail": health.message if health is not None else None,
+            "capacity": {
+                "band": capacity.band,
+                "remaining": capacity.remaining,
+                "retry_at": capacity.retry_at,
+                "source": capacity.source,
+            } if is_cli else None,
+        })
+    return brains
+
+
+@router.get("/sessions/{session_id}/runs")
+async def list_session_runs(
+    session_id: int,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> List[Dict[str, Any]]:
+    await verify_session_owned_by_user(session_id, user_id, db)
+    return await session_runs(db, session_id, limit=100)
+
+
+@router.post("/build-dispatch")
+async def build_panel_dispatch(
+    req: BuildDispatchRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
+    """Write the shared-context brief for an agent and build an OS-safe CLI command."""
+    if req.session_id is not None:
+        await verify_session_owned_by_user(int(req.session_id), user_id, db)
+
+    workspace = await session_workspace(db, user_id, req.session_id)
+    history = (
+        await _load_session_history(db, int(req.session_id), limit=12)
+        if req.session_id is not None
+        else []
+    )
+
+    shared_files: List[str] = []
+    if workspace:
+        shared_dir = Path(workspace) / "shared"
+        if shared_dir.is_dir():
+            shared_files = sorted(
+                p.name for p in shared_dir.iterdir()
+                if p.is_file() and p.name != "divisions.md"
+            )[:12]
+
+    brief_path = await write_agent_context_brief(
+        workspace_path=workspace,
+        agent_slug=req.agent_slug,
+        task=req.task,
+        session_history=history,
+        owns_files=req.owns_files,
+        reads_files=req.reads_files,
+        depends_on=req.depends_on,
+        shared_files=shared_files,
+    )
+    brief_rel: Optional[str] = None
+    if brief_path and workspace:
+        try:
+            brief_rel = str(brief_path.relative_to(Path(workspace).resolve())).replace("\\", "/")
+        except ValueError:
+            brief_rel = str(brief_path)
+
+    # Check if this slug is a user-registered custom CLI.
+    custom_cli: Optional[Dict[str, Any]] = None
+    try:
+        from backend.services.custom_cli_service import get_custom_cli
+        custom_cli = await get_custom_cli(db, req.agent_slug)
+    except Exception:
+        custom_cli = None
+
+    built = build_panel_dispatch_command(
+        slug=req.agent_slug,
+        task=req.task,
+        shell=req.shell,
+        model=req.model,
+        mode=req.mode,
+        brief_rel_path=brief_rel,
+        owns_files=req.owns_files,
+        reads_files=req.reads_files,
+        custom_cli=custom_cli,
+    )
+
+    if built["status"] != "ok":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=built.get("error") or "Could not build dispatch command",
+        )
+
+    executed = False
+    if req.execute and req.runtime_id is not None:
+        from backend.services.pty_service import pty_manager
+        sess = pty_manager.get(req.runtime_id)
+        if sess and sess.is_alive():
+            sess.write(built["command"] + "\r")
+            executed = True
+
+    # Mark division running in divisions.md (best-effort)
+    try:
+        await update_division_status_for_provider(db, user_id, built["agent"], "running")
+    except Exception:
+        pass
+
+    return {
+        "status": "dispatched" if executed else "ready",
+        "agent": built["agent"],
+        "command": built["command"],
+        "brief_path": brief_rel,
+        "mode": req.mode,
+        "model": req.model,
+        "executed": executed,
+    }
+
+
+@router.post("/review", response_model=ChatResponse)
+async def review_agent_outputs(
+    req: ReviewSessionRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> ChatResponse:
+    """Synthesize recorded outputs and failures from this session."""
+    await verify_session_owned_by_user(int(req.session_id), user_id, db)
+    workspace = await session_workspace(db, user_id, req.session_id)
+
+    sections: List[str] = []
+    collected_agents: List[str] = []
+    wanted = {canonical_agent_slug(s) for s in (req.agent_slugs or []) if s}
+
+    runs = await session_runs(db, int(req.session_id), workspace, limit=20) if workspace else []
+    for run in runs:
+        slug = run["agent"]
+        if wanted and slug not in wanted:
+            continue
+        if run["status"] not in {"done", "failed"}:
+            continue
+        report = "\n".join(value for value in (run["error"], run["output"]) if value)
+        sections.append(f"### {slug} ({run['status']})\n{report[:3500]}")
+        if slug not in collected_agents:
+            collected_agents.append(slug)
+
+    if sections and workspace and (Path(workspace) / ".git").exists():
+        try:
+            git = await asyncio.to_thread(
+                subprocess.run, ["git", "status", "--short"], cwd=workspace,
+                capture_output=True, text=True, errors="replace", timeout=5,
+            )
+            if git.returncode == 0 and git.stdout.strip():
+                sections.append("### Workspace Git Status\n" + git.stdout.strip()[:2000])
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    if not sections:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This session has no finished agent runs to review yet.",
+        )
+
+    review_prompt = (
+        "Review and synthesize the recorded CLI runs below.\n"
+        "Respond in JSON with no_delegation=true and no divisions, "
+        "summarizing: (1) what each agent accomplished, (2) any errors, conflicts, or gaps, "
+        "and (3) concrete next steps.\n"
+        + (f"\nUser review note: {req.note.strip()}\n" if req.note else "")
+        + "\n\n"
+        + "\n\n".join(sections)
+    )
+
+    ctx = SharedContext(
+        session_id=int(req.session_id),
+        workspace_path=workspace,
+        user_message=review_prompt,
+    )
+    history = await _load_session_history(db, int(req.session_id), limit=12)
+    for msg in history:
+        ctx.append_history(msg["role"], msg["content"])
+
+    engine = get_orchestrator_engine()
+    plan = await engine.run(
+        db,
+        user_id,
+        ctx,
+        model=req.model_name,
+    )
+    metadata = plan.to_metadata_dict()
+    metadata["review_of"] = collected_agents
+
+    ai_msg_id, tokens_used, _ = await _persist_assistant_message(
+        db,
+        user_id=user_id,
+        session_id=int(req.session_id),
+        plan=plan,
+        metadata=metadata,
+    )
+
+    return ChatResponse(
+        session_id=req.session_id,
         message_id=ai_msg_id,
         content=plan.content,
         role=MessageRole.ASSISTANT,

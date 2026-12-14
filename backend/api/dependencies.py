@@ -38,11 +38,11 @@ async def get_db() -> AsyncGenerator[aiosqlite.Connection, None]:
     Dependency for getting database connection.
     Provides a database connection for the request lifecycle.
     """
-    conn = await get_db_connection()
-    try:
+    # Isolate transactions across concurrent project changes and chat requests.
+    async with aiosqlite.connect(str(settings.database_path.resolve()), timeout=10) as conn:
+        conn.row_factory = aiosqlite.Row
+        await conn.execute("PRAGMA foreign_keys = ON")
         yield conn
-    finally:
-        pass
 
 
 async def close_db_connection():
@@ -214,3 +214,17 @@ async def fetch_active_workspace_path(
     if row and row["path"]:
         return str(row["path"])
     return None
+
+
+async def session_workspace(db, user_id, session_id):
+    if session_id is None:
+        return await fetch_active_workspace_path(db, user_id)
+    async with db.execute(
+        """SELECT w.path FROM sessions s LEFT JOIN workspaces w
+           ON w.id=s.workspace_id AND w.user_id=s.user_id WHERE s.id=? AND s.user_id=?""",
+        (session_id, user_id),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row or not row[0]:
+        raise HTTPException(409, "Choose a project for this chat before continuing.")
+    return row[0]

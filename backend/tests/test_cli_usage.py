@@ -135,3 +135,19 @@ class ParseUsageFromTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_worker_shell_uses_active_profiles_without_key_overrides(monkeypatch):
+    from backend.services.providers import accounts
+    from backend.services.pty_service import _build_cli_env
+
+    for slug in accounts.VARIABLES:
+        monkeypatch.setitem(accounts.active, slug, "a" * 32)
+    keys = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH")
+    for key in keys:
+        monkeypatch.setenv(key, "unwanted")
+    for name in ("Codex CLI", "Claude Code", "Antigravity CLI"):
+        env = _build_cli_env(name)
+        assert not set(keys).intersection(env)
+        for slug, variable in accounts.VARIABLES.items():
+            assert env[variable] == accounts.profile_env(slug, "a" * 32)[variable]
+    assert _build_cli_env("Terminal")["OPENAI_API_KEY"] == "unwanted"

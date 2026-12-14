@@ -658,12 +658,21 @@ class UsageAnalytics(UsageAnalyticsBase):
 
 class ChatRequest(BaseModel):
     """Request model for chat endpoint."""
+    parallelism: int = Field(default=3, ge=1, le=12)
+    workspace_id: Optional[int] = None
     session_id: Optional[int] = None
     message: str = Field(..., min_length=1)
     provider_id: Optional[int] = None
     model_name: Optional[str] = None
+    effort: Optional[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]] = None
+    planner_provider: Optional[str] = None
+    mode: Literal["auto", "answer", "team", "plan"] = "auto"
     stream: bool = True
     context_files: Optional[List[str]] = None
+    worker_models: Optional[Dict[str, str]] = None
+    worker_efforts: Optional[Dict[str, str]] = None
+    skill_paths: Optional[List[str]] = None
+    critical_models: Optional[Dict[str, str]] = None
     metadata: Optional[Dict[str, Any]] = None
 
 

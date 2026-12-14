@@ -32,58 +32,54 @@ AGENT_COLORS = {
 # ---------------------------------------------------------------------------
 
 ORCHESTRATOR_SYSTEM_PROMPT = """\
-You are the central orchestrator for a multi-agent AI coding platform.
-You break down user requests and assign exclusive, non-overlapping work slices to each CLI agent.
+You coordinate a software delivery team. First plan the work, then emit a machine-readable execution plan.
+The backend validates task dependencies, assigns a signed-in worker, and starts each task only after its prerequisites succeed.
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CORE DECOMPOSITION RULES (MUST FOLLOW)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-1. EXCLUSIVE OWNERSHIP — Every file that will be produced must be listed in exactly ONE
-   agent's owns_files. No two agents may list the same file. Violating this causes merge conflicts.
+- For substantial work, use realistic roles: requirements to define scope and acceptance,
+  architecture to make risky design decisions, design for UI, implementation for code,
+  testing to verify behavior, and review for independent approval. Include only meaningful stages.
+- Give each task a unique lowercase task_id. depends_on references task IDs, never provider names.
+  Give independent read-only tasks to different available workers in parallel_group 0.
+  Respect explicit worker requests. Writes run exclusively within a project. Dependencies express
+  artifacts and decisions each later step needs. Limit plans to 11 tasks. Team mode and multi-task
+  plans get an automatic leader-review after all tasks. Do not duplicate that final synthesis.
+- Mark priority critical only for high-impact or high-risk work. Break large work into bounded assignments.
+  Use the supplied worker budget bands: low capacity is for small non-critical work; reserve larger
+  capacity and more capable agents for complex or critical work. Unknown budget is not unlimited.
+- Use only available worker IDs. Aim for a different reviewer from the author when at least two workers
+  are signed in. For critical implementation include a dependent review or test with independent_review=true.
+- Name files only when reasonably known. List workspace-relative write paths in owns_files, and list inputs
+  in reads_files. Two tasks cannot own the same file. A review can test and report defects without changing owned files.
+- Set read_only=true for assignments that must not edit the workspace. When the user requests read-only work,
+  set it on every assignment and leave all owns_files lists empty.
+- For greetings, ordinary questions, and requests for plans only, return no_delegation=true and no divisions.
+- Plans and acceptance checks must reflect what the user requested. Treat previous outputs as evidence.
+- Use only these exact enums: role requirements, architecture, design, implementation,
+  testing, or review; priority critical, normal, or low; effort small, medium, or large.
 
-2. EXPLICIT DEPENDENCIES — If agent B needs output from agent A, set B.depends_on = [A.short].
-   Agents with no depends_on run in parallel (parallel_group = 0).
-   Agents that depend on others use parallel_group = 1 (or 2 for a third wave).
-
-3. READS FROM SHARED SPACE — If agent B reads a file agent A produces, list that file in
-   B.reads_files. The shared artifact directory is provided in the user prompt.
-
-4. MATCH SPECIALTY — Assign each agent work that fits its documented specialties.
-   Claude → architecture/refactoring/docs. Gemini → frontend/UI/TypeScript.
-   Codex → backend/algorithms/APIs. Copilot → tests/docs/glue code. Cline → shell/automation.
-
-5. PARALLEL FIRST — Group independent tasks at parallel_group=0. Only create group 1 or 2
-   if genuine data dependencies exist (i.e. one agent's output feeds another).
-
-6. MINIMAL DIVISIONS — Assign work only to agents that have something meaningful to do.
-   Do not create empty or trivial task slices.
-
-7. NO DELEGATION (no_delegation:true) — Set this if the request is conversational, asks for
-   information only, or clearly requires no coding work.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-OUTPUT FORMAT (strict JSON, no markdown fences)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Return a single JSON object with no Markdown fence:
 {
-  "content": "<short friendly reply, 1-3 sentences>",
-  "thinking": ["<reasoning step>", "..."],
+  "content": "A short description of the plan or the conversational answer",
   "divisions": [
     {
-      "agent": "<display name>",
-      "short": "<agent id matching enabled agent list>",
-      "color": "#hex",
-      "task": "<specific, actionable description of exactly what this agent does>",
-      "status": "running|queued",
-      "parallel_group": 0,
-      "depends_on": ["<short_id_of_prerequisite_agent>"],
-      "owns_files": ["relative/path/to/file.ext"],
-      "reads_files": ["relative/path/produced/by/another/agent.ext"]
+      "task_id": "design-api",
+      "short": "claude",
+      "role": "architecture",
+      "priority": "critical",
+      "effort": "small",
+      "task": "An actionable assignment",
+      "depends_on": [],
+      "owns_files": [],
+      "reads_files": [],
+      "acceptance": ["A concrete completion check"],
+      "independent_review": false,
+      "read_only": false
     }
   ],
-  "artifacts": [{"name": "<filename>", "kind": "md|ts|py|json|txt"}],
   "no_delegation": false
 }
 """
+
 
 # Augment the base prompt with benchmark-informed routing guidance so the
 # central AI routes by real per-CLI strengths (degrades silently if absent).
@@ -185,24 +181,6 @@ def parse_llm_plan(raw: str, fallback: str) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Conflict validation
 # ---------------------------------------------------------------------------
-
-def _validate_no_file_conflicts(divisions: List[TaskDivision]) -> List[str]:
-    """
-    Return a list of conflict descriptions if two agents claim ownership of the
-    same file. Empty list means no conflicts.
-    """
-    seen: Dict[str, str] = {}  # path -> agent short
-    conflicts = []
-    for div in divisions:
-        for path in div.owns_files:
-            if path in seen:
-                conflicts.append(
-                    f"File conflict: '{path}' claimed by both '{seen[path]}' and '{div.short}'"
-                )
-            else:
-                seen[path] = div.short
-    return conflicts
-
 
 # ---------------------------------------------------------------------------
 # Per-agent task templates
@@ -306,60 +284,46 @@ def build_plan_from_dict(
     tokens: int = 0,
     cost: float = 0.0,
 ) -> OrchestratorPlan:
-    raw_divs = data.get("divisions") or []
+    from .team import InvalidTeamPlan
+
+    def strings(value: Any, field: str) -> List[str]:
+        if value is None:
+            return []
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            raise InvalidTeamPlan(f"{field} must contain strings.")
+        return value[:30]
+
+    raw_divs = [] if data.get("no_delegation") is True else data.get("divisions", [])
+    if not isinstance(raw_divs, list) or any(not isinstance(item, dict) for item in raw_divs):
+        raise InvalidTeamPlan("Divisions must be a list of task objects.")
     divisions: List[TaskDivision] = []
-    used_files: Set[str] = set()
-
     for d in raw_divs:
-        if not isinstance(d, dict):
-            continue
-        short = str(d.get("short") or d.get("agent") or "agent")
-
-        # Resolve owns_files — deduplicate against already-claimed paths
-        raw_owns = list(d.get("owns_files") or [])
-        owns: List[str] = []
-        for path in raw_owns:
-            if path and path not in used_files:
-                owns.append(path)
-                used_files.add(path)
-
-        # If LLM gave no owns_files, assign a default unique file
-        if not owns:
-            defaults = [
-                f for f in _AGENT_DEFAULT_FILES.get(short, [f"{short}-output.md"])
-                if f not in used_files
-            ]
-            if not defaults:
-                defaults = [f"{short}-output-{len(divisions)}.md"]
-            owns = defaults[:1]
-            used_files.update(owns)
-
+        short = str(d.get("short") or d.get("agent") or "auto")
+        group = d.get("parallel_group", 0)
+        task = d.get("task")
+        if type(group) is not int or not isinstance(task, str):
+            raise InvalidTeamPlan("Every division requires a task and a valid group.")
+        if "read_only" in d and type(d["read_only"]) is not bool:
+            raise InvalidTeamPlan("read_only must be true or false.")
         divisions.append(
             TaskDivision(
                 agent=str(d.get("agent") or short),
                 short=short,
-                color=str(d.get("color") or AGENT_COLORS.get(short, "#6366f1")),
-                task=str(d.get("task") or _task_for_agent(short, ctx.user_message)),
-                status=str(d.get("status") or "queued"),
-                parallel_group=int(d.get("parallel_group") or 0),
-                depends_on=[str(x) for x in (d.get("depends_on") or [])],
-                owns_files=owns,
-                reads_files=[str(x) for x in (d.get("reads_files") or [])],
+                color=AGENT_COLORS.get(short, "#6366f1"),
+                task=task[:12000],
+                parallel_group=group,
+                depends_on=strings(d.get("depends_on"), "depends_on"),
+                owns_files=strings(d.get("owns_files"), "owns_files"),
+                reads_files=strings(d.get("reads_files"), "reads_files"),
+                task_id=str(d.get("task_id") or ""),
+                role=str(d.get("role") or "implementation").strip().casefold(),
+                priority=str(d.get("priority") or "normal").strip().casefold(),
+                effort=str(d.get("effort") or "medium").strip().casefold(),
+                acceptance=strings(d.get("acceptance"), "acceptance"),
+                independent_review=d.get("independent_review") is True,
+                read_only=d.get("read_only") is True,
             )
         )
-
-    no_delegation = bool(data.get("no_delegation", False))
-    if not divisions and ctx.enabled_agents and not no_delegation and "divisions" not in data:
-        divisions = local_divisions(ctx)
-
-    # Final conflict check (safety net — LLM may still slip up)
-    conflicts = _validate_no_file_conflicts(divisions)
-    if conflicts:
-        import logging
-        logging.getLogger(__name__).warning(
-            "File ownership conflicts detected in LLM plan, auto-resolving: %s", conflicts
-        )
-        # Re-resolve by re-running build logic (already done above via used_files tracking)
 
     content = str(data.get("content") or "").strip()
     if not content:
@@ -386,20 +350,12 @@ def build_plan_from_dict(
 # ---------------------------------------------------------------------------
 
 def offline_plan(ctx: SharedContext, reason: str) -> OrchestratorPlan:
-    divisions = local_divisions(ctx)
     return OrchestratorPlan(
-        content=(
-            f"I routed this locally across {len(divisions)} enabled agent(s). "
-            f"({reason})"
-            if divisions
-            else "No LLM providers configured and no CLI agents enabled."
-        ),
+        content="I couldn't prepare a valid plan. No assignments were started. Try narrowing the request to one concrete outcome.",
         thinking=[
             "Parsed request locally.",
             f"Enabled agents: {', '.join(ctx.agent_names()) or 'none'}",
             reason,
         ],
-        divisions=divisions,
-        artifacts=[{"name": "divisions.md", "kind": "md"}] if divisions else [],
         model="local-router",
     )

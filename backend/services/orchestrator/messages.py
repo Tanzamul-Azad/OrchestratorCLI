@@ -74,6 +74,14 @@ class TaskDivision:
     depends_on: List[str] = field(default_factory=list)
     owns_files: List[str] = field(default_factory=list)
     reads_files: List[str] = field(default_factory=list)
+    task_id: str = ""
+    role: str = "implementation"
+    priority: str = "normal"
+    effort: str = "medium"
+    acceptance: List[str] = field(default_factory=list)
+    independent_review: bool = False
+    read_only: bool = False
+    assignment_reason: str = ""
 
 
 @dataclass
@@ -107,6 +115,14 @@ class OrchestratorPlan:
                     "depends_on": d.depends_on,
                     "owns_files": d.owns_files,
                     "reads_files": d.reads_files,
+                    "task_id": d.task_id,
+                    "role": d.role,
+                    "priority": d.priority,
+                    "effort": d.effort,
+                    "acceptance": d.acceptance,
+                    "independent_review": d.independent_review,
+                    "read_only": d.read_only,
+                    "assignment_reason": d.assignment_reason,
                 }
                 for d in self.divisions
             ],

@@ -67,6 +67,7 @@ shared/sessions/*.yaml
 
 # Local runtime storage (SQLite DB, key file, caches, uploads)
 storage/
+/data/*.db*
 
 # Logs
 logs/
@@ -88,3 +89,10 @@ build/
 tmp/
 temp/
 *.tmp
+
+# Staged private beta site and Windows installer
+/release/0.9.2-beta.*/
+
+# Project-specific task context and generated handoffs
+/shared/artifacts/
+/shared/divisions.md

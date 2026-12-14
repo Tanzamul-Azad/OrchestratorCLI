@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import shlex
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -31,13 +32,16 @@ logger = logging.getLogger(__name__)
 _JSON_PATH = Path(__file__).parent / "cli_commands.json"
 
 # Slug → human-readable provider_name stored in PtySession.provider_name.
-# These must match whatever name the spawn route writes into the session
-# (from cli_registry.json "name" field).
 _SLUG_TO_PROVIDER_NAME: Dict[str, str] = {
+    "claude":       "Claude Code",
     "claude-code":  "Claude Code",
+    "gemini":       "Gemini CLI",
     "gemini-cli":   "Gemini CLI",
+    "codex":        "Codex CLI",
     "codex-cli":    "Codex CLI",
+    "copilot":      "Copilot CLI",
     "copilot-cli":  "GitHub Copilot CLI",
+    "cline":        "Cline CLI",
 }
 
 
@@ -77,63 +81,59 @@ def _strip_control(text: str) -> str:
     return _CTRL_RE.sub("", text)
 
 
+def quote_for_shell(value: str, shell: Optional[str] = None) -> str:
+    """Quote a value safely for PowerShell (Windows) or POSIX shells (bash/zsh)."""
+    clean = _strip_control(str(value)).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    target = (shell or ("powershell" if sys.platform == "win32" else "posix")).lower()
+    if "powershell" in target or "pwsh" in target:
+        return "'" + clean.replace("'", "''") + "'"
+    return shlex.quote(clean)
+
+
 def build_command(
     slug: str,
     verb: str,
     prompt: Optional[str] = None,
     model: Optional[str] = None,
     mode: Optional[str] = None,
+    shell: Optional[str] = None,
 ) -> str:
     """Fill a cli_commands.json template and return the ready-to-run string.
 
-    All interpolated values are shell-quoted (MU-8).  The *mode* argument is
-    used only when verb=="run" to append the appropriate auto/yolo flag.
-
-    Args:
-        slug:   CLI slug, e.g. "claude-code".
-        verb:   Command verb: "run", "model", "auto", "yolo", "usage",
-                "login", "stop", "resume".
-        prompt: Task prompt (for "run" verb).
-        model:  Model id (for "model" verb or appended to "run").
-        mode:   "auto" | "yolo" | "interactive" (only for "run").
-
-    Returns:
-        The concrete shell command string, ready to be written to a PTY.
+    All interpolated values are shell-quoted for the target OS shell (MU-8).
     """
-    template = _verb_template(slug, verb)
+    effective_verb = "interactive" if (verb == "run" and mode == "interactive") else verb
+    template = _verb_template(slug, effective_verb)
+    if not template and effective_verb == "interactive":
+        template = _verb_template(slug, "run")
     if not template:
         return ""
 
-    # Substitute {prompt} — shell-quoted, control bytes stripped.
     if prompt is not None:
-        safe_prompt = shlex.quote(_strip_control(str(prompt)))
+        safe_prompt = quote_for_shell(prompt, shell=shell)
         template = template.replace("{prompt}", safe_prompt)
+    else:
+        template = template.replace("{prompt}", "").strip()
 
-    # Substitute {model} — shell-quoted.
     if model is not None:
-        safe_model = shlex.quote(_strip_control(str(model)))
+        safe_model = quote_for_shell(model, shell=shell)
         template = template.replace("{model}", safe_model)
 
-    # Derive {bin} from registry for the _default fallback.
     commands = load_cli_commands()
     entry = commands.get(slug) or commands.get("_default") or {}
-    # bin is the first word of the run template as a best-effort; real callers
-    # should not rely on _default for known slugs.
     run_tpl = entry.get("run", "")
-    bin_name = shlex.quote(run_tpl.split()[0]) if run_tpl else slug
+    bin_name = quote_for_shell(run_tpl.split()[0], shell=shell) if run_tpl else slug
     template = template.replace("{bin}", bin_name)
 
-    # For the "run" verb, append mode flags if requested.
     if verb == "run" and mode and mode != "interactive":
-        mode_flag = _verb_template(slug, mode)  # e.g. _verb_template("claude-code","auto")
+        mode_flag = _verb_template(slug, mode)
         if mode_flag:
             template = f"{template} {mode_flag}"
 
-    # For the "run" verb, append model flag if provided.
-    if verb == "run" and model is not None:
+    if verb == "run" and model is not None and model.strip():
         model_flag = _verb_template(slug, "model")
         if model_flag:
-            safe_model = shlex.quote(_strip_control(str(model)))
+            safe_model = quote_for_shell(model.strip(), shell=shell)
             model_flag = model_flag.replace("{model}", safe_model)
             template = f"{template} {model_flag}"
 
@@ -163,6 +163,37 @@ DESTRUCTIVE_DENY: List[re.Pattern[str]] = [
     re.compile(r"\bsudo\b", re.IGNORECASE),                           # sudo escalation
     re.compile(r"\bchmod\s+777\b", re.IGNORECASE),                    # chmod 777
 ]
+
+
+_WRITE_TARGET_RE = re.compile(
+    r"(?:edit|modify|write|overwrite|delete|remove|update)\s+`?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]{1,8})`?",
+    re.IGNORECASE,
+)
+
+
+def check_ownership_scope(
+    prompt: str,
+    owns_files: Optional[List[str]],
+    reads_files: Optional[List[str]] = None,
+) -> List[str]:
+    """Return file paths targeted for mutation in *prompt* that lie outside *owns_files* (MU-5)."""
+    if not owns_files:
+        return []
+    allowed = {p.replace("\\", "/").lstrip("./").lower() for p in owns_files if p}
+    read_only = {p.replace("\\", "/").lstrip("./").lower() for p in (reads_files or []) if p}
+    violations: List[str] = []
+    for match in _WRITE_TARGET_RE.finditer(prompt or ""):
+        candidate = match.group(1).replace("\\", "/").lstrip("./")
+        low = candidate.lower()
+        # Allow exact match, basename match, or directory prefix match
+        in_scope = any(
+            low == a or low.startswith(a.rstrip("/") + "/") or Path(low).name == a
+            for a in allowed
+        )
+        if not in_scope and (low in read_only or "/" in candidate):
+            if candidate not in violations:
+                violations.append(candidate)
+    return violations
 
 
 def check_safe(command: str) -> None:
@@ -227,6 +258,17 @@ def run_task(
         Dict with keys: status, command, agent.
         status is one of: "dispatched", "no_runtime", "blocked", "error".
     """
+    if owns_files:
+        violations = check_ownership_scope(prompt, owns_files)
+        if violations:
+            return {
+                "status": "blocked",
+                "command": "",
+                "agent": slug,
+                "error": f"Prompt targets files outside owns_files scope: {', '.join(violations)}",
+                "owns_files": owns_files,
+            }
+
     try:
         command = build_command(slug, "run", prompt=prompt, model=model, mode=mode)
     except Exception as exc:

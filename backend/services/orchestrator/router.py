@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -17,6 +19,10 @@ from ..providers.base import (
     ProviderHealthStatus,
 )
 from ..providers.registry import ProviderRegistry, get_provider_registry
+from ..providers.cli_llm import ProviderLimitError
+from ..providers import accounts
+from . import switching
+from .capacity import observe_worker_capacity, record_limit
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +31,7 @@ _rr_index: Dict[int, int] = {}
 
 # In-memory cache for provider health statuses (A-MED-01)
 _provider_health_cache: Dict[str, ProviderHealthStatus] = {}
+_response_times: Dict[str, float] = {}
 
 
 @dataclass
@@ -79,14 +86,13 @@ class ProviderRouter:
         enabled = [
             c
             for c in configs
-            if c.enabled and (c.api_key or (c.extra or {}).get("oauth"))
+            if c.enabled
+            and (
+                c.api_key
+                or (c.extra or {}).get("oauth")
+                or (c.extra or {}).get("cli_subscription")
+            )
         ]
-        if preferred_provider_id:
-            preferred = [c for c in enabled if c.provider_id == preferred_provider_id]
-            if preferred:
-                rest = [c for c in enabled if c.provider_id != preferred_provider_id]
-                enabled = preferred + rest
-
         strategy = (routing_strategy or "auto").lower().replace("-", "_")
         
         # Filter out exhausted configs
@@ -97,11 +103,11 @@ class ProviderRouter:
 
         available = [
             c for c in valid_configs
-            if _provider_health_cache.get(c.provider_id) != ProviderHealthStatus.UNAVAILABLE
+            if _provider_health_cache.get(c.provider_id) not in (ProviderHealthStatus.UNAVAILABLE, ProviderHealthStatus.DEGRADED)
         ]
         unavailable = [
             c for c in valid_configs
-            if _provider_health_cache.get(c.provider_id) == ProviderHealthStatus.UNAVAILABLE
+            if _provider_health_cache.get(c.provider_id) in (ProviderHealthStatus.UNAVAILABLE, ProviderHealthStatus.DEGRADED)
         ]
 
         is_warn = lambda c: 1 if (c.extra or {}).get("quota_status") == "warn" else 0
@@ -110,7 +116,7 @@ class ProviderRouter:
             ordered_available = sorted(available, key=lambda c: (is_warn(c), c.cost_per_1k_tokens, c.priority))
         elif strategy in ("fastest", "fast"):
             latencies = {
-                c.provider_id: float((c.extra or {}).get("latency_ms", c.priority * 100))
+                c.provider_id: _response_times.get(c.provider_id, float(c.priority * 300))
                 for c in available
             }
             ordered_available = sorted(available, key=lambda c: (is_warn(c), latencies.get(c.provider_id, 9999), c.priority))
@@ -127,7 +133,12 @@ class ProviderRouter:
         else:
             ordered_available = sorted(available, key=lambda c: (is_warn(c), c.priority))
 
-        return ordered_available + sorted(unavailable, key=lambda c: (is_warn(c), c.priority))
+        ordered = ordered_available + sorted(unavailable, key=lambda c: (is_warn(c), c.priority))
+        for index, candidate in enumerate(ordered):
+            if candidate.provider_id == preferred_provider_id:
+                ordered.insert(0, ordered.pop(index))
+                break
+        return ordered
 
     async def complete_with_fallback(
         self,
@@ -140,6 +151,12 @@ class ProviderRouter:
         user_id: int = 0,
         preferred_provider_id: Optional[str] = None,
         db: Optional[Any] = None,
+        quick: bool = False,
+        session_id: Optional[int] = None,
+        deadline=None,
+        effort: Optional[str] = None,
+        on_answer_delta: Callable[[str], None] | None = None,
+        on_activity: Callable[[str], None] | None = None,
     ) -> Tuple[CompletionResult, RoutingDecision]:
         ordered = self.order_configs(
             configs,
@@ -148,11 +165,25 @@ class ProviderRouter:
             preferred_provider_id=preferred_provider_id,
         )
 
+        # Only an explicit choice (or no remaining active CLI) should block
+        # an otherwise healthy automatic route on an account decision.
+        if db and session_id and on_activity:
+            for config in configs:
+                if (config.enabled and config.extra.get("profile_limited")
+                        and (config.provider_id == preferred_provider_id or not ordered)):
+                    ordered.insert(0, config)
+                    break
         if not ordered:
             # Check if there were enabled configs that got filtered out due to quota limits
             enabled_configs = [
-                c for c in configs
-                if c.enabled and (c.api_key or (c.extra or {}).get("oauth"))
+                c
+                for c in configs
+                if c.enabled
+                and (
+                    c.api_key
+                    or (c.extra or {}).get("oauth")
+                    or (c.extra or {}).get("cli_subscription")
+                )
             ]
             if enabled_configs:
                 from backend.utils.exceptions import QuotaExceededError
@@ -168,18 +199,49 @@ class ProviderRouter:
             if not impl or not impl.is_configured(cfg):
                 continue
 
-            for attempt in range(1, self.max_retries + 1):
+            max_attempts = 1 if quick else self.max_retries
+            slug = cfg.provider_id.removesuffix("-cli")
+            choice = None
+            if cfg.extra.get("profile_limited"):
+                choice = await switching.ask_chat(db, user_id, slug, session_id, on_activity, deadline,
+                                                  accounts.profile_for(slug), quick)
+                if choice is False:
+                    raise RuntimeError("Switch declined. No other account was used.")
+                if not choice:
+                    last_error = RuntimeError("The selected account has no remaining quota.")
+                    continue
+            attempt = 0
+            while attempt < max_attempts:
+                attempt += 1
                 try:
-                    result = await impl.complete(
+                    started = time.monotonic()
+                    if on_activity:
+                        on_activity(f"Contacting {cfg.display_name}")
+                    completion = impl.complete(
                         cfg,
                         CompletionRequest(
                             messages=messages,
-                            model=model or cfg.default_model,
+                            model=(
+                                model if preferred_provider_id in (None, cfg.provider_id)
+                                and model not in (cfg.provider_id, "auto", "default")
+                                else None
+                            ) or cfg.default_model,
                             temperature=temperature,
                             max_tokens=max_tokens,
+                            metadata={"quick": quick, "effort": (
+                                effort if preferred_provider_id in (None, cfg.provider_id)
+                                and cfg.extra.get("cli_subscription") else None
+                            ), "on_activity": on_activity, "on_answer_delta": on_answer_delta if quick else None},
                         ),
                     )
+                    quick_timeout = 28 if len(ordered) == 1 else 17
+                    with accounts.for_request(slug, choice):
+                        result = await asyncio.wait_for(completion, timeout=quick_timeout) if quick else await completion
+                    elapsed = (time.monotonic() - started) * 1000
+                    old_time = _response_times.get(cfg.provider_id, elapsed)
+                    _response_times[cfg.provider_id] = old_time * 0.7 + elapsed * 0.3
                     _provider_health_cache[cfg.provider_id] = ProviderHealthStatus.HEALTHY
+                    observe_worker_capacity(cfg.provider_id.removesuffix("-cli"), result.raw)
                     
                     if db and user_id:
                         provider_db_id = cfg.extra.get("provider_db_id")
@@ -203,19 +265,52 @@ class ProviderRouter:
                         fallbacks_used=fallbacks,
                         routing_strategy=routing_strategy,
                     )
+                except ProviderLimitError as exc:
+                    last_error = exc
+                    if db is not None and user_id and cfg.extra.get("cli_subscription"):
+                        profile = getattr(exc, "profile", None) or (choice or {}).get("profile") or accounts.profile_for(slug)
+                        await record_limit(db, user_id, slug, exc.reset_at, profile)
+                        await db.commit()
+                        if not choice:
+                            choice = await switching.ask_chat(db, user_id, slug, session_id, on_activity, deadline, profile, quick)
+                            if choice is False:
+                                raise RuntimeError("Switch declined. No other account was used.")
+                            if choice:
+                                max_attempts = attempt + 1
+                                continue
+                    break
                 except Exception as e:
                     last_error = e
+                    err_low = str(e).lower()
+                    non_retryable = any(
+                        tok in err_low
+                        for tok in (
+                            "credit balance",
+                            "not logged in",
+                            "not signed in",
+                            "authentication required",
+                            "timed out",
+                            "ineligibletier",
+                            "unsupported_client",
+                            "deprecated",
+                            "model_not_found",
+                            "not available on your current plan",
+                            "executable not found",
+                            "401",
+                            "403",
+                        )
+                    )
                     logger.warning(
-                        "Provider %s attempt %s failed: %s",
+                        "Provider %s attempt %s failed%s: %s",
                         cfg.provider_id,
                         attempt,
+                        " (non-retryable, failing over immediately)" if non_retryable else "",
                         e,
-                        exc_info=True,
                     )
-                    if attempt < self.max_retries:
-                        await asyncio.sleep(self.retry_base_delay * attempt)
-                    else:
+                    if non_retryable or attempt >= max_attempts:
                         _provider_health_cache[cfg.provider_id] = ProviderHealthStatus.UNAVAILABLE
+                        break
+                    await asyncio.sleep(self.retry_base_delay * attempt)
 
             fallbacks.append(cfg.provider_id)
 

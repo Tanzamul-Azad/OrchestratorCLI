@@ -139,12 +139,14 @@ class Settings(BaseSettings):
     
     # Orchestrator LLM providers (optional env fallbacks; prefer Settings UI + DB credentials)
     grok_api_key: Optional[str] = None
+    xai_api_key: Optional[str] = None
     grok_base_url: Optional[str] = None
     deepseek_api_key: Optional[str] = None
     gemini_api_key: Optional[str] = None
+    google_api_key: Optional[str] = None
     default_orchestrator_model: Optional[str] = None
     orchestrator_provider_priority: Annotated[List[str], NoDecode] = [
-        "grok", "gemini-api", "deepseek-api"
+        "claude-cli", "gemini-cli", "codex-cli", "grok", "gemini-api", "deepseek-api"
     ]
     
     # Orchestrator runtime
@@ -193,6 +195,11 @@ class Settings(BaseSettings):
         legacy_db = self.database_path.parent / "bob.db"
         if legacy_db.is_file() and not self.database_path.is_file():
             self.database_path = legacy_db.resolve()
+        # Map common env aliases so XAI_API_KEY / GOOGLE_API_KEY work automatically.
+        if not self.grok_api_key and self.xai_api_key:
+            object.__setattr__(self, "grok_api_key", self.xai_api_key)
+        if not self.gemini_api_key and self.google_api_key:
+            object.__setattr__(self, "gemini_api_key", self.google_api_key)
         # Note: ENCRYPTION_KEY is generated automatically by the desktop
         # shell (backend-manager.ts) on first launch — no manual setup required.
         self._create_directories()

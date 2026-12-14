@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
@@ -62,7 +62,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     # Initialize schema/migrations then open connection (CRIT-002)
     try:
         init_database(str(settings.database_path.resolve()), force=False)
-        await get_db_connection()
+        from backend.services.providers.accounts import restore
+        await restore(await get_db_connection())
         logger.info("Database initialized and connection established")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
@@ -81,9 +82,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     import asyncio as _asyncio
     pty_manager.bind_loop(_asyncio.get_running_loop())
 
+    from backend.services.orchestrator.workflow import work_loop
+    worker = _asyncio.create_task(work_loop(settings.database_path.resolve()))
     logger.info("AI Orchestrator Backend started successfully")
 
-    yield
+    try:
+        yield
+    finally:
+        worker.cancel()
+        await _asyncio.gather(worker, return_exceptions=True)
 
     # Shutdown
     logger.info("Shutting down AI Orchestrator Backend...")
@@ -165,7 +172,7 @@ async def general_exception_handler(request: Request, exc: Exception):
 
 # Health check endpoint
 @app.get("/health", response_model=HealthCheckResponse, tags=["health"])
-async def health_check() -> HealthCheckResponse:
+async def health_check(response: Response) -> HealthCheckResponse:
     """
     Health check endpoint.
     Returns the current status of the application and database.
@@ -183,6 +190,10 @@ async def health_check() -> HealthCheckResponse:
     except Exception as e:
         logger.error(f"Health check failed: {e}")
 
+    instance = os.environ.get("ORCHESTRATOR_DESKTOP_INSTANCE")
+    if instance and app_status == "healthy":
+        response.headers["X-Orchestrator-Desktop-Instance"] = instance
+
     return HealthCheckResponse(
         status=app_status,
         database=db_status,
@@ -192,9 +203,9 @@ async def health_check() -> HealthCheckResponse:
 
 
 @app.get(f"{settings.api_prefix}/health", response_model=HealthCheckResponse, tags=["health"])
-async def health_check_api() -> HealthCheckResponse:
+async def health_check_api(response: Response) -> HealthCheckResponse:
     """Same health payload under /api so dev proxies only need one prefix."""
-    return await health_check()
+    return await health_check(response)
 
 
 # Root endpoint

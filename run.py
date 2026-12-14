@@ -98,7 +98,8 @@ class ProcessManager:
         self.skip_install = skip_install
         self.recreate_venv = recreate_venv
         self.clean_install = clean_install
-        self.backend_port = None  # Store the actual port being used
+        self.backend_port = None
+        self.frontend_port = None
         self.output_queue: "queue.Queue[Tuple[str, str]]" = queue.Queue()
         self._output_readers_started = False
         
@@ -581,7 +582,7 @@ class ProcessManager:
     
     def start_backend(
         self,
-        host: str = "0.0.0.0",
+        host: str = "127.0.0.1",
         port: int = 8000,
         reload: bool = True
     ) -> bool:
@@ -693,7 +694,12 @@ class ProcessManager:
     ) -> bool:
         """Start the frontend development server."""
         try:
-            print_info(f"Starting frontend server on port {port}...")
+            available_port = self.find_available_port(start_port=port, max_attempts=10)
+            if available_port is None:
+                print_error(f"No available frontend port starting at {port}")
+                return False
+            self.frontend_port = available_port
+            print_info(f"Starting frontend server on 127.0.0.1:{available_port}...")
             proxy_host = "127.0.0.1" if backend_host in {"0.0.0.0", "::"} else backend_host
             backend_target = f"http://{proxy_host}:{backend_port}"
             print_info(f"Configuring frontend API proxy -> {backend_target}")
@@ -708,7 +714,7 @@ class ProcessManager:
              
             # Start frontend process
             self.frontend_process = subprocess.Popen(
-                [npm_cmd, "run", "dev", "--", "--port", str(port), "--host"],
+                [npm_cmd, "run", "dev", "--", "--port", str(available_port), "--host", "127.0.0.1", "--strictPort"],
                 cwd=self.frontend_dir,
                 env=frontend_env,
                 stdout=subprocess.PIPE,
@@ -727,7 +733,7 @@ class ProcessManager:
                 return False
             
             print_success(f"Frontend server started (PID: {self.frontend_process.pid})")
-            print_info(f"Frontend URL: http://localhost:{port}")
+            print_info(f"Frontend URL: http://127.0.0.1:{available_port}")
             return True
             
         except Exception as e:
@@ -841,8 +847,8 @@ Examples:
     parser.add_argument(
         "--host",
         type=str,
-        default="0.0.0.0",
-        help="Backend host (default: 0.0.0.0)"
+        default="127.0.0.1",
+        help="Backend host (default: 127.0.0.1)"
     )
     
     parser.add_argument(
@@ -1008,10 +1014,10 @@ Examples:
         print_info(f"  - Health: http://{args.host}:{actual_port}/health")
     
     if not args.backend_only:
-        print_success(f"Frontend: http://localhost:{args.frontend_port}")
+        print_success(f"Frontend: http://127.0.0.1:{manager.frontend_port}")
         if manager.backend_port and manager.backend_port != args.port:
             proxy_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
-            print_info(f"  - Backend proxy: http://localhost:{args.frontend_port} -> http://{proxy_host}:{manager.backend_port}")
+            print_info(f"  - Backend proxy: http://127.0.0.1:{manager.frontend_port} -> http://{proxy_host}:{manager.backend_port}")
     
     print()
     
