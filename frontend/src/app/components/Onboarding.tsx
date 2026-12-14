@@ -41,9 +41,15 @@ type CliAuthItem = {
   logged_in: boolean;
   auth_method: string | null;
   auth_detail: string;
+  account: string | null;
+  profile: string;
 };
 
+type SavedProfile = { slug: string; profile: string; label: string };
+
 export type ActiveLoginTerm = {
+  profile?: string;
+  previousAccount?: string;
   slug: string;
   name: string;
   runtimeId: number;
@@ -203,8 +209,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [cliItems, setCliItems] = useState<CliAuthItem[]>([]);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [authError, setAuthError] = useState("");
-  const [excluded, setExcluded] = useState<string[]>([]);
-  const selected = cliItems.filter((item) => item.logged_in && !excluded.includes(item.id)).map((item) => item.id);
+  const [included, setIncluded] = useState<string[]>([]);
+  const [profiles, setProfiles] = useState<SavedProfile[]>([]);
+  const [changingProfile, setChangingProfile] = useState(false);
+  const selected = cliItems.filter((item) => item.logged_in && included.includes(item.id)).map((item) => item.id);
   const authRequest = useRef(0);
   const folderRequest = useRef(0);
   const [validatingFolder, setValidatingFolder] = useState(false);
@@ -234,7 +242,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     : "auto";
   const [saving, setSaving] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
-  const accountSetupBusy = Boolean(installingSlug || startingLogin || loginTerm);
+  const accountSetupBusy = Boolean(installingSlug || startingLogin || loginTerm || changingProfile);
 
   useEffect(() => {
     try {
@@ -272,12 +280,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     setLoadingAuth(true);
     setAuthError("");
     try {
-      const res = await apiFetch("/onboarding/cli-auth-status" + (fresh ? "?fresh=true" : ""), { timeoutMs: 35_000 });
+      const res = await apiFetch("/onboarding/cli-auth-status" + (fresh ? "?fresh=true" : ""), { timeoutMs: 50_000 });
       if (!res.ok) throw new Error("Account checks unavailable");
-      const data = (await res.json()) as { clis?: CliAuthItem[] };
+      const data = (await res.json()) as { clis?: CliAuthItem[]; profiles?: SavedProfile[] };
       const list = (data.clis ?? []).filter((item) => ["claude", "gemini", "codex"].includes(item.id));
       if (request === authRequest.current) {
         setCliItems(list);
+        setProfiles(data.profiles ?? []);
         setInstallError("");
       }
       return list;
@@ -346,7 +355,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   };
 
   const toggleSelect = (id: string) => {
-    setExcluded((prev) =>
+    setIncluded((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
   };
@@ -375,7 +384,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       const detected = (await fetchCliAuthStatus(true)).find((account) => account.id === item.id && account.installed);
       if (completed && detected && !failure) {
         if (!detected.logged_in) await handleStartLogin(detected);
-        else toast.success("Connected. Choose your project folder to continue.");
+        else toast.success("Signed in on this PC. Select the account to use it in this project.");
       } else {
         setInstallError(failure || "The CLI could not be verified. Click Refresh or try installing again.");
       }
@@ -387,12 +396,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const handleStartLogin = async (item: CliAuthItem) => {
+  const handleStartLogin = async (item: CliAuthItem, profile?: string, switchGoogle = false) => {
     if (startingLogin || activeLogin.current) return;
     setInstallError("");
     setStartingLogin(item.id);
     try {
-      const res = await apiFetch(`/onboarding/cli-login/${item.id}`, {
+      const res = await apiFetch("/onboarding/cli-login/" + item.id +
+        (profile ? "?profile=" + encodeURIComponent(profile) : ""), {
         method: "POST",
         timeoutMs: 20_000,
       });
@@ -403,6 +413,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       const data = await res.json();
       const session = {
         slug: item.id,
+        profile,
+        previousAccount: switchGoogle ? item.account || "" : undefined,
         name: data.name || item.name,
         runtimeId: data.runtime_id,
         wsUrl: data.ws_url,
@@ -415,6 +427,41 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       toast.error(`Sign-in error: ${err}`);
     } finally {
       setStartingLogin(null);
+    }
+  };
+
+  const chooseProfile = async (item: CliAuthItem, choice: string) => {
+    if (!choice || accountSetupBusy) return;
+    setChangingProfile(true);
+    try {
+      let profile = choice;
+      if (choice === "new") {
+        const label = "Account " + (profiles.filter((p) => p.slug === item.id).length + 1);
+        const res = await apiFetch("/onboarding/accounts/" + item.id, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label }),
+        });
+        if (!res.ok) throw new Error(await parseApiError(res));
+        profile = (await res.json()).profile;
+        setProfiles((saved) => [...saved, { slug: item.id, profile, label }]);
+      } else {
+        const path = "/onboarding/accounts/" + item.id + "/" + encodeURIComponent(profile) + "/verify";
+        const res = await apiFetch(path, { method: "POST", timeoutMs: 25_000 });
+        if (!res.ok) throw new Error(await parseApiError(res));
+        if ((await res.json()).account) {
+          const activation = await apiFetch(path + "?activate=true", { method: "POST", timeoutMs: 25_000 });
+          if (!activation.ok) throw new Error(await parseApiError(activation));
+          await fetchCliAuthStatus(true);
+          setIncluded((ids) => ids.includes(item.id) ? ids : [...ids, item.id]);
+          return;
+        }
+      }
+      await handleStartLogin(item, profile);
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setChangingProfile(false);
     }
   };
 
@@ -433,18 +480,30 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     pendingCheck.current = check;
     if (manual) setCheckingLogin(true);
     try {
-      const res = await apiFetch(`/onboarding/cli-auth-status?provider=${session.slug}&fresh=true`, { timeoutMs: 26_000 });
+      if (session.previousAccount === "" && !manual) return;
+      if (session.profile) {
+        const verification = await apiFetch("/onboarding/accounts/" + session.slug + "/" +
+          encodeURIComponent(session.profile) + "/verify?activate=true", { method: "POST", timeoutMs: 25_000 });
+        if (!verification.ok) {
+          if (manual) setLoginFeedback(await parseApiError(verification));
+          return;
+        }
+      }
+      const res = await apiFetch(`/onboarding/cli-auth-status?provider=${session.slug}&fresh=true`, { timeoutMs: 45_000 });
       if (!res.ok) throw new Error("Account check unavailable");
       const data = (await res.json()) as { clis: CliAuthItem[] };
       const account = data.clis[0];
       if (activeLogin.current?.runtimeId !== session.runtimeId) return;
-      if (account?.logged_in) {
+      const googleDidNotChange = Boolean(session.previousAccount && session.previousAccount === account?.account);
+      if (account?.logged_in && !googleDidNotChange) {
         setCliItems((items) => items.map((item) => item.id === session.slug ? { ...item, ...account } : item));
-        setExcluded((ids) => ids.filter((id) => id !== session.slug));
+        setIncluded((ids) => ids.includes(session.slug) ? ids : [...ids, session.slug]);
         closeLogin(session);
         toast.success(`${ACCOUNT_NAMES[session.slug]} connected.`);
       } else if (manual) {
-        setLoginFeedback("Finish in your browser. If the page closed or expired, choose Restart sign-in.");
+        setLoginFeedback(googleDidNotChange
+          ? "Antigravity still reports the previous Google account. Choose a different account in your browser."
+          : "Finish in your browser. If the page closed or expired, choose Restart sign-in.");
       }
     } catch {
       if (manual && activeLogin.current?.runtimeId === session.runtimeId) {
@@ -725,7 +784,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                     Start with one account
                   </h2>
                   <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
-                    Choose an account you already use. Finish signing in through your browser, then come back here. You can add others later.
+                    Choose which accounts to use in this project. Accounts already signed in on this PC are listed below.
                   </p>
                 </div>
                 <button
@@ -780,7 +839,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 </span>
                               </div>
                               <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                                {item.logged_in ? "Ready to use in this project" : item.installed ? "Ready for browser sign-in" : item.id === "gemini" ? "Requires the Google installer" : "Installs the local helper, then opens sign-in"}
+                                {item.logged_in ? (item.account || "Already signed in on this PC · email unavailable") : item.installed ? "Ready for browser sign-in" : item.id === "gemini" ? "Requires the Google installer" : "Installs the local helper, then opens sign-in"}
                               </div>
                             </div>
                           </label>
@@ -815,8 +874,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                               <div className="flex flex-wrap items-center gap-2">
                               <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[10.5px] text-emerald-700 dark:text-emerald-300">
                                 <CheckCircle2 className="h-3 w-3" />
-                                Connected
+                                Signed in on this PC
                               </span>
+                              {item.id === "gemini" && (
+                                <button type="button" disabled={accountSetupBusy} className="text-xs underline disabled:opacity-50"
+                                  onClick={() => void handleStartLogin(item, undefined, true)}>Switch Google account</button>
+                              )}
                               </div>
                             ) : (
                               <button
@@ -832,6 +895,16 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 )}
                                 {isSigningIn || startingLogin === item.id ? "Signing in…" : `Sign in with ${ACCOUNT_NAMES[item.id]}`}
                               </button>
+                            )}
+                            {item.installed && item.id !== "gemini" && (
+                              <select aria-label={"Switch " + ACCOUNT_NAMES[item.id] + " account"} value=""
+                                disabled={accountSetupBusy || loadingAuth} onChange={(event) => void chooseProfile(item, event.target.value)}
+                                className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+                                <option value="">Switch account</option>
+                                {profiles.filter((p) => p.slug === item.id && p.profile !== item.profile).map((p) =>
+                                  <option value={p.profile} key={p.profile}>{p.label}</option>)}
+                                <option value="new">Sign in with another account</option>
+                              </select>
                             )}
                           </div>
                         </div>
@@ -852,7 +925,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                               if (activeLogin.current !== loginTerm) return;
                               setStartingLogin(item.id);
                               await closeLogin(loginTerm);
-                              await handleStartLogin(item);
+                              await handleStartLogin(item, loginTerm.profile, loginTerm.previousAccount !== undefined);
                             }}
                             verification={loginFeedback}
                             checking={checkingLogin}
@@ -931,7 +1004,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 Review and open workspace
               </h2>
               <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
-                Leave Automatic selected to start. Try Plan only in chat before allowing edits. Selected providers may receive your instructions and project files.
+                Leave Automatic selected to start. Choose Ask project to explore files without edits. Open What's inside at the top for examples. Selected providers may receive your instructions and project files.
               </p>
               {!selected.length && !Object.values(apiKeys).some((key) => key.trim()) && (
                 <p className="mt-3 text-sm text-amber-700 dark:text-amber-200">

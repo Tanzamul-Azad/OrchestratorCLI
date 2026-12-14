@@ -1,6 +1,6 @@
 # AI Orchestrator Desktop
 
-Native desktop shell for [OrchestratorCLI](../README.md) using Electron and electron-builder. It loads the existing React UI, starts the FastAPI backend locally, and removes browser chrome so it feels like a downloaded app rather than a browser tab.
+Native desktop shell for [Orchestrator](../README.md) using Electron and electron-builder. It loads the existing React UI, starts the FastAPI backend locally, and removes browser chrome so it feels like a downloaded app rather than a browser tab.
 
 ## Stack
 

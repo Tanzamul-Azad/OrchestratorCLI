@@ -23,6 +23,7 @@ const subscribe = (
 };
 
 contextBridge.exposeInMainWorld("electronAPI", {
+  isMicrosoftStore: Boolean(process.windowsStore),
   /** Auto-update: called when a new version is found */
   onUpdateAvailable: (cb: (info: { version: string }) => void) =>
     subscribe("update-available", (info) => cb(info as { version: string })),
@@ -53,9 +54,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   appVersion: (() => {
     try {
       const v = ipcRenderer.sendSync("app-version") as string;
-      return typeof v === "string" && v ? v : "0.9.2-beta.13";
+      return typeof v === "string" && v ? v : "0.9.2-beta.14";
     } catch {
-      return "0.9.2-beta.13";
+      return "0.9.2-beta.14";
     }
   })(),
 });

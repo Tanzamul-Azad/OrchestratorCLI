@@ -1,9 +1,37 @@
 {
-  "_comment": "Central orchestrator AI credentials + fallback order (CK-1). API keys are NEVER stored here in plaintext for production — set them via env vars referenced by 'api_key_env' or via Settings (encrypted at rest). This file defines WHICH services the central AI may use and in WHAT fallback order. The orchestrator's ProviderRouter consumes 'fallback_order'.",
-  "version": "1.0.0",
-  "fallback_order": ["grok", "gemini-api", "deepseek-api"],
+  "_comment": "Use signed-in CLIs first. Configure optional cloud API keys through Settings or environment variables. Never store secrets here.",
+  "version": "1.1.0",
+  "fallback_order": [
+    "claude-cli",
+    "gemini-cli",
+    "codex-cli",
+    "grok",
+    "gemini-api",
+    "deepseek-api"
+  ],
   "allow_cross_provider_fallback": true,
   "providers": {
+    "claude-cli": {
+      "display_name": "Claude Code",
+      "auth_type": "subscription_cli",
+      "binary": "claude",
+      "default_model": "claude-sonnet-4-6",
+      "enabled": true
+    },
+    "gemini-cli": {
+      "display_name": "Google CLI",
+      "auth_type": "subscription_cli",
+      "binary": "gemini",
+      "default_model": "gemini-2.5-pro",
+      "enabled": true
+    },
+    "codex-cli": {
+      "display_name": "Codex CLI",
+      "auth_type": "subscription_cli",
+      "binary": "codex",
+      "default_model": "gpt-5.4",
+      "enabled": true
+    },
     "grok": {
       "display_name": "xAI Grok",
       "api_key_env": "GROK_API_KEY",
@@ -14,7 +42,7 @@
     "gemini-api": {
       "display_name": "Google Gemini API",
       "api_key_env": "GEMINI_API_KEY",
-      "default_model": "gemini-2.0-flash",
+      "default_model": "gemini-2.5-pro",
       "base_url": "https://generativelanguage.googleapis.com",
       "enabled": true
     },
@@ -22,7 +50,7 @@
       "display_name": "DeepSeek API",
       "api_key_env": "DEEPSEEK_API_KEY",
       "default_model": "deepseek-chat",
-      "base_url": "https://api.deepseek.com",
+      "base_url": "https://api.deepseek.com/v1",
       "enabled": true
     }
   }

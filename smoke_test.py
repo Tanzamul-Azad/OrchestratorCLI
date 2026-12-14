@@ -219,7 +219,7 @@ and verify one by one:
   14. Settings > accent color applies; theme toggle works both ways.
   15. Any dropdown: open with keyboard (ArrowDown), navigate with
       arrows/Home/End, Escape closes and returns focus.
-  16. GitHub + Changelog links in Settings open MdAhbab/OrchestratorCLI
+  16. GitHub + Changelog links in Settings open Tanzamul-Azad/Orchestrator
       in the system browser (never inside the app window).
   17. Voice button: with mic denied it shows an error toast — it must
       NEVER type a canned demo sentence.

@@ -12,7 +12,7 @@ python packaging/fetch_python.py
 npm run dist:beta --prefix desktop
 ```
 
-A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.13/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
+A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.14/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
 
 ## Other packaging targets
 
@@ -99,7 +99,7 @@ account. Verify a signed update from the previous version preserves the workspac
 
 ## Auto-update
 
-`desktop/src/updater.ts` checks GitHub Releases (`Tanzamul-Azad/OrchestratorCLI`). Use a
+`desktop/src/updater.ts` checks GitHub Releases (`Tanzamul-Azad/Orchestrator`). Use a
 new version and publish the installer, matching update manifest, and blockmaps
 together. Verify the public release feed, each asset URL, and the public download
 page before changing the download links. Keep the macOS `.zip` with the `.dmg`.

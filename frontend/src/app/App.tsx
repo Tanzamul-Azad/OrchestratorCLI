@@ -167,7 +167,8 @@ function Shell() {
     view === "settings",
   );
 
-  const modelChoice = modelSelections[selectedTarget] || "";
+  const modelKey = selectedTarget === "auto" && chatMode === "ask" ? "ask" : selectedTarget;
+  const modelChoice = modelSelections[modelKey] || "";
   const [chosenProvider, chosenModel] = modelChoice.split("|");
   const effortKey = selectedTarget + "|" + modelChoice;
   const selectedEffort = effortSelections[effortKey] || "";
@@ -190,7 +191,7 @@ function Shell() {
   const modelGroups = brains
     .filter((brain) => (
       brain.ready && brain.auth_type === "subscription_cli" && (selectedTarget === "auto" || brain.provider_id === selectedTarget + "-cli")
-    ) || (selectedTarget === "auto" && brain.auth_type === "api_key" && brain.ready))
+    ) || (selectedTarget === "auto" && chatMode !== "ask" && brain.auth_type === "api_key" && brain.ready))
     .map((brain) => ({
       provider: brain.provider_id, label: brain.display_name,
       models: Array.from(new Set(brain.models ?? [])),
@@ -395,7 +396,7 @@ function Shell() {
         ? `@${selectedTarget} ${trimmed}`
         : trimmed;
 
-    if (view === "settings" || view === "processes") setView("split");
+    if (view === "settings") setView("split");
     const ts = new Date().toTimeString().slice(0, 5);
     const userMsg: Msg = { id: `u${Date.now()}`, role: "user", content: v, ts };
     const sessionAtSend = selectedChatRef.current;
@@ -737,11 +738,12 @@ function Shell() {
 
   const handleFocusAgent = useCallback((slug: string) => {
     setHighlightAgentId(slug.toLowerCase());
-    if (view === "chat" || view === "settings") setView("split");
+    if (view !== "split") setView("split");
   }, [view]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[data-guide][open]")) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -975,11 +977,11 @@ function Shell() {
         teamGroups={brains.filter(b => b.ready && b.auth_type === "subscription_cli")
           .map(b => ({provider:b.provider_id,label:b.display_name,models:Array.from(new Set(b.models ?? []))}))}
         modelChoice={modelChoice}
-        onModelChange={(choice) => setModelSelections((previous) => ({ ...previous, [selectedTarget]: choice }))}
+        onModelChange={(choice) => setModelSelections((previous) => ({ ...previous, [modelKey]: choice }))}
         effort={selectedEffort}
         effortOptions={effortOptions}
         onEffortChange={(effort) => setEffortSelections((previous) => ({ ...previous, [effortKey]: effort }))}
-        busyLabel={chatMode === "plan" && selectedTarget === "auto" ? "Planning…" : chatMode === "answer" && selectedTarget === "auto" ? "Answering…" : "Working…"}
+        busyLabel={chatMode === "plan" && selectedTarget === "auto" ? "Planning…" : chatMode === "ask" && selectedTarget === "auto" ? "Answering…" : "Working…"}
         selectedSkills={selectedSkills}
         onSkillsChange={setSelectedSkills}
       />
@@ -1021,6 +1023,14 @@ function Shell() {
             view={view}
             onView={setView}
             activeAgents={activeAgents}
+            canDraft={Boolean(project && !chatInput && !chatLoading && !chatSending)}
+            onDraft={(prompt) => {
+              setSelectedTarget("auto");
+              setChatMode("ask");
+              setChatInput(prompt);
+              setView("chat");
+              requestAnimationFrame(() => chatInputRef.current?.focus());
+            }}
             onOpenPalette={() => setPaletteOpen(true)}
             onToggleSidebar={() => setSidebarOpen((o) => !o)}
           />
@@ -1029,13 +1039,30 @@ function Shell() {
             openMonitor={()=>setView("processes")}/>
           {projectError && <button onClick={() => setReloadProjects(n => n + 1)} className="bg-amber-500/10 py-2 text-xs">Projects unavailable · Retry</button>}
           <div key={project?.id} className="relative min-h-0 flex-1 overflow-hidden">
-            {view === "split" && (
+            {(view === "split" || view === "processes") && (
               <ViewErrorBoundary label="workspace">
                 <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-12 lg:grid-rows-1">
                   <div className="flex min-h-0 flex-col border-b border-zinc-200 dark:border-zinc-800/80 lg:col-span-6 lg:border-b-0 lg:border-r xl:col-span-5">
                     {chatPane}
                   </div>
                   <div className="min-h-0 lg:col-span-6 xl:col-span-7">
+                    {view === "processes" ? (
+                    <Suspense fallback={<ViewFallback />}>
+                      <ProcessesView
+                        ref={processesRef}
+                        clis={agentsWithModels}
+                        parallelism={orchestrator.parallelism}
+                        highlightAgentId={highlightAgentId}
+                        files={ctxFiles}
+                        setFiles={setCtxFiles}
+                        onResyncShared={() => void loadSharedContext()}
+                        activeSessionId={activeSessionId}
+                        onRuntime={handleRuntimeUpdate}
+                        onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
+                        reviewing={reviewing}
+                      />
+                    </Suspense>
+                    ) : (
                     <AgentPanelsPane
                       workingAgents={workingAgents}
                       clis={agentsWithModels}
@@ -1051,6 +1078,7 @@ function Shell() {
                       onResyncShared={() => void loadSharedContext()}
                       onOpenSettings={() => setView("settings")}
                     />
+                    )}
                   </div>
                 </div>
               </ViewErrorBoundary>
@@ -1058,26 +1086,6 @@ function Shell() {
 
             {view === "chat" && (
               <ViewErrorBoundary label="chat">{chatPane}</ViewErrorBoundary>
-            )}
-
-            {view === "processes" && (
-              <ViewErrorBoundary label="monitor">
-                <Suspense fallback={<ViewFallback />}>
-                  <ProcessesView
-                    ref={processesRef}
-                    clis={agentsWithModels}
-                    parallelism={orchestrator.parallelism}
-                    highlightAgentId={highlightAgentId}
-                    files={ctxFiles}
-                    setFiles={setCtxFiles}
-                    onResyncShared={() => void loadSharedContext()}
-                    activeSessionId={activeSessionId}
-                    onRuntime={handleRuntimeUpdate}
-                    onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
-                    reviewing={reviewing}
-                  />
-                </Suspense>
-              </ViewErrorBoundary>
             )}
 
             {view === "settings" && (

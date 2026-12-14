@@ -12,7 +12,7 @@ export type ChatAgentTarget = {
   name: string;
 };
 
-export type ChatMode = "auto" | "answer" | "team" | "plan";
+export type ChatMode = "auto" | "ask" | "team" | "plan";
 
 export type ChatModelGroup = {
   provider: string;
@@ -156,7 +156,7 @@ export function GlobalChatBar({
   const sendDisabled = !value.trim() || disabled || uploading;
   const targetPlaceholder =
     selectedTarget === "auto"
-      ? mode === "plan" ? "What should the plan cover? No files will be changed." : mode === "team" ? "Describe the outcome and how to verify it…" : "Ask a question or describe a task…"
+      ? mode === "ask" ? "Ask about files, code or project structure…" : mode === "plan" ? "What should the plan cover? No files will be changed." : mode === "team" ? "Describe the outcome and how to verify it…" : "Ask a question or describe a task…"
       : selectedTarget === "all"
       ? "Assign the same task to every enabled worker…"
       : `Send directly to @${selectedTarget} with shared session context…`;
@@ -181,14 +181,14 @@ export function GlobalChatBar({
                 className="rounded-md border border-violet-500/25 bg-violet-50 px-2 py-1 text-xs font-medium text-violet-800 dark:bg-violet-950 dark:text-violet-200"
               >
                 <option value="auto">Auto</option>
-                <option value="answer">Quick answer</option>
+                <option value="ask">Ask project</option>
                 <option value="plan">Plan only</option>
                 <option value="team">Team workflow</option>
               </select>
             )}
             {selectedTarget !== "all" && (
               <select
-                aria-label={selectedTarget === "auto" ? "Planner model" : "Worker model"}
+                aria-label={selectedTarget === "auto" ? mode === "ask" ? "Project model" : "Planner model" : "Worker model"}
                 value={modelChoice}
                 onChange={(event) => onModelChange(event.target.value)}
                 className="max-w-[15rem] rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] dark:border-zinc-800 dark:bg-zinc-900"
@@ -228,9 +228,20 @@ export function GlobalChatBar({
             </button>
             {projectId && <ProjectInstructions key={projectId} id={projectId} groups={teamGroups ?? modelGroups} draft={value} mode={mode} target={selectedTarget}/>}
           </div>
-          {selectedTarget==="auto" && mode!=="auto" && <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {mode==="plan"?"Draft a plan without running tools or assigning work.":mode==="team"?"Plan, delegate and check the result. Track each task in Monitor.":"Answer directly without tools or file changes."}
-          </p>}
+          {selectedTarget === "auto" && (
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400">
+              {mode === "auto" ? (projectId ? "Auto can read, edit and run commands in this project." : "Open a project to start.")
+                : mode === "plan" ? "Draft from chat and attachments. No project inspection or edits."
+                : mode === "team" ? "Assign work to agents that can edit files and run commands."
+                : "Read-only. Ask about files in the open project."}
+              {projectId && (mode === "auto" || mode === "ask") && (
+                <button type="button" className="font-medium text-violet-700 underline dark:text-violet-300"
+                  onClick={() => onModeChange(mode === "ask" ? "auto" : "ask")}>
+                  {mode === "ask" ? "Allow edits in Auto" : "Ask without editing"}
+                </button>
+              )}
+            </p>
+          )}
         </div>
 
         {skillsOpen && (

@@ -42,7 +42,11 @@ class CliActivityTests(unittest.IsolatedAsyncioTestCase):
     async def test_fresh_account_check_probes_only_the_selected_provider(self):
         with patch("backend.api.routes.onboarding._probe_single_cli_auth", new_callable=AsyncMock) as probe:
             probe.return_value = {"id": "codex", "installed": True, "logged_in": True}
-            result = await get_cli_auth_status(provider="codex", fresh=True, _user_id=1)
+            from unittest.mock import MagicMock
+            db = MagicMock()
+            cursor = db.execute.return_value.__aenter__.return_value
+            cursor.fetchall.return_value = []
+            result = await get_cli_auth_status(provider="codex", fresh=True, db=db, _user_id=1)
         self.assertEqual(result["ready_count"], 1)
         self.assertEqual(result["total"], 1)
         self.assertEqual(probe.await_args.args[0]["id"], "codex")

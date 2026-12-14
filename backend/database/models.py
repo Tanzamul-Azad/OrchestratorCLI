@@ -666,7 +666,7 @@ class ChatRequest(BaseModel):
     model_name: Optional[str] = None
     effort: Optional[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]] = None
     planner_provider: Optional[str] = None
-    mode: Literal["auto", "answer", "team", "plan"] = "auto"
+    mode: Literal["auto", "answer", "ask", "team", "plan"] = "auto"
     stream: bool = True
     context_files: Optional[List[str]] = None
     worker_models: Optional[Dict[str, str]] = None

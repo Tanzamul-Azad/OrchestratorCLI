@@ -280,6 +280,49 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(snapshot(self.root,p.name))
         self.assertIsNone(snapshot(self.root,"second.txt"))
 
+    async def test_ask_uses_session_root_and_cli_read_only_even_for_an_edit(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.providers.cli_llm import CODEX_CLI_PROVIDER as cli
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root), "Change the scholarship text")
+        ctx.append_history("user", ctx.user_message)
+        events = []
+        ctx.on_activity = events.append
+        with (patch.object(cli, "resolve_binary", return_value="codex"),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(cli, "_complete_prompt", return_value=CompletionResult(
+                  "See achievements.txt", "demo", "codex-cli", tokens_used=43)) as run):
+            for mode in ["ask", "answer", "plan"]:
+                result = await engine.run(self.db, 1, ctx, preferred_provider_key="codex-cli", mode=mode)
+                self.assertEqual(result.content, "See achievements.txt")
+                self.assertFalse(result.divisions)
+                self.assertEqual(result.metadata["mode"], mode)
+                self.assertEqual(result.tokens_used, 43)
+                args, opts = run.await_args
+                if mode == "ask":
+                    self.assertIn("Cite relative paths", args[0])
+                    self.assertEqual(args[2], str(self.root))
+                    self.assertTrue(opts["worker"] and opts["read_only"] and opts["local_tools"])
+                    self.assertIn("Opening the project in read-only mode", events)
+                else:
+                    self.assertFalse(opts["worker"])
+                    self.assertNotEqual(args[2], str(self.root))
+            self.assertEqual(run.await_count, 3)
+            ctx.workspace_path = str(self.root / "missing")
+            result = await engine.run(self.db, 1, ctx, mode="ask")
+            self.assertIn("Open an available project", result.content)
+            self.assertEqual(run.await_count, 3)
+
+    async def test_ask_does_not_send_project_questions_to_api_only_models(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root), "Find the scholarship section")
+        with (patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback") as complete):
+            result = await engine.run(self.db, 1, ctx, mode="ask", preferred_provider_key="some-api")
+            self.assertIn("connected CLI", result.content)
+            complete.assert_not_called()
+
     async def test_auto_dispatch_without_planner_calls(self):
         from backend.services.orchestrator.core import OrchestratorEngine
         from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
@@ -299,6 +342,12 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
                 plan = await engine.run(self.db, 1, ctx, preferred_provider_key="codex-cli")
                 self.assertEqual(plan.to_metadata_dict()["auto_decision"]["strategy"], strategy)
                 self.assertEqual(len(plan.divisions), count)
+            ctx.user_message = "Portfolio er current obostha check kore bolo?"
+            plan = await engine.run(self.db, 1, ctx)
+            self.assertEqual(plan.model, "local-dispatch")
+            self.assertEqual(len(plan.divisions), 1)
+            self.assertTrue(plan.divisions[0].read_only)
+            self.assertIn("cite their relative paths", plan.divisions[0].task)
             complete.assert_not_called()
 
     async def test_single_read_no_planner_and_unchanged_team_contract(self):

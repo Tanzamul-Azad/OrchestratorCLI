@@ -418,6 +418,8 @@ async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -
         "version": None,
         "logged_in": False,
         "auth_method": None,
+        "account": None,
+        "profile": accounts.profile_for(cli_id),
         "auth_detail": "Not installed" if exe is None else "Sign in required",
     }
 
@@ -442,6 +444,8 @@ async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -
         )
         result["logged_in"] = health.status == ProviderHealthStatus.HEALTHY
         result["auth_method"] = "account" if result["logged_in"] else None
+        if result["logged_in"]:
+            result["account"] = await accounts.verify(cli_id, result["profile"])
         result["auth_detail"] = health.message or "Account check unavailable."
         return result
 
@@ -458,6 +462,7 @@ async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -
 async def get_cli_auth_status(
     provider: Optional[str] = None,
     fresh: bool = False,
+    db=Depends(get_db),
     _user_id: int = Depends(get_current_user_id),
 ) -> Dict[str, Any]:
     """Detect installation and real OAuth login state for subscription CLIs."""
@@ -466,7 +471,10 @@ async def get_cli_auth_status(
         raise HTTPException(status_code=404, detail="Unknown provider.")
     items = await asyncio.gather(*(_probe_single_cli_auth(spec, fresh=fresh) for spec in specs))
     ready_count = sum(1 for item in items if item["installed"] and item["logged_in"])
+    async with db.execute("SELECT slug, profile, label FROM cli_profiles ORDER BY rowid") as cursor:
+        profiles = [dict(row) for row in await cursor.fetchall()]
     return {
+        "profiles": profiles,
         "clis": list(items),
         "ready_count": ready_count,
         "total": len(items),

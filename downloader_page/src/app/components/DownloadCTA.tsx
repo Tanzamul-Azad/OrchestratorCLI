@@ -2,9 +2,9 @@ import { motion } from "motion/react";
 import { Download, Apple, Terminal, ShieldAlert } from "lucide-react";
 
 // ─── Release config ──────────────────────────────────────────────────────────
-const RELEASE_VERSION = "0.9.1";
+const RELEASE_VERSION = "0.9.2-beta.14";
 
-// Per-OS installer downloads. Windows + macOS are live; Linux is coming soon.
+// Per-OS installer downloads. Only the Windows beta is distributed here.
 // Direct-download assets published on the project's GitHub Release — these download
 // the installer immediately (the page shows no GitHub link; this is only the href).
 // Asset names must match the `artifactName` patterns in desktop/package.json:
@@ -12,10 +12,10 @@ const RELEASE_VERSION = "0.9.1";
 // To publish: create a GitHub Release tagged v${RELEASE_VERSION} and upload the .exe/.dmg.
 type Build = { status: "available"; url: string } | { status: "coming_soon" };
 
-const RELEASES_BASE = `https://github.com/MdAhbab/OrchestratorCLI/releases/download/v${RELEASE_VERSION}`;
+const RELEASES_BASE = `https://github.com/Tanzamul-Azad/Orchestrator/releases/download/v${RELEASE_VERSION}`;
 const DOWNLOADS: Record<"Windows" | "macOS" | "Linux", Build> = {
   Windows: { status: "available", url: `${RELEASES_BASE}/AI-Orchestrator-Setup-${RELEASE_VERSION}.exe` },
-  macOS:   { status: "available", url: `${RELEASES_BASE}/AI-Orchestrator-${RELEASE_VERSION}-arm64.dmg` },
+  macOS: { status: "coming_soon" },
   Linux:   { status: "coming_soon" },
 };
 

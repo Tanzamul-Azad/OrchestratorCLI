@@ -850,18 +850,24 @@ class CLISubscriptionProvider(LLMProvider):
         ]
 
     async def complete(self, config: ProviderConfig, request: CompletionRequest) -> CompletionResult:
-        # Planner prompts include their own bounded context. Keep the CLI out of the
-        # working tree so workspace hooks and agent instructions are not needed here.
+        effort = request.metadata.get("effort")
+        if self.binary == "codex" and not effort and request.metadata.get("quick"):
+            effort = "low"
+        workspace = request.metadata.get("read_workspace")
+        options = dict(
+            effort=effort, local_tools=bool(workspace or request.metadata.get("local_tools")),
+            on_activity=request.metadata.get("on_activity"),
+            on_answer_delta=request.metadata.get("on_answer_delta"),
+        )
+        prompt = _format_messages_for_cli(request)
+        model = self._resolve_model_override(config, request)
+        if workspace:
+            if options["on_activity"]:
+                options["on_activity"]("Opening the project in read-only mode")
+            return await self._complete_prompt(prompt, model, workspace, worker=True, read_only=True, **options)
+        # Keep the planner and general replies away from workspace hooks and instructions.
         with tempfile.TemporaryDirectory() as directory:
-            effort = request.metadata.get("effort")
-            if self.binary == "codex" and not effort and request.metadata.get("quick"):
-                effort = "low"
-            return await self._complete_prompt(
-                _format_messages_for_cli(request), self._resolve_model_override(config, request),
-                directory, worker=False, effort=effort, local_tools=bool(request.metadata.get("local_tools")),
-                on_activity=request.metadata.get("on_activity"),
-                on_answer_delta=request.metadata.get("on_answer_delta"),
-            )
+            return await self._complete_prompt(prompt, model, directory, worker=False, **options)
 
     async def run_task(
         self, prompt: str, workspace: str, model: Optional[str] = None, effort: Optional[str] = None,

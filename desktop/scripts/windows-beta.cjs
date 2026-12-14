@@ -38,6 +38,24 @@ if (!process.argv.includes("--stage-only")) {
     "--config.appId=dev.ahbab.orchestrator.beta", "--config.productName=AI Orchestrator Beta",
     "--config.nsis.shortcutName=AI Orchestrator Beta","--config.nsis.uninstallDisplayName=AI Orchestrator Beta");
 }
+// Check the actual packaged files, including when staging a prebuilt installer.
+const resources = path.join(output, "win-unpacked", "resources");
+const update = fs.readFileSync(path.join(resources, "app-update.yml"), "utf8");
+if (!/^owner: Tanzamul-Azad\r?$/m.test(update) || !/^repo: Orchestrator\r?$/m.test(update)) {
+  throw new Error("The packaged updater must use Tanzamul-Azad/Orchestrator.");
+}
+const assets = path.join(resources, "frontend", "dist", "assets");
+const client = fs.readdirSync(assets).filter(name => name.endsWith(".js"))
+  .map(name => fs.readFileSync(path.join(assets, name), "utf8")).join("\n");
+const project = "https://github.com/Tanzamul-Azad/Orchestrator";
+for (const url of [project, project + "/releases", project + "#credits", project + "/issues/new",
+                   project + "/blob/main/CHANGELOG.md", "https://tanzamul-azad.github.io/Orchestrator/"]) {
+  if (!client.includes('"' + url + '"')) throw new Error("Missing packaged link " + url);
+}
+if (/github\.com\/(?:MdAhbab|Tanzamul-Azad)\/OrchestratorCLI|tanzamul-azad\.github\.io\/OrchestratorCLI/i.test(client)) {
+  throw new Error("An obsolete repository link remains in the desktop client.");
+}
+console.log("Verified packaged project, download, support and update links.");
 const installer = path.join(output,file);
 if (signed) checkSigner(installer,path.join(output,"win-unpacked","AI Orchestrator Beta.exe"));
 function hash(name,algorithm="sha256",encoding="hex") {

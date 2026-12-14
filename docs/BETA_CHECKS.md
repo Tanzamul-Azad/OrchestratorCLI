@@ -10,6 +10,16 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.14 standalone release
+
+The Windows x64 build verifies the GitHub updater configuration and six destinations in the compiled desktop client. The first-run workflow checks them again after installing from the [public page](https://tanzamul-azad.github.io/Orchestrator/). The source tests passed 109 backend tests with 16 subtests and 10 frontend and game tests.
+
+SHA-256 for the unsigned 0.9.2-beta.14 installer
+
+~~~text
+c409acae1932d726da6141e1e0215a9e9da38b181edeefc7219d5999eea4487f
+~~~
+
 ## Beta.13 Auto routing
 
 [Live paired trials and fixtures](AUTO_ROUTING.md) cover a shipping fix and a two-module retail tool. The suite passed 109 backend tests with 16 subtests, four ledger tests and six game tests. The Windows x64 build is unsigned.

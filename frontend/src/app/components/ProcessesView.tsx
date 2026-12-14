@@ -36,7 +36,7 @@ export const ProcessesView = forwardRef<
   const setFiles = setFilesProp ?? setLocalFiles;
 
   const [tab, setTab] = useState<Tab>("all");
-  const [orchOpen, setOrchOpen] = useState(true);
+  const [orchOpen, setOrchOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
@@ -62,7 +62,10 @@ export const ProcessesView = forwardRef<
   return (
     <div ref={ref} className="h-full min-h-0 overflow-y-auto pb-10">
       <div className="mx-auto max-w-[1440px] space-y-3 p-3 sm:p-5">
-        <AccountMonitor />
+        <header className="px-1 pb-2">
+          <h2 className="text-base font-semibold">Project activity</h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">Check task routing, account usage and terminal output while you stay in chat.</p>
+        </header>
 
         <Section
           title="Execution timeline"
@@ -149,49 +152,56 @@ export const ProcessesView = forwardRef<
           </div>
         </Section>
 
-        <Section
-          title="Agents & MCP"
-          sub="A2A registry · MCP tool surface"
-          open={agentsOpen}
-          onToggle={() => setAgentsOpen((o) => !o)}
-        >
-          <AgentsToolsPanel />
-        </Section>
+        <details className="rounded-xl border border-zinc-200/70 p-3 dark:border-white/10">
+          <summary className="cursor-pointer text-sm font-medium">Account usage</summary>
+          <div className="pt-3"><AccountMonitor /></div>
+        </details>
+        <details className="space-y-3 rounded-xl border border-zinc-200/70 p-3 dark:border-white/10">
+          <summary className="cursor-pointer text-sm font-medium">Tools and diagnostics</summary>
+          <Section
+            title="Connected tools"
+            sub="Available agents and tool connections"
+            open={agentsOpen}
+            onToggle={() => setAgentsOpen((o) => !o)}
+          >
+            <AgentsToolsPanel />
+          </Section>
 
-        <Section
-          title="Session artifacts"
-          sub="outputs persisted under workspace/artifacts"
-          open={artifactsOpen}
-          onToggle={() => setArtifactsOpen((o) => !o)}
-        >
-          <ArtifactsPanel activeSessionId={activeSessionId} />
-        </Section>
+          <Section
+            title="Session artifacts"
+            sub="Files produced by this chat"
+            open={artifactsOpen}
+            onToggle={() => setArtifactsOpen((o) => !o)}
+          >
+            <ArtifactsPanel activeSessionId={activeSessionId} />
+          </Section>
 
-        <Section
-          title="Runtime logs"
-          sub="recent CLI runtime output (MED-051)"
-          open={logsOpen}
-          onToggle={() => setLogsOpen((o) => !o)}
-        >
-          <RuntimeLogPanel runtimeId={clis.find((c) => c.runtimeId)?.runtimeId} />
-        </Section>
+          <Section
+            title="Runtime logs"
+            sub="Recent output from an open CLI"
+            open={logsOpen}
+            onToggle={() => setLogsOpen((o) => !o)}
+          >
+            <RuntimeLogPanel runtimeId={clis.find((c) => c.runtimeId)?.runtimeId} />
+          </Section>
 
-        <Section
-          title="Workspace Context"
-          sub="shared between every agent (incl. divisions.md authored by orchestrator)"
-          open={ctxOpen}
-          onToggle={() => setCtxOpen((o) => !o)}
-        >
-          <div className="h-[480px]">
-            <ContextDropzone
-              files={files}
-              setFiles={setFiles}
-              agentCount={clis.length}
-              onResync={onResyncShared}
-              onDeleteFile={handleDeleteShared}
-            />
-          </div>
-        </Section>
+          <Section
+            title="Workspace Context"
+            sub="Files shared with agents for this project"
+            open={ctxOpen}
+            onToggle={() => setCtxOpen((o) => !o)}
+          >
+            <div className="h-[480px]">
+              <ContextDropzone
+                files={files}
+                setFiles={setFiles}
+                agentCount={clis.length}
+                onResync={onResyncShared}
+                onDeleteFile={handleDeleteShared}
+              />
+            </div>
+          </Section>
+        </details>
       </div>
     </div>
   );

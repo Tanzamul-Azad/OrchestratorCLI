@@ -560,7 +560,7 @@ function ProvidersPanel() {
       .catch(() => {
         if (!cancelled) setCustomCount(null);
       });
-    void apiFetch("/onboarding/cli-auth-status", { timeoutMs: 25_000 })
+    void apiFetch("/onboarding/cli-auth-status", { timeoutMs: 50_000 })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data?.clis) return;
@@ -1691,7 +1691,7 @@ function AboutPanel() {
   >("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.13";
+  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.14";
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -1746,10 +1746,12 @@ function AboutPanel() {
           <span className="mt-2 block">Choose models for each role, share project instructions and track work across Claude Code, Codex and Antigravity.</span>
         </p>
         <div className="mt-4 flex items-center gap-3">
-          {appVersion.includes("-") ? (
-            <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
+          {window.electronAPI?.isMicrosoftStore ? (
+            <span className="text-xs text-zinc-500">Updates are installed by Microsoft Store.</span>
+          ) : appVersion.includes("-") ? (
+            <a href="https://github.com/Tanzamul-Azad/Orchestrator/releases" target="_blank" rel="noopener noreferrer"
               className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
-              Check for beta releases ↗
+              View beta releases ↗
             </a>
           ) : isDesktop ? (
             <button
@@ -1781,10 +1783,14 @@ function AboutPanel() {
           )}
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI#credits" target="_blank" rel="noopener noreferrer"
+          <a href="https://tanzamul-azad.github.io/Orchestrator/" target="_blank" rel="noopener noreferrer"
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Download page</a>
+          <a href="https://github.com/Tanzamul-Azad/Orchestrator/issues/new" target="_blank" rel="noopener noreferrer"
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Report an issue</a>
+          <a href="https://github.com/Tanzamul-Azad/Orchestrator#credits" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Credits &amp; license</a>
           <a
-            href="https://github.com/Tanzamul-Azad/OrchestratorCLI"
+            href="https://github.com/Tanzamul-Azad/Orchestrator"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
@@ -1792,7 +1798,7 @@ function AboutPanel() {
             GitHub
           </a>
           <a
-            href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/CHANGELOG.md"
+            href="https://github.com/Tanzamul-Azad/Orchestrator/blob/main/CHANGELOG.md"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
