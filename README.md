@@ -8,8 +8,6 @@ Use Codex, Claude Code and Antigravity in one project chat. Start with one accou
 
 Windows 10 or 11 · x64 · 0.9.2-beta.14 · Unsigned beta
 
-Windows edition developed and maintained by [Tanzamul Azad](https://tanzamul.dev/) · [Project contributors](https://github.com/Tanzamul-Azad/OrchestratorCLI/graphs/contributors)
-
 ## Get started
 
 1. **Install the app.** [Download the installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.14/AI-Orchestrator-Setup-0.9.2-beta.14.exe) and [verify the file](https://getorchestrator.tech/#verify). If Windows blocks setup, wait for a signed release.
@@ -17,9 +15,9 @@ Windows edition developed and maintained by [Tanzamul Azad](https://tanzamul.dev
 3. **Connect an account.** Pick Codex or Claude Code and follow the sign-in steps. For Google, install Antigravity first. You can always return to **Settings → Providers**.
 4. **Try a first task.** Choose **Plan only** and paste this in chat.
 
-> Draft a checklist for reviewing my portfolio before launch. Include accessibility and mobile layout.
+> Plan a keyboard-accessible search feature. Include the empty state, error handling and tests.
 
-In the upcoming build, open **What's inside** at the top or press **F1**. Choose **Ask project** to explore files in read-only mode. Example prompts open as drafts. **Plan only** works from chat and attachments.
+**From source** · Press **F1** for the guide or select **Ask project** to explore files in read-only mode. These features are not included in beta.14.
 
 ## Choose how to work
 
@@ -52,6 +50,6 @@ Open the frontend URL printed by the launcher. See the [developer guide](docs/QU
 
 ## Credits
 
-[Tanzamul Azad](https://tanzamul.dev/) ([GitHub](https://github.com/Tanzamul-Azad)) maintains the Windows edition and leads work on agent routing, account switching, project chat and release packaging.
+Built by [Tanzamul Azad](https://github.com/Tanzamul-Azad), [Md Ahbab](https://github.com/MdAhbab), [BariAkib005](https://github.com/BariAkib005) and [contributors](https://github.com/Tanzamul-Azad/OrchestratorCLI/graphs/contributors).
 
-Thanks to [Md Ahbab](https://github.com/MdAhbab), [BariAkib005](https://github.com/BariAkib005) and the [original contributors](https://github.com/MdAhbab/OrchestratorCLI/graphs/contributors). The [project history](https://github.com/Tanzamul-Azad/OrchestratorCLI/commits/main/) includes the original collaboration and the Windows edition. The original [MIT license](LICENSE) and copyright notice are preserved.
+[Original project](https://github.com/MdAhbab/OrchestratorCLI) · [MIT license](LICENSE)
