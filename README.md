@@ -4,18 +4,20 @@
 
 Use Codex, Claude Code and Antigravity in one project chat. Start with one account. Add more when you want to split the work or ask another agent to review it.
 
-**[Download for Windows](https://tanzamul-azad.github.io/Orchestrator/)** · [Release notes](https://github.com/Tanzamul-Azad/Orchestrator/releases/tag/v0.9.2-beta.14) · [Report an issue](https://github.com/Tanzamul-Azad/Orchestrator/issues/new)
+**[Download for Windows](https://getorchestrator.tech/)** · [Release notes](https://github.com/Tanzamul-Azad/Orchestrator/releases/tag/v0.9.2-beta.14) · [Report an issue](https://github.com/Tanzamul-Azad/Orchestrator/issues/new)
 
 Windows 10 or 11 · x64 · 0.9.2-beta.14 · Unsigned beta
 
 ## Get started
 
-1. **Install the app.** [Download the installer](https://github.com/Tanzamul-Azad/Orchestrator/releases/download/v0.9.2-beta.14/AI-Orchestrator-Setup-0.9.2-beta.14.exe) and [verify the file](https://tanzamul-azad.github.io/Orchestrator/#verify). If Windows blocks setup, wait for a signed release.
+1. **Install the app.** [Download the installer](https://github.com/Tanzamul-Azad/Orchestrator/releases/download/v0.9.2-beta.14/AI-Orchestrator-Setup-0.9.2-beta.14.exe) and [verify the file](https://getorchestrator.tech/#verify). If Windows blocks setup, wait for a signed release.
 2. **Open a project.** Launch AI Orchestrator Beta and choose a test folder or a copy of your project.
 3. **Connect an account.** Pick Codex or Claude Code and follow the sign-in steps. For Google, install Antigravity first. You can always return to **Settings → Providers**.
 4. **Try a first task.** Choose **Plan only** and paste this in chat.
 
-> Read this project and tell me how to run it. Suggest one small improvement. Leave the files unchanged.
+> Draft a checklist for reviewing my portfolio before launch. Include accessibility and mobile layout.
+
+In the upcoming build, open **What's inside** at the top or press **F1**. Choose **Ask project** to explore files in read-only mode. Example prompts open as drafts. **Plan only** works from chat and attachments.
 
 ## Choose how to work
 

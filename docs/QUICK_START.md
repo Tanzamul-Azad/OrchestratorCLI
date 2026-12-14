@@ -1,6 +1,6 @@
 # Run Orchestrator locally
 
-For normal Windows use, [download the installer](https://tanzamul-azad.github.io/Orchestrator/). The steps below are for developers working on the source.
+For normal Windows use, [download the installer](https://getorchestrator.tech/). The steps below are for developers working on the source.
 
 ## Start the app
 
