@@ -40,6 +40,7 @@ export function GlobalChatBar({
   mode,
   onModeChange,
   modelGroups,
+  teamGroups,
   modelChoice,
   onModelChange,
   effort,
@@ -68,6 +69,7 @@ export function GlobalChatBar({
   mode: ChatMode;
   onModeChange: (mode: ChatMode) => void;
   modelGroups: ChatModelGroup[];
+  teamGroups?: ChatModelGroup[];
   modelChoice: string;
   onModelChange: (choice: string) => void;
   effort: string;
@@ -224,7 +226,7 @@ export function GlobalChatBar({
             >
               Skills{selectedSkills.length ? " (" + selectedSkills.length + ")" : ""}
             </button>
-            {projectId && <ProjectInstructions key={projectId} id={projectId}/>}
+            {projectId && <ProjectInstructions key={projectId} id={projectId} groups={teamGroups ?? modelGroups} draft={value} mode={mode} target={selectedTarget}/>}
           </div>
           {selectedTarget==="auto" && mode!=="auto" && <p className="text-xs text-zinc-500 dark:text-zinc-400">
             {mode==="plan"?"Draft a plan without running tools or assigning work.":mode==="team"?"Plan, delegate and check the result. Track each task in Monitor.":"Answer directly without tools or file changes."}

@@ -7,7 +7,7 @@ from .benchmarks import canonical_agent_slug
 from .capacity import Capacity, fits, rank_team
 from .messages import TaskDivision
 
-ROLES = {"requirements", "architecture", "design", "implementation", "testing", "review"}
+ROLES = {"requirements", "architecture", "design", "implementation", "testing", "review", "debugging"}
 TASK_ID = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 MAX_DIVISIONS = 12
 
@@ -16,7 +16,7 @@ class InvalidTeamPlan(ValueError):
     pass
 
 
-def add_final_review(divisions, agents, capacities, planner):
+def add_final_review(divisions, agents, capacities, planner, **options):
     """Join every validated branch. A blocked verdict must fail the run."""
     if not divisions:
         return
@@ -32,7 +32,7 @@ def add_final_review(divisions, agents, capacities, planner):
               "the final answer in their language, checks performed and remaining limitations."),
         read_only=True, role="review", effort="small",
     )
-    prepare_team([reviewer], agents, capacities)
+    prepare_team([reviewer], agents, capacities, **options)
     reviewer.depends_on = [d.task_id for d in divisions]
     reviewer.parallel_group = max(d.parallel_group for d in divisions) + 1
     divisions.append(reviewer)
@@ -46,7 +46,8 @@ def _path_key(path: str) -> str:
     return str(normalized).casefold()
 
 
-def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capacities: dict[str, Capacity]) -> None:
+def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capacities: dict[str, Capacity], *,
+                 policy=None, stats=None, models=None) -> None:
     if not divisions:
         return
     if len(divisions) > MAX_DIVISIONS:
@@ -112,7 +113,7 @@ def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capaciti
         if division.independent_review:
             review_scope.update(division.depends_on)
     if len(agents) >= 2 and any(
-        item.role == "implementation" and item.priority == "critical" and item.task_id not in review_scope
+        item.role in {"implementation", "debugging"} and item.priority == "critical" and item.task_id not in review_scope
         for item in ordered
     ):
         raise InvalidTeamPlan("Critical implementation needs a dependent independent review or test.")
@@ -131,15 +132,26 @@ def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capaciti
             slug for slug in ranked
             if fits(capacities.get(slug, Capacity()), division.effort, division.priority)
         ]
+        reason = ""
+        if policy:
+            division.route = {}
+            from .policy import preference
+            route, reason = preference(division, policy, stats or {}, models or {})
+            if route and route.agent in fitting and (not route.model or route.model in (models or {}).get(route.agent, [])):
+                division.route = route.model_dump()
+            elif route:
+                reason = "Preference unavailable · eligible fallback"
         proposed = division.short
-        if proposed in fitting and division.priority != "critical" and division.effort != "large":
+        if division.route and division.route["agent"] in fitting:
+            selected = division.route["agent"]
+        elif proposed in fitting and division.priority != "critical" and division.effort != "large":
             selected = proposed
         else:
             selected = (fitting or ranked)[0]
         division.short = selected
         division.agent = agents[selected]
         cap = capacities.get(selected, Capacity())
-        division.assignment_reason = (
+        division.assignment_reason = (reason + " · " if reason else "") + (
             f"{cap.band} capacity · {cap.source}" if fitting
             else "Waiting for capacity that fits this assignment"
         )

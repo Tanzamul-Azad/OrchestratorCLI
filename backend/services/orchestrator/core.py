@@ -18,6 +18,7 @@ from .team import InvalidTeamPlan, prepare_team, add_final_review
 from ..providers.base import ChatMessage, ProviderConfig
 from ..providers.registry import get_provider_registry
 from .context import SharedContext
+from .policy import Policy, history as project_history, narrow_edit
 from .intent import is_broad_ui_request, is_quick_question, resolve_follow_up
 from .decomposer import (
     ORCHESTRATOR_SYSTEM_PROMPT,
@@ -419,6 +420,30 @@ class OrchestratorEngine:
         if preferred_llm and (preferred_provider_key or not ctx.task_state["auto_failover"]):
             llm_configs = [cfg for cfg in llm_configs if cfg.provider_id == preferred_llm]
 
+        policy = ctx.task_state.get("policy", Policy())
+        roster = {agent["name"]: agent["display_name"] for agent in ctx.enabled_agents}
+        from .workflow import WORKERS
+        options = dict(
+            policy=policy,
+            models={slug: WORKERS[slug].default_models for slug in roster if slug in WORKERS},
+            stats=await project_history(db, ctx.workspace_path, user_id) if policy.adapt and roster else {},
+        )
+        if mode == "auto" and roster and ctx.workspace_path and not ctx.task_state.get("attachments"):
+            edit = narrow_edit(task)
+            if edit and (not preferred_provider_key or preferred_provider_key.removesuffix("-cli") in roster) and not (model and not preferred_provider_key and model not in {"auto","codex-cli","claude-cli","gemini-cli"}):
+                target = preferred_provider_key.removesuffix("-cli") if preferred_provider_key else "auto"
+                d = TaskDivision(agent="", short=target, task=task, task_id="single-edit", role=edit[1],
+                                 effort="small", owns_files=[edit[0]], acceptance=["Respect the requested scope and report test results."])
+                if target != "auto":
+                    d.route = {"agent": target, "model": model if model and model != preferred_provider_key else "", "effort": effort or ""}
+                prepare_team([d], roster, capacities, **{**options, "policy": None if d.route else policy})
+                return OrchestratorPlan(content=f"One scoped edit · {d.agent} will edit {edit[0]} and report checks.",
+                                        model="local-dispatch", divisions=[d])
+        planner_estimate = 16000 + (len(task) + sum(len(m.content) for m in ctx.brief(10, exclude_request=True))) // 3
+        allowance = {"remaining": policy.budget, "estimate": planner_estimate, "reserved": 0} if policy.budget else None
+        if policy.budget and planner_estimate > policy.budget:
+            return OrchestratorPlan(content=f"Estimated planner usage {planner_estimate:,} exceeds your project budget. "
+                                    "Adjust Team settings or use a direct assignment. No model call was sent.", model="local-reply")
         if mode == "answer":
             messages = [
                 ChatMessage(role="system", content=(
@@ -435,7 +460,7 @@ class OrchestratorEngine:
                         llm_configs, messages, model=model, max_tokens=1800 if plan_only else 700,
                         session_id=ctx.session_id, deadline=deadline,
                         routing_strategy="fastest", preferred_provider_id=preferred_llm,
-                        user_id=user_id, db=db, quick=True, effort=effort, on_activity=ctx.on_activity,
+                        user_id=user_id, db=db, quick=True, allowance=allowance, effort=effort, on_activity=ctx.on_activity,
                         on_answer_delta=ctx.on_answer_delta,
                     )
                 return OrchestratorPlan(
@@ -506,6 +531,11 @@ class OrchestratorEngine:
         from .intent import single_worker_request, local_tools_only
         compact = (mode == "team" and not ctx.task_state.get("attachments")
                    and single_worker_request(task, roster))
+        if policy.routes:
+            user_prompt += "\nPreferred roles (use only eligible workers): " + ", ".join(
+                f"{role}={route.agent}" for role, route in policy.routes.items() if role != "planner")
+        if policy.isolated:
+            user_prompt += "\nFor independent edits prefer one owned file per task. Declare every required read path."
         messages = [
             ChatMessage(role="system", content=SINGLE_WORKER_PROMPT if compact else ORCHESTRATOR_SYSTEM_PROMPT),
             *ctx.brief(10, exclude_request=True),
@@ -536,21 +566,26 @@ class OrchestratorEngine:
                     ))] if plan_error else []
                     result, decision = await self.router.complete_with_fallback(
                         candidates, messages + repair, session_id=ctx.session_id, deadline=deadline,
+                        allowance=allowance,
                         local_tools=not ctx.task_state.get("attachments") and local_tools_only(task),
                         model=model or self.default_model,
                         max_tokens=4096 if attempt == 0 else 8192,
                         routing_strategy=strategy, user_id=user_id,
                         preferred_provider_id=preferred_llm, db=db, effort=effort, on_activity=ctx.on_activity,
                     )
+                    if allowance:
+                        allowance["reserved"] -= planner_estimate
+                        allowance["remaining"] += planner_estimate - (result.tokens_used or planner_estimate)
+                        ctx.task_state["failed_call_reserve"] = allowance["reserved"]
                     try:
                         parsed = parse_llm_plan(result.content, ctx.user_message)
                         plan = build_plan_from_dict(
                             parsed, ctx, model=result.model, provider_id=result.provider_id,
                             tokens=result.tokens_used, cost=result.cost_estimate,
                         )
-                        prepare_team(plan.divisions, roster, capacities)
+                        prepare_team(plan.divisions, roster, capacities, **options)
                         if mode == "team" or len(plan.divisions) > 1:
-                            add_final_review(plan.divisions, roster, capacities, result.provider_id)
+                            add_final_review(plan.divisions, roster, capacities, result.provider_id, **options)
                         break
                     except (InvalidTeamPlan, json.JSONDecodeError) as exc:
                         plan_error = str(exc)[:300]
@@ -560,6 +595,10 @@ class OrchestratorEngine:
                             "cli_usage": (result.raw or {}).get("cli_usage"),
                             "reported_tokens": (result.raw or {}).get("reported_tokens"),
                         })
+                        if allowance and allowance["remaining"] < planner_estimate:
+                            plan = offline_plan(ctx, "Plan repair would exceed the token budget. No assignments started.")
+                            plan.metadata.update(plan_quality="degraded", rejected_planners=rejected_planners)
+                            return plan
                         if not preferred_provider_key and ctx.task_state["auto_failover"]:
                             alternatives = [cfg for cfg in candidates if cfg.provider_id != result.provider_id]
                             if self.registry.configured_providers(alternatives):

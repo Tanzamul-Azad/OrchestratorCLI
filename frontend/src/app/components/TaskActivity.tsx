@@ -9,7 +9,7 @@ type Ticket = {
   session: number; kind: "chat" | "worker";
   options: {profile: string; label: string; account: string}[];
 };
-type Job = {session_id: number; agent: string; project: string; task?: string; title: string; status: string; reason?: string};
+type Job = {id:number;hold?:{used?:number;next?:number;cap:number;proposed:number;repeat?:boolean};session_id: number; agent: string; project: string; task?: string; title: string; status: string; reason?: string};
 type Activity = {jobs: Job[]; approvals: Ticket[]};
 type Profile = {slug: string; label: string; active: number; remaining?: number; account?: string; profile: string};
 type Receipt = {slug: string; profile: string; tokens: number | null; calls: number; account: string};
@@ -43,9 +43,32 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
     } catch (e) {toast.error(e instanceof Error ? e.message : "Refresh to check the decision.");}
     finally {await refresh();setSaving("");}
   }
+  async function decideBudget(job:Job,resume:boolean){
+    if (saving) return;
+    setSaving("budget-"+job.id);
+    try {
+      const r=await apiFetch("/orchestrator/budget/"+job.id,{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({resume}),
+      });
+      if(!r.ok) throw Error();
+      toast.success(resume?"Approved for this request only.":"Stopped remaining assignments.");
+    } catch {toast.error("Could not update this pause. Refresh and try again.");}
+    finally {await refresh();setSaving("");}
+  }
   const running = data.jobs.filter(j=>j.status==="running").length;
   if (!monitor && !data.approvals.length && !data.jobs.length) return null;
   return <div className="max-h-[38vh] shrink-0 overflow-y-auto border-b border-zinc-200 text-xs dark:border-white/10">
+    {data.jobs.map(j=>j.hold && <section key={j.id} aria-label="Budget approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
+      <h3 className="font-semibold">{j.reason}</h3>
+      <p className="my-1">{j.project} / {j.title} · {j.task}</p>
+      {j.hold.next!=null && <p>Reported or reserved {j.hold.used?.toLocaleString()} · Next estimate {j.hold.next.toLocaleString()} · Budget {j.hold.cap.toLocaleString()}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button disabled={!!saving||offline} className="rounded-md bg-violet-700 px-3 py-2 text-white" onClick={()=>void decideBudget(j,true)}>
+          {j.hold.proposed>j.hold.cap?"Raise to "+j.hold.proposed.toLocaleString()+" for this run":"Resume this run"}
+        </button>
+        <button disabled={!!saving||offline} className="rounded-md border border-zinc-400 px-3 py-2" onClick={()=>void decideBudget(j,false)}>Stop pending work</button>
+      </div>
+    </section>)}
     {data.approvals.map(t=><section key={t.id} aria-label="Account approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
       <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {names[t.slug]} reached its limit · {t.source}</h3>
       <p className="mt-1 break-words">{t.project} / {t.title} · {t.task}</p>

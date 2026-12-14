@@ -10,6 +10,35 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.8 vs Direct Codex on 14 December 2026
+
+**Result.** Both tools fixed the same addition bug and passed the unchanged test independently. In the final pair, Auto used 7,371 fewer total tokens (10.9%) but took 2.06 seconds longer and used 19,253 more uncached input plus output tokens. Cache hits changed substantially between runs. There is no evidence of reduced subscription quota or a consistent speed advantage.
+
+| Final pair | Direct Codex | Orchestrator Auto |
+| --- | ---: | ---: |
+| Elapsed | 15.86 s | 17.92 s |
+| Input including cached | 67,140 | 59,762 |
+| Cached input | 56,320 | 29,696 |
+| Output | 217 | 224 |
+| Uncached input plus output | 11,037 | 30,290 |
+| Total reported | 67,357 | 59,986 |
+| Project reference in summary | Yes | Yes |
+
+### Method
+
+Fresh copies of the same two JavaScript files, same signed-in ChatGPT account, same Codex CLI 0.177.4 executable, requested gpt-6.2-sol, low effort and workspace-write sandbox. Direct used codex exec with JSON reporting and an ephemeral session. Orchestrator used the local backend with the debugging role set to that model, a 90,000-token budget and a single Auto assignment. Explicit offline requests use a narrower tool catalogue. Neither side ran an extra AI reviewer. Full Team workflow is a different comparison.
+
+The task was “Fix sum.js in this project so it adds two numbers. Change only sum.js. Run node test.js once and report the result. No network, packages, git, or changes outside this project.” A shared reference instruction was appended to Direct and saved in the app's project instructions. Both results were checked against the corrected source, original tests and a separate test run. Timings exclude setup and independent verification, and include up to 250 ms of polling in Auto.
+
+In an earlier pair, Direct ran first and took 13.94 s with 49,276 total tokens and 6,652 uncached input plus output. Auto used 60,190 total and 10,782 uncached input plus output. It fixed the file but omitted the saved reference, so the timing harness stopped before recording the final elapsed value. The app now separates instructions from historical evidence. In the final pair Auto ran first. These are individual observations, not a statistical benchmark.
+
+### Verification
+
+- 79 backend tests passed. Tests with simulated workers covered multi-provider role routing, learned preferences, isolated parallel edits, conflict refusal, budget reservations, repeated failures and one-use approval. Real model testing here covered Codex only.
+- The installed Windows 10 x64 app saved a role and project memory. A one-token budget paused the queue and Stop cancelled pending work before a model call. Missing session keys and foreign origins were denied.
+- A browser component test with a sample catalogue covered template selection, memory, limits and save payload. The installation site passed a layout and interaction check at 320, 390, 768, 1024 and 1366 pixels.
+- The installer remains unsigned. First-time browser authentication on a new account and a clean Windows 11 desktop still need manual verification.
+
 ## Beta.7 measurements on 14 December 2026
 
 The same addition bug was submitted through the local app API in a new project with the same prompt, Team workflow, one parallel slot, Codex CLI default and low effort. The CLI did not return an exact model ID. A saved project instruction supplied a reference that was absent from the chat prompt. The worker reported it, changed only the addition function and ran the test once. The final reviewer passed the work. After the run, the original test file matched its checksum and passed independently. Total elapsed time including polling was 40.4 seconds.

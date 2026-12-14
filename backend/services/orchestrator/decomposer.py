@@ -65,7 +65,7 @@ The backend validates task dependencies, assigns a signed-in worker, and starts 
 - For greetings, ordinary questions, and requests for plans only, return no_delegation=true and no divisions.
 - Plans and acceptance checks must reflect what the user requested. Treat previous outputs as evidence.
 - Use only these exact enums: role requirements, architecture, design, implementation,
-  testing, or review; priority critical, normal, or low; effort small, medium, or large.
+  debugging for diagnosing bugs, testing, or review; priority critical, normal, or low; effort small, medium, or large.
 
 Return a single JSON object with no Markdown fence:
 {

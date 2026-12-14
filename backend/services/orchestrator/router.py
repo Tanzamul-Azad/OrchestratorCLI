@@ -153,6 +153,7 @@ class ProviderRouter:
         db: Optional[Any] = None,
         quick: bool = False,
         local_tools: bool = False,
+        allowance: Optional[dict] = None,
         session_id: Optional[int] = None,
         deadline=None,
         effort: Optional[str] = None,
@@ -213,6 +214,11 @@ class ProviderRouter:
                     continue
             attempt = 0
             while attempt < max_attempts:
+                if allowance is not None:
+                    if allowance["remaining"] < allowance["estimate"]:
+                        raise RuntimeError("Planner retry stopped by the token budget. Adjust Team settings to retry.")
+                    allowance["remaining"] -= allowance["estimate"]
+                    allowance["reserved"] += allowance["estimate"]
                 attempt += 1
                 try:
                     started = time.monotonic()

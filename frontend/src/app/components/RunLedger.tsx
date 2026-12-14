@@ -46,6 +46,8 @@ export function codexParts(row: Stage) {
 export function RunLedger({message}: {message: Msg}) {
   const rows = stagesFor(message);
   const total = rows.reduce((sum, row) => sum + (row.tokens ?? 0), 0);
+  const budget = Math.max(0,...(message.divisions ?? []).map(d=>d.budget ?? 0));
+  const estimate = (message.divisions ?? []).reduce((n,d)=>n+(d.estimate??0),message.reported_tokens??0);
   const partial = rows.some(row => row.tokens == null);
   const parts = rows.map(codexParts);
   const breakdown = total > 0 && parts.every(Boolean) ?
@@ -62,6 +64,11 @@ export function RunLedger({message}: {message: Msg}) {
       <ChevronDown size={14} className="transition-transform group-open:rotate-180"/>
     </summary>
     <div className="space-y-2 px-3 pb-3 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+      {budget>0 && <div className="space-y-1.5">
+        <p className="flex flex-wrap justify-between gap-2"><span>Estimated {format(estimate)}</span><span>Budget {format(budget)}</span></p>
+        <progress className="block h-1.5 w-full accent-violet-500" value={Math.min(total,budget)} max={budget} aria-label="Reported usage against budget"/>
+        {total>budget && <p className="text-amber-600">Usage exceeded the estimate limit during a call. Further assignments require approval.</p>}
+      </div>}
       {breakdown && <>
         <div className="flex h-1.5 overflow-hidden rounded-full" aria-hidden>
           {breakdown.map((n,i) => <span key={i} style={{width: n/total*100+"%"}} className={["bg-violet-500","bg-teal-500","bg-amber-500"][i]}/>)}

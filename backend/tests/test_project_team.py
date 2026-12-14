@@ -1,0 +1,170 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import aiosqlite
+from fastapi import HTTPException
+
+from backend.api.routes.orchestrator import BudgetDecision, budget_decision, task_activity
+from backend.database.init_db import init_database
+from backend.services.orchestrator.capacity import Capacity
+from backend.services.orchestrator.context import SharedContext
+from backend.services.orchestrator.isolated import StagedEdit, eligible, independent
+from backend.services.orchestrator.messages import OrchestratorPlan, TaskDivision
+from backend.services.orchestrator.policy import Policy, Route, budget_check, narrow_edit
+from backend.services.orchestrator.team import prepare_team
+from backend.services.orchestrator.workflow import WORKERS, enqueue_plan, run_next, session_runs, _selected_model
+from backend.services.providers.base import CompletionResult
+
+
+class TeamTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        path = self.root / "queue.db"
+        init_database(str(path))
+        self.db = await aiosqlite.connect(path)
+        self.addAsyncCleanup(self.db.close)
+        self.db.row_factory = aiosqlite.Row
+        await self.db.execute("INSERT INTO sessions (id,user_id,title) VALUES (1,1,'Test')")
+        await self.db.execute("UPDATE providers SET is_enabled=1 WHERE name IN ('codex','gemini')")
+        await self.db.commit()
+
+    async def queue(self, divisions, policy, message=7):
+        ctx = SharedContext(1, str(self.root), "Test the project")
+        ctx.task_state.update(policy=policy, instructions="Keep reference GT-33")
+        meta = OrchestratorPlan("Plan", divisions=divisions).to_metadata_dict()
+        await enqueue_plan(self.db, 1, message, meta, ctx)
+        await self.db.commit()
+        return meta
+
+    async def test_budget_persists_and_approval_is_one_use(self):
+        d = TaskDivision("Codex","codex","Read",task_id="read",read_only=True)
+        await self.queue([d],Policy(budget=500))
+        response = CompletionResult('{"status":"done","summary":"ok"}',"sol","codex-cli")
+        with patch.object(WORKERS["codex"], "run_task", return_value=response) as worker:
+            self.assertTrue(await run_next(self.db))
+            self.assertFalse(await run_next(self.db))
+            worker.assert_not_called()
+            job = (await task_activity(self.db,1))["jobs"][0]
+            self.assertGreater(job["hold"]["proposed"],500)
+            with self.assertRaises(HTTPException):
+                await budget_decision(job["id"],BudgetDecision(resume=True),self.db,2)
+            await budget_decision(job["id"],BudgetDecision(resume=True),self.db,1)
+            with self.assertRaises(HTTPException):
+                await budget_decision(job["id"],BudgetDecision(resume=True),self.db,1)
+            self.assertTrue(await run_next(self.db))
+            self.assertEqual(worker.await_count,1)
+            self.assertEqual(worker.await_args.args[0].count("GT-33"),1)
+            await self.queue([d],Policy(budget=500),message=9)
+            await run_next(self.db)
+            job = (await task_activity(self.db,1))["jobs"][0]
+            await budget_decision(job["id"],BudgetDecision(resume=False),self.db,1)
+            self.assertFalse(await run_next(self.db))
+            self.assertEqual(worker.await_count,1)
+
+    def test_reservations_and_spike(self):
+        job={"data":{"budget":100000,"estimate":50000,"planner_spend":12000}}
+        other={"data":{"estimate":45000,"attempts":[{"status":"running"}]}}
+        self.assertEqual(budget_check(job,[job,other])["proposed"],107000)
+        other["data"]["attempts"]=[{"reported_tokens":95000}]
+        job["data"]["budget"]=300000
+        self.assertTrue(budget_check(job,[other])["spike"])
+
+    def test_distinct_models_and_learning(self):
+        ds=[TaskDivision("","gemini","work",task_id=r,role=r) for r in ("design","architecture","debugging")]
+        policy=Policy(routes={"design":Route(agent="claude",model="sonnet"),
+                              "architecture":Route(agent="claude",model="opus")})
+        agents={"codex":"Codex","claude":"Claude","gemini":"Google"}
+        options=dict(policy=policy,stats={("debugging","codex","sol"):[4,4,[300,340]]},
+                     models={"claude":["sonnet","opus"],"codex":["sol"]})
+        prepare_team(ds,agents,{},**options)
+        self.assertEqual([_selected_model({"division":vars(d)},d.short) for d in ds],["sonnet","opus","sol"])
+        self.assertIsNone(_selected_model({"division":vars(ds[0])},"codex"))
+        d=TaskDivision("","gemini","layout",role="design")
+        prepare_team([d],agents,{"claude":Capacity(0)},**options)
+        self.assertNotEqual(d.short,"claude")
+
+    async def test_isolated_parallel_writes(self):
+        ds=[]
+        for name, agent in [("a.js","codex"),("b.js","gemini")]:
+            (self.root/name).write_text("before")
+            ds.append(TaskDivision(agent,agent,name,task_id=agent,owns_files=[name]))
+        await self.queue(ds, Policy(isolated=True))
+        release=asyncio.Event()
+        active={}
+        dirs=[]
+        async def worker(prompt, workspace, *args, **kwargs):
+            directory=Path(workspace)
+            dirs.append(directory)
+            self.assertNotEqual(self.root,directory)
+            self.assertEqual(len(list(directory.iterdir())),1)
+            next(directory.iterdir()).write_text("after")
+            if len(dirs)==2:
+                release.set()
+            await asyncio.wait_for(release.wait(),3)
+            return CompletionResult('{"status":"done","summary":"written"}',"model","codex-cli",raw={})
+        with (patch.object(WORKERS["codex"],"run_task",side_effect=worker),
+              patch.object(WORKERS["gemini"],"run_task",side_effect=worker)):
+            self.assertTrue(await run_next(self.db,active))
+            self.assertTrue(await run_next(self.db,active))
+            await asyncio.gather(*active)
+        self.assertEqual([r["status"] for r in await session_runs(self.db,1)],["done","done"])
+        self.assertTrue(all((self.root/name).read_text()=="after" for name in ["a.js","b.js"]))
+        self.assertEqual(len(set(dirs)),2)
+        self.assertFalse(any(d.exists() for d in dirs))
+
+    def test_conflict_leaves_local_file_intact(self):
+        (self.root/"a.js").write_text("first")
+        d={"owns_files":["a.js"]}
+        self.assertFalse(eligible({"owns_files":["../a.js"]}))
+        self.assertFalse(independent(d,{"reads_files":["A.js"]}))
+        with tempfile.TemporaryDirectory() as folder:
+            stage=StagedEdit(self.root,folder,d)
+            (Path(folder)/"a.js").write_text("model edit")
+            (self.root/"a.js").write_text("user edit")
+            with self.assertRaises(ValueError):
+                stage.publish()
+        self.assertEqual((self.root/"a.js").read_text(),"user edit")
+
+    def test_fast_path_stays_narrow(self):
+        self.assertEqual(narrow_edit("Fix src/cart.js correctly. Change only src/cart.js."),("src/cart.js","debugging"))
+        for text in ("Fix cart.js for production. Change only cart.js.", "Fix cart.js. Change only b.js.",
+                     "Fix cart.js and deploy", "Plan changes", "Fix ../a.js. Change only ../a.js."):
+            self.assertIsNone(narrow_edit(text))
+
+
+    async def test_repeated_failure_requires_confirmation(self):
+        d = TaskDivision("Codex","codex","Work",task_id="task")
+        response = CompletionResult('{"status":"blocked","summary":"missing tests"}',"sol","codex-cli")
+        with patch.object(WORKERS["codex"], "run_task", return_value=response) as worker:
+            for mid in (11,12,13):
+                await self.queue([d], Policy(budget=0), message=mid)
+                await run_next(self.db)
+            self.assertEqual(worker.await_count,2)
+            job = (await task_activity(self.db,1))["jobs"][0]
+            self.assertTrue(job["hold"]["repeat"])
+
+    async def test_project_memory_and_planner_guard(self):
+        from backend.api.routes.workspace import ProjectSelection, open_project, save_team, TeamSettings
+        from backend.api.routes.orchestrator import _prepare_chat_context, _plan_chat_request
+        from backend.database.models import ChatRequest
+        from backend.services.orchestrator.core import OrchestratorEngine
+        project = await open_project(ProjectSelection(path=str(self.root)),self.db,1)
+        policy = TeamSettings(instructions="Test with npm",decisions="Use SQLite",budget=750)
+        await save_team(project["id"],policy,self.db,1)
+        for _ in range(2):
+            req=ChatRequest(message="Plan the app",mode="team",workspace_id=project["id"])
+            _,ctx,strategy=await _prepare_chat_context(req,self.db,1)
+            self.assertEqual(ctx.task_state["instructions"].count("Use SQLite"),1)
+            self.assertIn("Test with npm",ctx.task_state["instructions"])
+            with (patch("backend.services.orchestrator.router.ProviderRouter.health_check_all",return_value=[]),
+                  patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+                  patch("backend.services.orchestrator.router.ProviderRouter.complete_with_fallback") as complete):
+                result=await _plan_chat_request(req,self.db,1,ctx,strategy)
+                self.assertIn("budget",result.content)
+                complete.assert_not_called()

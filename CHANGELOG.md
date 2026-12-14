@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.8 · 14 December 2026
+
+- Added project role templates, saved decisions and optional routing from recent project outcomes.
+- Added soft budget checkpoints, retry protection and a shorter Auto path for scoped edits.
+- Added optional parallel single-file staging with conflict checks.
+- Added a guided website example, portfolio link and direct Codex comparison.
+
 ## 0.9.2-beta.7 · 14 December 2026
 
 - Added a task progress row with stage totals, cache breakdown, test receipts, attempts and worker duration.

@@ -1,20 +1,62 @@
-<img align="right" src="downloader_page/public/orbit.jpg" width="168" alt="Orchestrator's three glass rings">
+![Orchestrator. One project. Your team of agents.](downloader_page/public/ensemble.png)
 
 # Orchestrator for Windows
 
-Give Claude Code, Codex and Antigravity a shared project brief. Plan a change in one conversation, follow each assignment and review what changed.
+Give your team a project brief, choose a model for each role and follow the work in one chat. Start with one connected account and add others when you need them.
 
-**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.7) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
+**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.8) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
-Windows 10 or 11 · x64 · 0.9.2-beta.7 · Unsigned test build
+Windows 10 or 11 · x64 · 0.9.2-beta.8 · Unsigned test build
 
 ## Try it on a project
 
-1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.7/AI-Orchestrator-Setup-0.9.2-beta.7.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
+1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.8/AI-Orchestrator-Setup-0.9.2-beta.8.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
 2. Run Setup and open **AI Orchestrator Beta**. Pick one CLI. For Codex or Claude, select **Install & sign in** if needed. Setup can download a private Node.js runtime. Sign in through your browser and return to the app. If the page expires, select **Restart sign-in**. Add more under **Settings → Providers**.
-3. Open a disposable copy of your project. Save its conventions and test command in **Instructions**.
+3. Open a disposable copy of your project. Open **Team & instructions** in the composer. Save your conventions and test command under **Memory**.
 4. Start in **Plan only**. Try “Find where settings are saved. Propose a fix for invalid values and list the tests you would run.”
 5. Review the plan. Choose **Team workflow** when you are ready to let agents edit files and run commands. Expand the status row in chat for reported tokens, stages and retries. Use **Checks and attempts** for recorded tests and changes. Inspect the diff before merging.
+
+## Build your project team
+
+Open **Team & instructions → Roles** and choose **Fill available examples** for a starting point. The template fills empty roles from connected CLI catalogues. You can choose different models from the same provider. Actual access depends on the account.
+
+| Role | Example preference | Responsibility |
+| --- | --- | --- |
+| Team lead | Astra | Scope, ordering and dependencies |
+| UI and design | Sonnet | Interaction, layout and accessibility |
+| Architecture | Opus | Boundaries, interfaces and failure cases |
+| Implementation | Neon | Build the assigned change |
+| Debugging | Sol | Diagnose defects and run regression tests |
+| Final review | Opus | Compare results with the brief and flag missing evidence |
+
+Use **Memory** to record instructions and decisions that should survive a new chat. **Limits** controls the per-request token estimate, project history and opt-in isolated edits.
+
+## How it works
+
+~~~mermaid
+flowchart TD
+    Brief[Project brief and saved decisions] --> Mode{Task mode}
+    Mode -->|Plan only| Draft[Proposal without edits]
+    Mode -->|Narrow Auto edit or direct mention| Worker[One assignment]
+    Mode -->|Team| Lead[Plan and validate dependencies]
+    Lead --> Pick[Role preference and available capacity]
+    Pick --> Gate{Within budget?}
+    Worker --> Gate
+    Gate -->|No| Pause[Ask to raise this run or stop]
+    Pause -->|Approved| Gate
+    Gate -->|Yes| Run[Run and record evidence]
+    Run -->|Team| Review[Final review against checks]
+    Run -->|Single worker| Result[Result in chat]
+    Review --> Result
+~~~
+
+- **Auto** can send an explicit, narrow source edit to one worker. Try “Fix cart.js to add tax. Change only cart.js. Run node test.js once.” Direct mentions such as @codex bypass model planning in Auto.
+- **Team** keeps planning and a separate final check for delegated tasks. With a single connected provider the same provider can perform several stages. Explicit independent review needs a different available worker.
+- **Routing** respects capacity and independent-review constraints. Unassigned non-critical roles can use recent local results from that project after at least three attempts and a completion rate of at least 75%. This is a routing heuristic. A completed task can still contain defects.
+- **Budget** starts at 200,000 reported tokens per request. Set zero to disable the soft limit. Cached input counts. An active call may exceed the estimate. Missing usage is reserved at the estimated amount. Pending jobs can pause for high usage, repeated failures or an estimate above the budget. Stop cancels pending assignments only.
+- **Parallel edits** are optional. Independent workers can stage one existing source file each in separate temporary directories, with declared inputs and project guidance. A successful report allows a checked replacement. Changes outside the declared target are not copied back. Keep this off when workers need the entire repository. Staging is not a security sandbox.
+
+See the [interactive example](https://tanzamul-azad.github.io/OrchestratorCLI/#how) and [measured comparison with Direct Codex](docs/BETA_CHECKS.md). The test showed lower total usage in one pair but higher uncached usage and longer elapsed time. It does not establish a general saving.
 
 ## How a task moves between agents
 
@@ -28,9 +70,9 @@ Each provider controls its own models, free or paid access and limits. The usage
 
 ## Windows beta development
 
-[Tanzamul Azad](https://github.com/Tanzamul-Azad) maintains this Windows beta. This fork builds on [Md Ahbab’s original OrchestratorCLI](https://github.com/MdAhbab/OrchestratorCLI) and the work of its contributors.
+Windows beta by [Tanzamul Azad](https://tanzamul.dev/). Visit the portfolio for contact details or [open an issue](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new) for product feedback.
 
-This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.7), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
+This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.8), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
 
 ### Run from source
 
@@ -45,3 +87,9 @@ python run.py
 The launcher prepares dependencies and prints the local URLs. For Windows packaging, see the [build guide](packaging/README.md). For onboarding, switching accounts and uninstalling, see the [tester guide](docs/WINDOWS_BETA.md).
 
 Only a Windows x64 installer is distributed for this beta. Updates are manual through [GitHub Releases](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases).
+
+## Credits
+
+Windows product development and release · [Tanzamul Azad](https://tanzamul.dev/)
+
+Original project contributions · [Md Ahbab](https://github.com/MdAhbab) and [contributors](https://github.com/Tanzamul-Azad/OrchestratorCLI/graphs/contributors). See the [MIT license](LICENSE).

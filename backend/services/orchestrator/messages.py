@@ -82,6 +82,7 @@ class TaskDivision:
     independent_review: bool = False
     read_only: bool = False
     assignment_reason: str = ""
+    route: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -123,6 +124,7 @@ class OrchestratorPlan:
                     "independent_review": d.independent_review,
                     "read_only": d.read_only,
                     "assignment_reason": d.assignment_reason,
+                    "route": d.route,
                 }
                 for d in self.divisions
             ],

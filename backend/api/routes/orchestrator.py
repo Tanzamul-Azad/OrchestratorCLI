@@ -817,8 +817,16 @@ async def _prepare_chat_context(
         (session_id, user_id),
     ) as cur:
         instructions = await cur.fetchone()
-    if instructions:
-        ctx.task_state["instructions"] = instructions[0][:4000]
+    from backend.services.orchestrator.policy import load_policy
+    async with db.execute("SELECT workspace_id FROM sessions WHERE id=? AND user_id=?", (session_id, user_id)) as cur:
+        project_id = (await cur.fetchone())[0]
+    policy = await load_policy(db, user_id, project_id)
+    ctx.task_state["policy"] = policy
+    guidance = instructions[0][:4000] if instructions else ""
+    if policy.decisions:
+        guidance += "\nSaved project decisions:\n" + policy.decisions
+    if guidance:
+        ctx.task_state["instructions"] = guidance
     if session_id:
         history = await _load_session_history(db, int(session_id), limit=30)
         for msg in history[:-1]:
@@ -943,12 +951,21 @@ async def _plan_chat_request(
         if direct is not None:
             return direct
 
+    policy = ctx.task_state["policy"]
+    from backend.services.orchestrator.policy import narrow_edit
+    explicit = (request.model_name not in (None, "", "auto", "codex-cli", "claude-cli", "gemini-cli") or request.planner_provider or request.provider_id)
+    local_edit = request.mode == "auto" and not ctx.task_state.get("attachments") and narrow_edit(ctx.user_message)
+    planner = policy.routes.get("planner") if not (explicit or local_edit) else None
+    if planner:
+        from backend.services.orchestrator.workflow import WORKERS
+        if planner.model and planner.model not in WORKERS[planner.agent].default_models:
+            return OrchestratorPlan(content="The project planner is unavailable. Update Team settings.", model="local-reply")
     return await get_orchestrator_engine().run(
-        db, user_id, ctx, model=request.model_name,
+        db, user_id, ctx, model=planner.model or None if planner else request.model_name,
         routing_strategy=routing_strategy.value,
         preferred_provider_db_id=request.provider_id,
-        preferred_provider_key=request.planner_provider,
-        mode=request.mode, effort=request.effort,
+        preferred_provider_key=planner.agent + "-cli" if planner else request.planner_provider,
+        mode=request.mode, effort=request.effort or (planner.effort if planner else None),
     )
 
 
@@ -1008,6 +1025,40 @@ async def _stream_chat_events(
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'message_id': None, 'tokens_used': 0, 'metadata': {}})}\n\n"
 
 
+class BudgetDecision(BaseModel):
+    resume: bool
+
+
+@router.post("/budget/{job_id}")
+async def budget_decision(job_id: int, body: BudgetDecision, db=Depends(get_db),
+                          user_id: int = Depends(get_current_user_id)):
+    async with db.execute(
+        """SELECT q.session_id, q.payload FROM task_queue q JOIN sessions s ON q.session_id=s.id
+           WHERE q.id=? AND s.user_id=? AND q.status='queued' AND q.division_id LIKE 'workflow:%'""",
+        (job_id, user_id),
+    ) as cur:
+        row = await cur.fetchone()
+    data = json.loads(row[1]) if row else {}
+    hold = data.get("budget_hold")
+    if not hold:
+        raise HTTPException(409, "This pause is no longer active.")
+    cursor = await db.execute(
+        """UPDATE task_queue SET payload=json_patch(payload,?)
+           WHERE id=? AND status='queued' AND json_extract(payload,'$.budget_hold') IS NOT NULL""",
+        (json.dumps({"budget_hold": None, "wait_reason": None, "repeat_ok": True}), job_id))
+    if cursor.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(409, "This pause was already handled.")
+    changes = ({"budget": hold["proposed"], "acknowledged": hold.get("used", 0)} if body.resume else
+               {"error": "Stopped at the budget checkpoint.", "approval": None, "wait_reason": None})
+    await db.execute(
+        """UPDATE task_queue SET status=?,payload=json_patch(payload,?)
+           WHERE session_id=? AND division_id LIKE ? AND status='queued'""",
+        ("queued" if body.resume else "failed", json.dumps(changes), row[0], f"workflow:{data['message_id']}:%"))
+    await db.commit()
+    return {"resuming": body.resume}
+
+
 class AccountDecision(BaseModel):
     profile: str | None
 
@@ -1015,15 +1066,19 @@ class AccountDecision(BaseModel):
 @router.get("/activity")
 async def task_activity(db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
     async with db.execute(
-        """SELECT q.session_id, s.title, w.name as project, q.agent_slug as agent, q.status,
+        """SELECT q.id, q.session_id, s.title, w.name as project, q.agent_slug as agent, q.status,
+                  json_extract(q.payload,'$.budget_hold') AS hold,
                   json_extract(q.payload,'$.wait_reason') as reason,
                   json_extract(q.payload,'$.division.task_id') as task,
                   json_extract(q.payload,'$.started_at') as started_at
            FROM task_queue q JOIN sessions s ON q.session_id=s.id LEFT JOIN workspaces w ON s.workspace_id=w.id
            WHERE s.user_id=? AND q.status IN ('running','queued') AND q.division_id LIKE 'workflow:%'
-           ORDER BY q.status DESC, q.id LIMIT 50""", (user_id,),
+           ORDER BY (json_extract(q.payload,'$.budget_hold') IS NOT NULL) DESC, q.status DESC, q.id LIMIT 50""", (user_id,),
     ) as cursor:
         jobs = [dict(row) for row in await cursor.fetchall()]
+        for job in jobs:
+            if job["hold"]:
+                job["hold"] = json.loads(job["hold"])
     return {"jobs": jobs, "approvals": await switching.pending(db, user_id)}
 
 

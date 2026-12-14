@@ -1,7 +1,7 @@
 {
   "name": "ai-cli-orchestrator-ui",
   "private": true,
-  "version": "0.9.2-beta.7",
+  "version": "0.9.2-beta.8",
   "type": "module",
   "scripts": {
     "build": "tsc -b && vite build",

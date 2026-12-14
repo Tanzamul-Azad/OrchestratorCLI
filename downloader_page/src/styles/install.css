@@ -100,3 +100,46 @@ footer a { color:#dedce8 }
   footer { font-size:12px }
 }
 @media(max-width:380px) { nav a:last-child { display:none } }
+
+h1 { font-size:clamp(36px,4.85vw,68px) }
+.work { padding:84px 0; display:grid; grid-template-columns:42% minmax(0,1fr); align-items:center; border-top:var(--rule); gap:5% }
+.intro p { max-width:39ch; font-size:16px; line-height:1.75 }
+.modes { display:inline-flex; gap:4px; margin-top:28px; background:#16151a; padding:4px; border:var(--rule); border-radius:12px }
+.modes button { font:650 13px Manrope,sans-serif; border:none; border-radius:8px; background:none; color:#bab8c4; padding:11px 15px; cursor:pointer }
+.modes button[aria-pressed=true] { color:#140d20; background:#e2d7ff }
+.score { background:linear-gradient(150deg,#1c1827,#0e0e13 48%); border:1px solid #393344; border-radius:18px; padding:clamp(22px,3vw,40px) }
+.caption { display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; color:var(--lilac); font:12px/1.5 Consolas,monospace }
+.score h3 { font-size:clamp(19px,2vw,25px); line-height:1.32; margin:15px 0 24px }
+.score li { padding-left:34px; display:grid; grid-template-columns:1fr auto; align-items:center; gap:3px 14px }
+.score li::before { width:18px; height:18px; line-height:18px; font-size:10px; color:#d5c7ff; border-color:#725aa1 }
+.score li:not(:last-child)::after { position:absolute; content:""; top:25px; bottom:-13px; left:10px; width:1px; background:#53416e }
+.score li+li { margin-top:17px }
+.score li span { color:#c8baff; font:13px Consolas,monospace }
+.score p { grid-column:1/-1; font-size:14px }
+.score .fine { border-top:var(--rule); margin-top:24px; padding-top:16px; font-size:12px }
+.benefits h2 { max-width:13ch }
+@media(prefers-reduced-motion:no-preference) {
+  .score li { animation:enter-step .32s ease both }
+  .score li:nth-child(2) { animation-delay:.06s }
+  .score li:nth-child(3) { animation-delay:.12s }
+  .score li:nth-child(4) { animation-delay:.18s }
+  .score li:nth-child(5) { animation-delay:.24s }
+  @keyframes enter-step { from {opacity:0; transform:translateY(5px)} }
+}
+@media(max-width:900px) { nav { gap:16px } .notes {display:none} }
+@media(max-width:800px) {
+  .work { grid-template-columns:minmax(0,1fr); gap:26px; padding:48px 0 }
+  .intro h2 { margin-bottom:14px }
+  .intro p { max-width:58ch }
+}
+@media(max-width:680px) {
+  h1 { font-size:clamp(30px,8.6vw,47px) }
+  .brand { font-size:16px }
+  nav { gap:12px; font-size:12px }
+  .modes button { padding:10px 12px }
+}
+@media(max-width:440px) {
+  header { flex-wrap:wrap; height:auto; padding:15px 0; gap:10px }
+  nav { width:100% }
+  nav a:last-child { display:inline }
+}

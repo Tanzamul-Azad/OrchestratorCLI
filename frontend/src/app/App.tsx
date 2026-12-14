@@ -212,7 +212,7 @@ function Shell() {
           { signal, timeoutMs: 3500 },
         );
         if (!response.ok) return;
-        const rows = (await response.json()) as (Pick<Division, "status" | "error" | "output" | "model" | "attempts" | "wait_reason" | "wait_until" | "reported_tokens"> & {
+        const rows = (await response.json()) as (Pick<Division, "status" | "error" | "output" | "model" | "attempts" | "wait_reason" | "wait_until" | "reported_tokens" | "budget"> & {
           execution_id: string;
           agent: string;
         })[];
@@ -228,14 +228,14 @@ function Shell() {
                 division.status === run.status && division.output === run.output &&
                 division.error === run.error && division.model === run.model &&
                 division.active_agent === run.agent && division.wait_until === run.wait_until &&
-                division.reported_tokens === run.reported_tokens &&
+                division.reported_tokens === run.reported_tokens && division.budget === run.budget &&
                 division.wait_reason === run.wait_reason &&
                 JSON.stringify(division.attempts) === JSON.stringify(run.attempts)
               )) return division;
               changedDivisions = true;
               return {
                 ...division, status: run.status, output: run.output, error: run.error, model: run.model,
-                active_agent: run.agent, reported_tokens: run.reported_tokens, attempts: run.attempts, wait_until: run.wait_until, wait_reason: run.wait_reason,
+                active_agent: run.agent, budget: run.budget, reported_tokens: run.reported_tokens, attempts: run.attempts, wait_until: run.wait_until, wait_reason: run.wait_reason,
               };
             });
             if (!changedDivisions) return message;
@@ -967,6 +967,8 @@ function Shell() {
         mode={chatMode}
         onModeChange={setChatMode}
         modelGroups={modelGroups}
+        teamGroups={brains.filter(b => b.ready && b.auth_type === "subscription_cli")
+          .map(b => ({provider:b.provider_id,label:b.display_name,models:Array.from(new Set(b.models ?? []))}))}
         modelChoice={modelChoice}
         onModelChange={(choice) => setModelSelections((previous) => ({ ...previous, [selectedTarget]: choice }))}
         effort={selectedEffort}

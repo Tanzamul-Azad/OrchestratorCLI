@@ -41,6 +41,35 @@ class ProjectSelection(BaseModel):
     file_chat: Optional[int] = None
 
 
+from backend.services.orchestrator.policy import Policy, load_policy
+
+
+@router.get("/projects/{project_id}/team")
+async def project_team(project_id: int, db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    await instructions(project_id, db, user_id)
+    return await load_policy(db, user_id, project_id)
+
+
+class TeamSettings(Policy):
+    instructions: Optional[str] = Field(default=None, max_length=4000)
+
+
+@router.put("/projects/{project_id}/team")
+async def save_team(project_id: int, body: TeamSettings, db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
+    from .onboarding import _set_preference
+    from backend.services.orchestrator.workflow import WORKERS
+    await instructions(project_id, db, user_id)
+    for role, route in body.routes.items():
+        if route.model and route.model not in WORKERS[route.agent].default_models:
+            raise HTTPException(422, f"Refresh models and choose a listed model for {role}.")
+    if body.instructions is not None:
+        await _set_preference(db, user_id, f"project.instructions.{project_id}", body.instructions.strip(), "workspace")
+    saved = Policy.model_validate(body.model_dump(exclude={"instructions"}))
+    await _set_preference(db, user_id, f"project.team.{project_id}", saved.model_dump_json(), "workspace")
+    await db.commit()
+    return saved
+
+
 class ProjectInstructions(BaseModel):
     text: str = Field(max_length=4000)
 
