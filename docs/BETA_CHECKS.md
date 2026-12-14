@@ -27,6 +27,14 @@ The new setting is off by default. It allows the app to attach an explicitly nam
 
 87 backend tests and 3 usage display tests passed. A browser test verified the opt-in, saved settings and the narrow layout.
 
+The [beta.11 first-run test](https://github.com/Tanzamul-Azad/OrchestratorCLI/actions/runs/49296704774) passed on Windows Server 2022 in 1 minute 56 seconds. It verified the public download, fresh per-user setup, project and chat creation, restored small-file preference, role settings and budget after restart, private Node and Codex installation, and uninstall. It did not complete browser sign-in. A separate [site download](https://tanzamul-azad.github.io/OrchestratorCLI/) matched both SHA-256 and the local SHA-512 manifest. The installer is unsigned.
+
+SHA-256 for 0.9.2-beta.11
+
+~~~text
+f087dfe27a4eae070145d32129a631d587f3b6c1bd69cd25aa77f14d0b780b41
+~~~
+
 ## Beta.10 live checks
 
 Three connected subscription CLIs advertised 34 selections. Each assignment read a local CSV and computed the paid amount less refunds, ignoring void rows. Each input had a different expected result. The project reference was supplied through saved instructions. Checks covered the result, reference, unchanged input, actual worker, selected model and a matching account receipt. An alias can be the requested CLI identifier when the provider does not return a model identifier. CLI counters include cached context and cannot establish subscription charges.
