@@ -204,6 +204,25 @@ async def run_cli(
     return proc.returncode, *(_strip_ansi(data.decode("utf-8", errors="replace")).strip() for data in (stdout, stderr))
 
 
+async def check_codex_windows_workspace(exe: str, cwd: str, *, read_only: bool) -> None:
+    """Check a local command under the same sandbox before spending worker quota."""
+    mode = "read-only" if read_only else "workspace-write"
+    shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+    command = [exe, "sandbox", "-c", f'sandbox_mode="{mode}"', "--",
+               str(shell), "/d", "/c", "echo", "ORCHESTRATOR_OK"]
+    try:
+        code, output, diagnostic = await run_cli(command, "codex", cwd=cwd, timeout=20)
+    except (OSError, asyncio.TimeoutError):
+        raise RuntimeError("Codex could not start its Windows sandbox. Check the project folder and retry.") from None
+    if code or "ORCHESTRATOR_OK" not in output:
+        if "unexpected argument" in diagnostic.lower() or "unrecognized subcommand" in diagnostic.lower():
+            raise RuntimeError("Update Codex CLI to check Windows workspace access before running tasks.")
+        raise RuntimeError(
+            "Codex could not open this project in its Windows sandbox. Try a project folder owned by "
+            "your Windows user or repair Codex setup. This worker did not send a model request."
+        )
+
+
 def _activity_from_cli(binary: str, line: bytes) -> str | None:
     """Allowlist observable work events without exposing model reasoning, commands, or tool output."""
     try:
@@ -674,6 +693,10 @@ class CLISubscriptionProvider(LLMProvider):
             if health.status != ProviderHealthStatus.HEALTHY:
                 raise RuntimeError("Codex could not verify a ChatGPT sign-in. Connect the account in Providers.")
             auth_source = "chatgpt"
+            if worker and cwd and sys.platform == "win32":
+                if on_activity:
+                    on_activity("Checking Codex access to the project folder")
+                await check_codex_windows_workspace(exe, cwd, read_only=read_only)
         cli_input = prompt
         if self.binary == "agy":
             cli_input = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"

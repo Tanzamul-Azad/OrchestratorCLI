@@ -5,7 +5,8 @@ const {execFileSync} = require("node:child_process");
 const {createHash} = require("node:crypto");
 
 const root = path.resolve(__dirname, "../..");
-const version = "0.9.2-beta.5";
+const version = require("../package.json").version;
+if (!/^\d+\.\d+\.\d+-beta\.\d+$/.test(version)) throw new Error("Expected a beta version.");
 const stage = path.join(root, "release", version);
 const output = path.join(root, "temp", "windows-" + version);
 const site = path.join(stage,"site");

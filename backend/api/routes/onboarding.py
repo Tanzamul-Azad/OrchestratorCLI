@@ -426,7 +426,7 @@ async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -
 
     if not fresh:
         try:
-            version_rc, version, stderr = await run_cli([exe, "--version"], spec["binary"], timeout=5.0)
+            version_rc, version, stderr = await run_cli([exe, "--version"], spec["binary"], timeout=12.0)
             if version_rc == 0 and (version or stderr):
                 result["version"] = (version or stderr).splitlines()[0][:80]
         except (OSError, asyncio.TimeoutError):

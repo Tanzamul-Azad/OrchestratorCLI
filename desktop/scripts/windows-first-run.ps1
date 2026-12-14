@@ -1,8 +1,8 @@
 # Disposable hosted Windows runners only. Do not install over a developer's desktop.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
-$version = '0.9.2-beta.5'
-$expected = '495f0f19748e43f60715c8e774e38628963dd19ae985ea38d69345d43ac1d98d'
+$version = '0.9.2-beta.6'
+$expected = 'e42e2dd233b431430904cc218742e5652c44d2fe34fdef95a04ca4fb81816617'
 $index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
 $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
 if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
@@ -28,7 +28,14 @@ Write-Host 'PASS per-user setup in a path with spaces'
 $log = Join-Path $profilePath 'logs\main.log'
 function Start-Beta {
   $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
-  $script:app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+  # Hide the hosted runner's development toolchain from this process only.
+  $original = $env:Path
+  try {
+    $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+    $script:app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+  } finally {
+    $env:Path = $original
+  }
   for ($i=0; $i -lt 90; $i++) {
     Start-Sleep 1
     if (Test-Path $log) {
@@ -53,6 +60,7 @@ function Post-Json($route, $payload) {
 try {
   Start-Beta
   $node = (Invoke-RestMethod "$url/api/installer/status").node
+  if ($node.installed) { throw "Expected no Node on initial PATH" }
   Write-Host "Node installed=$($node.installed) version=$($node.version)"
   $status = Invoke-RestMethod "$url/api/onboarding/cli-auth-status"
   foreach ($cli in $status.clis) { Write-Host "$($cli.id) installed=$($cli.installed) signedIn=$($cli.logged_in)" }
@@ -81,7 +89,15 @@ try {
   $provider = (Invoke-RestMethod "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
   Write-Host "Codex installed=$($provider.installed) signedIn=$($provider.logged_in) version=$($provider.version)"
   $bin = Join-Path $env:USERPROFILE '.ai-clis\node_modules\.bin\codex.cmd'
-  if (Test-Path $bin) { & $bin --version }
+  if (!(Test-Path $bin)) { throw 'Codex launcher missing' }
+  $runtime = (Invoke-RestMethod "$url/api/installer/status").node
+  if (!$runtime.meets_requirement) { throw 'Node unavailable after setup' }
+  Write-Host "PASS private Node.js $($runtime.version) with no global install"
+  Stop-Beta
+  Start-Beta
+  $again = (Invoke-RestMethod "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  if (!$again.installed -or $again.logged_in -or !$again.version) { throw 'CLI detection failed after app restart' }
+  Write-Host 'PASS CLI and runtime survived restart'
   if (!$provider.installed -or $provider.logged_in -or !$provider.version) { throw 'CLI installed or login status incorrect' }
   Write-Host 'PASS Codex installed via app, sign-in still required'
 } finally {

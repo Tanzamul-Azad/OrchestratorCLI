@@ -72,12 +72,14 @@ export function InlineLoginTerminal({
   session,
   onClose,
   onVerified,
+  onRetry,
   verification,
   checking,
 }: {
   session: ActiveLoginTerm;
   onClose: () => void;
   onVerified: () => void;
+  onRetry?: () => void;
   verification: string;
   checking: boolean;
 }) {
@@ -145,7 +147,7 @@ export function InlineLoginTerminal({
 
   return (
     <div className="mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-[#0B0D11] dark:border-zinc-700">
-      <div className="flex items-center justify-between border-b border-zinc-800 bg-[#12151C] px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-[#12151C] px-3 py-1.5">
         <div className="flex items-center gap-2 font-mono text-[10.5px] text-zinc-300">
           <TerminalIcon className="h-3 w-3 text-emerald-400" />
           <span>{session.name} sign-in</span>
@@ -160,6 +162,10 @@ export function InlineLoginTerminal({
           >
             {checking ? "Checking…" : "Check sign-in"}
           </button>
+          {onRetry && <button type="button" onClick={onRetry} disabled={checking}
+            className="rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50">
+            Restart sign-in
+          </button>}
           <button
             type="button"
             onClick={onClose}
@@ -171,7 +177,7 @@ export function InlineLoginTerminal({
         </div>
       </div>
       <div className="px-3 py-2 text-xs leading-relaxed text-zinc-300">
-        {session.authHint} Return here after signing in. Orchestrator checks the connection automatically.
+        {session.authHint} Return here after signing in. If the browser did not open or the page expired, restart sign-in.
         {verification && <p role="status" className="mt-1 text-amber-300">{verification}</p>}
       </div>
       <div ref={containerRef} className="h-[200px] px-2 pb-2" />
@@ -202,6 +208,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const authRequest = useRef(0);
   const folderRequest = useRef(0);
   const [validatingFolder, setValidatingFolder] = useState(false);
+  const [installError, setInstallError] = useState("");
   const [installingSlug, setInstallingSlug] = useState<string | null>(null);
   const [installMsg, setInstallMsg] = useState("");
   const [loginTerm, setLoginTerm] = useState<ActiveLoginTerm | null>(null);
@@ -265,12 +272,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     setLoadingAuth(true);
     setAuthError("");
     try {
-      const res = await apiFetch("/onboarding/cli-auth-status" + (fresh ? "?fresh=true" : ""), { timeoutMs: 20_000 });
+      const res = await apiFetch("/onboarding/cli-auth-status" + (fresh ? "?fresh=true" : ""), { timeoutMs: 35_000 });
       if (!res.ok) throw new Error("Account checks unavailable");
       const data = (await res.json()) as { clis?: CliAuthItem[] };
       const list = (data.clis ?? []).filter((item) => ["claude", "gemini", "codex"].includes(item.id));
       if (request === authRequest.current) {
         setCliItems(list);
+        setInstallError("");
       }
       return list;
     } catch {
@@ -345,6 +353,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
   const handleInstallCli = async (item: CliAuthItem) => {
     if (installingSlug) return;
+    setInstallError("");
     setInstallingSlug(item.id);
     setInstallMsg(`Installing ${item.name}…`);
     try {
@@ -353,24 +362,24 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         timeoutMs: 180_000,
       });
       if (!res.ok) {
-        toast.error(`Failed to install ${item.name}`);
+        setInstallError("Setup could not start. Check the local engine and try again.");
         return;
       }
       let completed = false;
       let failure = "";
       await readSseJsonStream(res, (ev) => {
         if (typeof ev.message === "string" && ev.message) setInstallMsg(ev.message);
-        if (ev.status === "error") failure = String(ev.message || "Installation failed.");
+        if (ev.status === "error" && !failure) failure = String(ev.message || "Installation failed.");
         if (ev.slug === item.installer_slug && (ev.status === "done" || ev.status === "already_installed")) completed = true;
       });
       const detected = (await fetchCliAuthStatus(true)).some((account) => account.id === item.id && account.installed);
-      if (completed && detected) {
+      if (completed && detected && !failure) {
         toast.success(`${item.name} installed. Sign in to connect your account.`);
       } else {
-        toast.error(failure || `Could not verify the ${item.name} installation. Refresh to check again.`);
+        setInstallError(failure || "The CLI could not be verified. Click Refresh or try installing again.");
       }
     } catch (err) {
-      toast.error(`Install error: ${err}`);
+      setInstallError("Setup was interrupted. Check your network, then click Refresh before retrying.");
     } finally {
       setInstallingSlug(null);
       setInstallMsg("");
@@ -379,6 +388,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
   const handleStartLogin = async (item: CliAuthItem) => {
     if (startingLogin || activeLogin.current) return;
+    setInstallError("");
     setStartingLogin(item.id);
     try {
       const res = await apiFetch(`/onboarding/cli-login/${item.id}`, {
@@ -407,13 +417,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const closeLogin = useCallback((session: ActiveLoginTerm) => {
+  const closeLogin = useCallback(async (session: ActiveLoginTerm) => {
     if (activeLogin.current?.runtimeId !== session.runtimeId) return;
     activeLogin.current = null;
     pendingCheck.current = null;
     setLoginTerm(null);
     setCheckingLogin(false);
-    void apiFetch(`/runtimes/${session.runtimeId}`, { method: "DELETE" }).catch(() => {});
+    await apiFetch(`/runtimes/${session.runtimeId}`, { method: "DELETE" }).catch(() => {});
   }, []);
 
   const verifyLogin = useCallback(async (session: ActiveLoginTerm, manual = false) => {
@@ -433,7 +443,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         closeLogin(session);
         toast.success(`${ACCOUNT_NAMES[session.slug]} connected.`);
       } else if (manual) {
-        setLoginFeedback("Sign-in is still pending. Complete it in your browser, then check again.");
+        setLoginFeedback("Finish in your browser. If the page closed or expired, choose Restart sign-in.");
       }
     } catch {
       if (manual && activeLogin.current?.runtimeId === session.runtimeId) {
@@ -728,6 +738,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 </button>
               </div>
 
+              {installError && <p role="alert" className="mt-3 text-sm text-amber-700 dark:text-amber-200">{installError}</p>}
               {authError && <p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-200">{authError}</p>}
               <div aria-busy={loadingAuth} className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
                 {loadingAuth && cliItems.length === 0 ? (
@@ -832,9 +843,16 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
                         {isSigningIn && loginTerm && (
                           <InlineLoginTerminal
+                            key={loginTerm.runtimeId}
                             session={loginTerm}
                             onClose={() => closeLogin(loginTerm)}
                             onVerified={() => void verifyLogin(loginTerm, true)}
+                            onRetry={async () => {
+                              if (activeLogin.current !== loginTerm) return;
+                              setStartingLogin(item.id);
+                              await closeLogin(loginTerm);
+                              await handleStartLogin(item);
+                            }}
                             verification={loginFeedback}
                             checking={checkingLogin}
                           />

@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.6 · 14 December 2026
+
+- Added **Restart sign-in** to onboarding. Installation errors stay visible while you troubleshoot.
+- Added a checksum-verified, per-user Node.js runtime for Windows x64 CLI setup when Node or npm is missing.
+- Check that an installed CLI can launch before reporting success.
+- Test the Windows sandbox before sending a Codex worker prompt. Inaccessible projects now show a folder-specific error.
+- Added a manual Windows installer test for setup, empty accounts, session persistence, CLI installation, restart and uninstall.
+
 ## 0.9.2-beta.5 · 14 December 2026
 
 - Added project chats, reusable instructions, plan-only mode and task progress.

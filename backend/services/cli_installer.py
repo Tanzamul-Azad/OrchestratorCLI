@@ -12,6 +12,9 @@ All npm installs use --prefix so no admin/root is required.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import tempfile
+import zipfile
 import json
 import logging
 import os
@@ -37,6 +40,24 @@ def get_cli_prefix() -> Path:
     return Path.home() / ".ai-clis"
 
 
+# Only used on Windows x64 when no compatible Node/npm pair is available.
+# Pin the vendor zip and its digest together. Never execute an unverified MSI.
+_NODE_DIST = "node-v26.15.0-win-x64"
+_NODE_SHA256 = "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
+
+
+def _portable_node() -> Path:
+    return get_cli_prefix() / "runtime" / _NODE_DIST
+
+
+def _node_env() -> dict:
+    env = os.environ.copy()
+    runtime = _portable_node()
+    if sys.platform == "win32" and (runtime / "node.exe").is_file() and (runtime / "npm.cmd").is_file():
+        env["PATH"] = os.pathsep.join((str(runtime), env.get("PATH", "")))
+    return env
+
+
 def get_cli_bin_dir() -> Path:
     """Return the .bin directory inside the CLI prefix (npm puts binaries here)."""
     return get_cli_prefix() / "node_modules" / ".bin"
@@ -54,7 +75,7 @@ def get_cli_bin_dirs() -> list:
         prefix / ".bin",                    # legacy / flat installs
     ]
     if sys.platform == "win32":
-        candidates.append(prefix)           # some Windows CLIs land directly in prefix
+        candidates.extend([prefix, _portable_node()])
     return [p for p in candidates if p.is_dir()]
 
 
@@ -109,18 +130,19 @@ class CLIStatus:
 def detect_node() -> NodeStatus:
     """Check if Node.js ≥ 18 and npm are available."""
     try:
-        node_cmd = shutil.which("node")
-        npm_cmd = shutil.which("npm")
+        env = _node_env()
+        node_cmd = shutil.which("node", path=env.get("PATH"))
+        npm_cmd = shutil.which("npm", path=env.get("PATH"))
         if not node_cmd or not npm_cmd:
             return NodeStatus(installed=False, error="node or npm not found in PATH")
 
         node_result = subprocess.run(
             [node_cmd, "--version"],
-            capture_output=True, text=True, timeout=8
+            capture_output=True, text=True, timeout=8, env=env
         )
         npm_result = subprocess.run(
             [npm_cmd, "--version"],
-            capture_output=True, text=True, timeout=8
+            capture_output=True, text=True, timeout=8, env=env
         )
         if node_result.returncode != 0 or npm_result.returncode != 0:
             return NodeStatus(installed=False, error="node or npm returned non-zero")
@@ -140,63 +162,46 @@ def detect_node() -> NodeStatus:
         return NodeStatus(installed=False, error=str(exc))
 
 
-async def install_node_windows(emit) -> bool:
-    """
-    Install Node.js LTS on Windows via winget.
-    Falls back to downloading the .msi installer if winget is unavailable.
-    """
-    await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
-                               "Checking winget availability...", 5))
-
-    # Try winget first (available on Windows 10 1709+ / Windows 11)
-    winget = shutil.which("winget")
-    if winget:
-        await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
-                                   "Installing Node.js LTS via winget...", 15))
+def _install_portable_node() -> None:
+    target = _portable_node()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    version = _NODE_DIST.split("-")[1]
+    url = f"https://nodejs.org/dist/{version}/{_NODE_DIST}.zip"
+    with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
+        archive = Path(scratch) / "node.zip"
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(url, timeout=45) as response, archive.open("wb") as stream:
+            while block := response.read(1024 * 1024):
+                if stream.tell() + len(block) > 128 * 1024 * 1024:
+                    raise ValueError("Unexpected runtime size")
+                digest.update(block)
+                stream.write(block)
+        if digest.hexdigest() != _NODE_SHA256:
+            raise ValueError("Node.js checksum mismatch")
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(scratch)
+        unpacked = Path(scratch) / _NODE_DIST
+        if not all((unpacked / file).is_file() for file in ("node.exe", "npm.cmd", "node_modules/npm/bin/npm-cli.js")):
+            raise ValueError("Incomplete Node.js bundle")
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "winget", "install", "OpenJS.NodeJS.LTS",
-                "--silent", "--accept-package-agreements",
-                "--accept-source-agreements",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            async for line in _read_lines(proc):
-                await emit(CLIInstallEvent("node", InstallStatus.RUNNING, line.strip(), 40))
-            await proc.wait()
-            if proc.returncode == 0:
-                await emit(CLIInstallEvent("node", InstallStatus.DONE,
-                                           "Node.js installed via winget.", 100))
-                return True
-        except Exception as exc:
-            logger.warning("winget failed: %s", exc)
+            unpacked.rename(target)
+        except FileExistsError:
+            if not (target / "node.exe").is_file():
+                raise
 
-    # Fallback: download the MSI
+
+async def install_node_windows(emit) -> bool:
     await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
-                               "Downloading Node.js LTS .msi installer...", 20))
+        "Preparing a private Node.js runtime for your CLI tools…", 10))
     try:
-        msi_url = _get_node_msi_url()
-        tmp = Path(os.environ.get("TEMP", "C:\\Temp")) / "node_lts_installer.msi"
-        await asyncio.to_thread(_download_file, msi_url, tmp)
-        await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
-                                   "Running MSI installer (silent)...", 60))
-        proc = await asyncio.create_subprocess_exec(
-            "msiexec", "/i", str(tmp), "/quiet", "/norestart",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        await proc.wait()
-        tmp.unlink(missing_ok=True)
-        if proc.returncode == 0:
-            await emit(CLIInstallEvent("node", InstallStatus.DONE,
-                                       "Node.js installed via .msi.", 100))
-            return True
+        await asyncio.to_thread(_install_portable_node)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        logger.warning("Node runtime setup failed: %s", exc)
         await emit(CLIInstallEvent("node", InstallStatus.ERROR,
-                                   f"MSI installer failed (code {proc.returncode})", 100))
+            "Could not prepare Node.js. Check your connection and retry, or install Node.js LTS from nodejs.org.", 100))
         return False
-    except Exception as exc:
-        await emit(CLIInstallEvent("node", InstallStatus.ERROR, str(exc), 100))
-        return False
+    await emit(CLIInstallEvent("node", InstallStatus.DONE, "Local Node.js runtime ready.", 100))
+    return True
 
 
 async def install_node_macos(emit) -> bool:
@@ -310,40 +315,19 @@ def detect_cli(slug: str, bin_name: str) -> CLIStatus:
     Check if a CLI binary is available — first in ~/.ai-clis/node_modules/.bin, then in PATH.
     Returns CLIStatus with installed=True and the path if found.
     """
-    # Check local prefix first
-    local_bin = get_cli_bin_dir() / bin_name
-    candidates = [local_bin]
-    if platform.system().lower() == "windows":
-        candidates += [local_bin.with_suffix(".cmd"), local_bin.with_suffix(".ps1")]
-
-    for candidate in candidates:
-        if candidate.exists():
-            try:
-                result = subprocess.run(
-                    [str(candidate), "--version"],
-                    capture_output=True, text=True, timeout=10
-                )
-                ver = result.stdout.strip() or result.stderr.strip()
-                return CLIStatus(slug=slug, name=bin_name, installed=True,
-                                 version=ver, bin_path=str(candidate))
-            except Exception:
-                pass
-
-    # Check global PATH
-    global_bin = shutil.which(bin_name)
-    if global_bin:
+    env = _node_env()
+    search = os.pathsep.join([*(str(p) for p in get_cli_bin_dirs()), env.get("PATH", "")])
+    binary = shutil.which(bin_name, path=search)
+    if binary:
         try:
-            result = subprocess.run(
-                [global_bin, "--version"],
-                capture_output=True, text=True, timeout=10
-            )
-            ver = result.stdout.strip() or result.stderr.strip()
-            return CLIStatus(slug=slug, name=bin_name, installed=True,
-                             version=ver, bin_path=global_bin)
-        except Exception:
-            return CLIStatus(slug=slug, name=bin_name, installed=True,
-                             bin_path=global_bin)
-
+            result = subprocess.run([binary, "--version"], env=env,
+                capture_output=True, text=True, timeout=20, errors="replace")
+            version = (result.stdout or result.stderr).strip()
+            if result.returncode == 0 and version:
+                return CLIStatus(slug=slug, name=bin_name, installed=True,
+                                 version=version.splitlines()[0][:100], bin_path=binary)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     return CLIStatus(slug=slug, name=bin_name, installed=False)
 
 
@@ -351,25 +335,27 @@ async def install_cli(
     slug: str,
     npm_package: str,
     emit,
+    bin_name: Optional[str] = None,
 ) -> bool:
     """
     Install a single CLI via npm into ~/.ai-clis (no admin needed).
     Streams progress events via emit().
     """
     prefix = get_cli_prefix()
-    prefix.mkdir(parents=True, exist_ok=True)
 
     await emit(CLIInstallEvent(slug, InstallStatus.RUNNING,
                                f"Installing {npm_package} into {prefix}...", 10))
 
-    npm_cmd = shutil.which("npm") or "npm"
+    env = _node_env()
+    npm_cmd = shutil.which("npm", path=env.get("PATH")) or "npm"
     try:
+        prefix.mkdir(parents=True, exist_ok=True)
         proc = await asyncio.create_subprocess_exec(
             npm_cmd, "install", "--prefix", str(prefix),
             npm_package,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ, "NPM_CONFIG_UPDATE_NOTIFIER": "false"},
+            env={**env, "NPM_CONFIG_UPDATE_NOTIFIER": "false"},
         )
         last_pct = 10
         async for line in _read_lines(proc):
@@ -383,6 +369,10 @@ async def install_cli(
 
         await proc.wait()
         if proc.returncode == 0:
+            if bin_name and not (await asyncio.to_thread(detect_cli, slug, bin_name)).installed:
+                await emit(CLIInstallEvent(slug, InstallStatus.ERROR,
+                    "The CLI was downloaded but could not start. Retry setup or check your Node.js installation.", 100))
+                return False
             await emit(CLIInstallEvent(slug, InstallStatus.DONE,
                                        f"{npm_package} installed successfully.", 100))
             return True
@@ -402,6 +392,18 @@ async def install_cli(
 # ---------------------------------------------------------------------------
 # High-level service
 # ---------------------------------------------------------------------------
+
+async def _drive_install(run, queue, slug: str):
+    """Deliver a final event even when a platform installer raises unexpectedly."""
+    try:
+        await run()
+    except Exception as exc:
+        logger.warning("CLI installation failed for %s: %s", slug, exc)
+        await queue.put(CLIInstallEvent(slug, InstallStatus.ERROR,
+            "Unexpected installer failure. Check your connection and retry.", 100))
+    finally:
+        await queue.put(None)
+
 
 class CLIInstallerService:
     """
@@ -492,9 +494,8 @@ class CLIInstallerService:
 
         async def _run():
             await ensure_node(emit)
-            await queue.put(None)  # sentinel
 
-        asyncio.create_task(_run())
+        asyncio.create_task(_drive_install(_run, queue, "node"))
         while True:
             event = await queue.get()
             if event is None:
@@ -534,7 +535,6 @@ class CLIInstallerService:
                     slug, InstallStatus.ERROR,
                     "Node.js installation failed — cannot continue.", 100
                 ))
-                await queue.put(None)
                 return
 
             # 2. Check if already installed
@@ -544,14 +544,12 @@ class CLIInstallerService:
                     slug, InstallStatus.ALREADY_INSTALLED,
                     f"{entry['name']} is already installed ({existing.version}).", 100
                 ))
-                await queue.put(None)
                 return
 
             # 3. Install
-            await install_cli(slug, npm_package, emit)
-            await queue.put(None)
+            await install_cli(slug, npm_package, emit, bin_name)
 
-        asyncio.create_task(_run())
+        asyncio.create_task(_drive_install(_run, queue, slug))
         while True:
             event = await queue.get()
             if event is None:
@@ -581,7 +579,6 @@ class CLIInstallerService:
                     "node", InstallStatus.ERROR,
                     "Node.js installation failed — aborting.", 100
                 ))
-                await queue.put(None)
                 return
 
             for entry in entries:
@@ -595,11 +592,9 @@ class CLIInstallerService:
                         f"{entry['name']} already installed.", 100
                     ))
                     continue
-                await install_cli(slug, npm_package, emit)
+                await install_cli(slug, npm_package, emit, bin_name)
 
-            await queue.put(None)
-
-        asyncio.create_task(_run())
+        asyncio.create_task(_drive_install(_run, queue, "all"))
         while True:
             event = await queue.get()
             if event is None:
@@ -641,21 +636,6 @@ async def _read_lines(proc: asyncio.subprocess.Process):
         if not line:
             break
         yield line.decode(errors="replace")
-
-
-def _get_node_msi_url() -> str:
-    """Return the Windows MSI URL for the current Node.js LTS release."""
-    arch = "x64" if platform.machine().endswith("64") else "x86"
-    # Node.js LTS download index
-    index_url = "https://nodejs.org/dist/index.json"
-    with urllib.request.urlopen(index_url, timeout=15) as resp:
-        releases = json.loads(resp.read())
-    lts_releases = [r for r in releases if r.get("lts")]
-    latest = lts_releases[0]
-    version = latest["version"]
-    return (
-        f"https://nodejs.org/dist/{version}/node-{version}-{arch}.msi"
-    )
 
 
 def _get_node_pkg_url() -> str:

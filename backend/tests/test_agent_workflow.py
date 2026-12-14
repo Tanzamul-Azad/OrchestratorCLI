@@ -263,6 +263,8 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         async def cli(argv,binary,**kwargs):
             if "login" in argv:
                 return 0, "Logged in using ChatGPT", ""
+            if "sandbox" in argv:
+                return 0, "ORCHESTRATOR_OK", ""
             key = kwargs["prompt"]
             if environments:
                 overlap.set()

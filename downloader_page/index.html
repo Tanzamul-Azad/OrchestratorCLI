@@ -18,17 +18,17 @@
     <a class="brand" href="#download"><img src="/mark.svg" alt="" width="36" height="36">Orchestrator</a>
     <nav aria-label="Main">
       <a href="#install">Installation</a>
-      <a class="notes" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.5">Release notes</a>
+      <a class="notes" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.6">Release notes</a>
       <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
   <main class="wrap" id="download">
     <section class="hero" aria-labelledby="headline">
       <div class="copy">
-        <div class="edition"><i></i> Windows beta <b>/</b> 0.9.2-beta.5</div>
+        <div class="edition"><i></i> Windows beta <b>/</b> 0.9.2-beta.6</div>
         <h1 id="headline">Your agents.<br><em>One workspace.</em></h1>
         <p>Plan with Claude Code, build with Codex and ask Antigravity to review. Keep the same project context through every handoff.</p>
-        <a class="cta" href="DOWNLOAD_ROOT/AI-Orchestrator-Setup-0.9.2-beta.5.exe" download>
+        <a class="cta" href="DOWNLOAD_ROOT/AI-Orchestrator-Setup-0.9.2-beta.6.exe" download>
           <svg width="19" height="19" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M0 0h9.3v9.3H0zm10.7 0H20v9.3h-9.3zM0 10.7h9.3V20H0zm10.7 0H20V20h-9.3z"/></svg>
           Download for Windows
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg>
@@ -51,7 +51,7 @@
       <div><small>01 &nbsp;/&nbsp; Setup</small><h2>First launch</h2></div>
       <ol>
         <li><h3>Check the installer</h3><p>Compare the <a href="#verify">file checksum</a> before opening Setup. This beta is unsigned. If Windows blocks it, wait for a signed build.</p></li>
-        <li><h3>Connect an agent</h3><p>Open AI Orchestrator Beta. Choose one CLI and follow the browser sign-in. Add others later in Settings → Providers.</p></li>
+        <li><h3>Connect an agent</h3><p>Open AI Orchestrator Beta. Choose one CLI. Install it if prompted, then sign in through your browser. Add others later in Settings → Providers.</p></li>
         <li><h3>Try a plan</h3><p>Open a test copy of your project. Select <strong>Plan only</strong> and ask for a change. Review the plan before letting agents edit files.</p></li>
       </ol>
     </section>
@@ -60,11 +60,13 @@
       <div class="questions">
         <details id="verify"><summary>How do I verify the download?</summary>
           <p>In your Downloads folder, open PowerShell and run</p>
-          <code>Get-FileHash .&#92;AI-Orchestrator-Setup-0.9.2-beta.5.exe -Algorithm SHA256 | Select-Object -ExpandProperty Hash</code>
+          <code>Get-FileHash .&#92;AI-Orchestrator-Setup-0.9.2-beta.6.exe -Algorithm SHA256 | Select-Object -ExpandProperty Hash</code>
           <p>Check that every character matches this SHA-256 value. Letter case can differ. A matching file hash does not verify the publisher.</p>
           <code>INSTALLER_DIGEST</code>
           <a href="DOWNLOAD_ROOT/SHA256SUMS.txt">Download checksum ↓</a>
         </details>
+        <details><summary>What if sign-in does not open?</summary><p>Select Restart sign-in, choose your provider account in the browser and return to Orchestrator. If you forgot your password, recover it with your provider. You can also finish setup without an account and connect one later in Settings → Providers.</p></details>
+        <details><summary>Do I need to install developer tools first?</summary><p>The desktop app includes Python. Codex and Claude setup can install a private Node.js runtime if needed. You need an internet connection for downloads and sign-in. Antigravity uses Google's separate installer. Some projects require additional tools such as Git.</p></details>
         <details><summary>Which accounts can I use?</summary><p>Use an eligible free or paid login for each CLI. Your provider controls model access and usage limits. When a saved account runs out of quota, review the proposed switch before resuming.</p></details>
         <details><summary>What do agents have access to?</summary><p>Participating providers receive task context and project instructions. Agents can edit files and run commands in Team mode. Keep secrets out of prompts and use a test project with a clean backup.</p></details>
         <details><summary>How do I update or report a problem?</summary><p>Check <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases">GitHub Releases</a> for manual updates. <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new">Report a bug</a> with your Windows version and steps to reproduce. Leave out personal information, code and credentials.</p></details>
