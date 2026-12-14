@@ -1,0 +1,82 @@
+# Disposable hosted Windows runners only. Do not install over a developer's desktop.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
+$version = '0.9.2-beta.5'
+$expected = '495f0f19748e43f60715c8e774e38628963dd19ae985ea38d69345d43ac1d98d'
+$index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
+$link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
+if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
+$root = Join-Path $env:RUNNER_TEMP 'Windows Beta Check'
+New-Item -Type Directory $root | Out-Null
+$setup = Join-Path $root 'Setup.exe'
+$install = Join-Path $root 'Installed App'
+$profilePath = Join-Path $root 'New profile'
+$project = Join-Path $root 'Demo project'
+New-Item -Type Directory $project | Out-Null
+curl.exe -fsSL --retry 2 --max-time 150 -o $setup $link[0]
+if ($LASTEXITCODE -or (Get-FileHash $setup).Hash -ne $expected -or $index.Content -notmatch $expected) { throw 'Unverified download' }
+Write-Host 'PASS public download and pinned checksum'
+function Read-Registration {
+  Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'AI Orchestrator Beta'
+}
+if ((Read-Registration) -or (Test-Path $profilePath)) { throw 'Expected no previous installation' }
+$env:ORCHESTRATOR_QA_USER_DATA_DIR = $profilePath
+$installer = Start-Process $setup -WindowStyle Hidden -ArgumentList @('/S','/currentuser',"/D=$install") -Wait -PassThru
+$exe = Join-Path $install 'AI Orchestrator Beta.exe'
+if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $version) { throw 'First install failed' }
+Write-Host 'PASS per-user setup in a path with spaces'
+$log = Join-Path $profilePath 'logs\main.log'
+function Start-Beta {
+  $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
+  $script:app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+  for ($i=0; $i -lt 90; $i++) {
+    Start-Sleep 1
+    if (Test-Path $log) {
+      $lines = (Get-Content $log | Select-Object -Skip $before) -join ' '
+      if ($lines -match '\[ui\] (http://127.0.0.1:\d+)') {
+        $script:url = $Matches[1]
+        if ((Invoke-RestMethod "$url/api/health").status -ne 'healthy') { throw 'Unhealthy backend' }
+        if ((Invoke-WebRequest $url).Content -notmatch 'id="root"') { throw 'Missing UI' }
+        return
+      }
+    }
+    if ($app.HasExited) { throw "App exited $($app.ExitCode)" }
+  }
+  throw 'App startup timed out'
+}
+function Stop-Beta {
+  if ($app -and !$app.HasExited) { taskkill.exe /PID $app.Id /T /F | Out-Null; $app.WaitForExit(10000) | Out-Null }
+}
+function Post-Json($route, $payload) {
+  Invoke-RestMethod "$url/api/$route" -Method Post -ContentType 'application/json' -Body (ConvertTo-Json -Depth 5 -InputObject $payload) -TimeoutSec 45
+}
+try {
+  Start-Beta
+  $status = Invoke-RestMethod "$url/api/onboarding/cli-auth-status"
+  if ($status.ready_count -ne 0) { throw 'Unexpected signed-in CLI' }
+  Write-Host 'PASS first launch, backend and no inherited sign-ins'
+  try { Post-Json 'onboarding/complete' @{workspace=@{path="$root\missing"}}; throw 'Accepted missing project' }
+  catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+  $workspace = Post-Json 'onboarding/complete' @{workspace=@{path=$project};selected=@()}
+  if (!$workspace.workspace_id -or $workspace.enabled_providers -contains 'codex') { throw 'Invalid onboarding result' }
+  $chat = Post-Json 'sessions' @{workspace_id=$workspace.workspace_id; user_id=1; title='First run'}
+  if (!$chat.id) { throw 'No session' }
+  Write-Host 'PASS invalid folder rejected, setup without accounts and new chat'
+  Stop-Beta
+  Start-Beta
+  $restored = Invoke-RestMethod "$url/api/sessions/$($chat.id)"
+  if ($restored.title -ne 'First run') { throw 'Session missing after restart' }
+  Write-Host 'PASS session survived restart'
+  $result = Invoke-WebRequest "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
+  if ($result.Content -match '"status": "error"' -or $result.Content -notmatch 'stream_end') { throw 'In-app CLI installer failed' }
+  $provider = (Invoke-RestMethod "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  if (!$provider.installed -or $provider.logged_in -or !$provider.version) { throw 'CLI installed or login status incorrect' }
+  Write-Host 'PASS Codex installed via app, sign-in still required'
+} finally {
+  Stop-Beta
+  $uninstall = Join-Path $install 'Uninstall AI Orchestrator Beta.exe'
+  $result = Start-Process $uninstall -WindowStyle Hidden -ArgumentList @('/S','/currentuser') -Wait -PassThru
+  for ($i=0; $i -lt 45 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
+  if ($result.ExitCode -or (Test-Path $exe) -or (Read-Registration)) { throw 'Uninstall incomplete' }
+  Write-Host 'PASS uninstall and registration cleanup'
+}
