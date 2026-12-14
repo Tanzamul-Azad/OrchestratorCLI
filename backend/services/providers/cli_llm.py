@@ -271,8 +271,17 @@ def _codex_actions(stdout: str, cwd: str, prompt: str) -> dict:
             if _simple_local_read(cmd):
                 actions["read_commands"] += 1
             if (len(actions["checks"]) < 20 and len(cmd) <= 140 and cmd in prompt
-                    and re.fullmatch(r"(?:node [\w./-]+\.[cm]?js|(?:npm|yarn|pnpm|cargo) test|(?:python -m )?pytest|go test \./\.\.\.)", cmd)):
-                actions["checks"].append({"command": cmd, "exit_code": code if type(code) is int else None})
+                    and re.fullmatch(r"(?:node (?:--test )?[\w./-]+\.[cm]?js|(?:npm|yarn|pnpm|cargo) test|(?:python -m )?pytest|go test \./\.\.\.)", cmd)):
+                check = {"command": cmd, "exit_code": code if type(code) is int else None}
+                if cmd.startswith("node --test "):
+                    # Retain only a complete, consistent TAP footer. Never store arbitrary test output.
+                    footer = str(item.get("aggregated_output") or "")[-1024:]
+                    counts = re.findall(r"^# (tests|pass|fail|cancelled|skipped|todo) (\d{1,7})\s*$", footer, re.M)
+                    if len(counts) == 6 and len(dict(counts)) == 6:
+                        totals = {key: int(value) for key, value in counts}
+                        if totals["tests"] == sum(totals.values()) - totals["tests"]:
+                            check["tap"] = totals
+                actions["checks"].append(check)
     return actions
 
 

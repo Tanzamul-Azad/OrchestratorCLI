@@ -144,6 +144,31 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(attempts[1]["prompt_chars"], 0)
         self.assertEqual((self.root / "ui.js").read_text(), "verified")
 
+    def test_share_only_new_named_unchanged_files_for_the_current_stage(self):
+        from backend.services.orchestrator.economy import shared_sources
+        data = {"division": {"isolated": True, "owns_files": ["game.js"]}}
+        parent = {"status": "done", "data": data}
+        stage = {"role": "testing", "reads_files": ["game.js"]}
+        def sources(request="Create game.js", task=stage):
+            return shared_sources(self.root, request, task, [parent])
+        with tempfile.TemporaryDirectory() as folder:
+            writer = StagedEdit(self.root, folder, data["division"])
+            (Path(folder) / "game.js").write_text("const x = 42")
+            writer.publish()
+            self.assertFalse(sources())
+            data["created_digest"] = writer.created_digest
+        self.assertIn("const x = 42", sources()["game.js"])
+        self.assertFalse(sources("Create src/game.js"))
+        self.assertFalse(sources("Create game.js but do not share it"))
+        self.assertFalse(sources(task={"role": "testing", "reads_files": []}))
+        self.assertFalse(sources(task={"role": "design", "reads_files": ["game.js"]}))
+        self.assertIn("game.js", sources(task={"task_id": "leader-review"}))
+        tester = {"status": "done", "data": {"division": {"role": "testing"},
+                  "verified_inputs": {"game.js": data["created_digest"]}}}
+        self.assertFalse(shared_sources(self.root, "Create game.js", {"task_id": "leader-review"}, [parent, tester]))
+        (self.root / "game.js").write_text("updated")
+        self.assertFalse(sources())
+
     def test_review_measures_mixed_newlines_without_sending_source(self):
         from backend.services.orchestrator.workflow import _artifact_evidence
         (self.root / "index.html").write_bytes(b"one\r\n\ntwo\nend")

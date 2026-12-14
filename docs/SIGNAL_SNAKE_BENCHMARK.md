@@ -4,7 +4,38 @@
 
 [Open the game folder](../examples/signal-snake). Open `index.html` with `engine.js` beside it. No install, server, network, or account is needed to play. Use the arrow keys, WASD, a swipe, or the on-screen buttons. Space pauses or resumes. To run the engine checks from the repository root, use `node --test examples/signal-snake/game.test.js`.
 
-## What happened
+## Beta.12 comparison with direct Codex
+
+For a game this small, the single Codex run finished **91.71 seconds sooner** and reported **123,063 fewer tokens** than Team mode. Use Auto with an explicit `@codex` request for a similar one-worker path inside Orchestrator. The direct measurement below used the standalone CLI.
+
+| New build from an empty folder | Elapsed | CLI tokens | Input | Output | Own tests | Same external suite |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct Codex | 108.90 s | 92,466 | 87,798 | 4,668 | 6/6 | 6/6 |
+| Orchestrator Team | 200.61 s | 215,529 | 202,502 | 13,027 | 8/8 | 6/6 |
+
+These were two fresh builds using the same game specification and offline restrictions. The three deliverables were a 20×20 engine, an HTML interface under 180 lines, and deterministic tests. The comparison used Codex CLI 0.177.4, requested Sol at low effort, the same signed-in Codex account and the same offline tool settings. Team ran first through the local backend. Direct ran second with a single ephemeral Codex process. Timings cover prompt to completion, including Team dispatch and polling. Independent validation time is excluded from both. The browser pass checked start, movement, pause, resume and game over at 1366×768, 360×640 and 390×844 in Chrome. The linked example above remains the earlier game.
+
+Team also had role instructions and separate calls for planning, UI, testing and review. Codex handled testing from the start because the previous Claude attempt hit a limit. The comparison captures the cost of this arrangement, including the different UI provider and cache state. It is a single pair, with no claim about typical performance.
+
+| Team stage | Seconds | CLI tokens |
+| --- | ---: | ---: |
+| Sol plan | 24.07 | 16,553 |
+| Sol engine | 29.36 | 32,617 |
+| Gemini Carbon Low interface | 122.32 | 68,273 |
+| Sol testing | 43.63 | 81,525 |
+| Sol review | 10.19 | 16,561 |
+
+The two writers ran in parallel. The UI branch determined when testing could begin. The leader used the file measurements and the test command's numeric receipt without rerunning any tools. Combined testing and review went from 141,998 reported tokens in the earlier run below to 98,086, down 30.9%. Review alone dropped 72.3%. The slower UI branch was enough to outweigh that improvement across the full build.
+
+Direct Codex reported 71,936 cached input tokens. The four Team Codex calls reported 98,432 cached input tokens in total. Antigravity reported 89,415 cache reads against 58,560 input tokens, so a combined uncached figure would be unreliable. Gross CLI counts include repeated context. These numbers cannot establish subscription debits or money saved.
+
+### Separate experiment with new file reuse
+
+The Team prompt told the two writers to do “no reads”. Orchestrator conservatively withheld direct source sharing for the entire request. To check this setting separately, the testing worker ran once more through the backend on copies of the same two files, with that writer-specific phrase removed. Both hashes matched. The tester received both sources, skipped a file read, wrote one patch and ran one test command. The suite passed 6/6, with different test grouping from the initial 8/8.
+
+This additional call took 35.62 s and reported 65,997 tokens, outside the two full-run totals. Compared with 81,525 tokens and 43.63 s, the tester used 19.0% fewer reported tokens and finished 8.01 s sooner. Uncached input plus output rose from 11,125 to 21,069. The option stays off by default. The two builds and this extra experiment together reported 373,992 tokens.
+
+## Earlier handoff benchmark
 
 The task started in an empty workspace. The operator specified roles, models, a shared JavaScript interface and two independent files. The model wrote a plan. Orchestrator validated dependencies, ran the two writers concurrently in isolated folders, applied each checked output, and scheduled testing followed by review. This tests dispatch and handoff under explicit role preferences. It cannot establish the quality of unconstrained model selection.
 

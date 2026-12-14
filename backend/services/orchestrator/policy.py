@@ -25,6 +25,7 @@ class Policy(BaseModel):
     adapt: bool = True
     isolated: bool = False
     inline_small_files: bool = False
+    share_new_sources: bool = False
 
 
 async def load_policy(db, user, project):

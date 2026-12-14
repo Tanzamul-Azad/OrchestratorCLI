@@ -10,6 +10,16 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.12 testing and review
+
+The [paired Snake benchmark](SIGNAL_SNAKE_BENCHMARK.md) compares a new Team build with standalone Codex, including a separate source reuse experiment. For this small game, direct Codex was faster and used fewer reported tokens. The Team reviewer verified file measurements and eight passing tests without repeating a tool call. The backend suite passed 97 tests. Four ledger and six game tests also passed.
+
+SHA-256 for the unsigned Windows x64 installer, version 0.9.2-beta.12
+
+~~~text
+01b39ac64d652d7cdad9267ff888e2e53c5022427fd70a636536498912ca4056
+~~~
+
 ## Beta.11 token usage
 
 Two isolated tasks were repeated with the same signed-in Codex CLI, requested gpt-6.2-sol at low effort and the project setting **Include small files to save a read** enabled. The earlier read measurement used the beta.10 development backend, and the earlier edit used the beta.8 Auto measurement below. The new measurements used the beta.11 development backend. Each task used a fresh project and chat. Elapsed time includes waiting for the queue. These are two examples, with different cache states and no guarantee of savings.

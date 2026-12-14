@@ -10,7 +10,7 @@ const roles = {
   implementation: "Implementation", debugging: "Debugging", routine: "Small tasks", testing: "Tests", review: "Final review",
 };
 type Choice = {agent:string; model:string; effort:string};
-type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; decisions:string; isolated:boolean; instructions:string};
+type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; instructions:string};
 const field = "min-w-0 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-[#141419] dark:text-zinc-100";
 const tabs = ["Roles", "Memory", "Limits"] as const;
 
@@ -133,6 +133,11 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.inline_small_files} onChange={e=>setForm({...form,inline_small_files:e.target.checked})}/>
               <span>Include small files to save a read
                 <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">For a single-file Auto edit or “Read only file.csv”, send the named file (up to 4 KB) directly to the worker. Enable only for projects safe to share. This reads the file before the CLI asks for access.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.share_new_sources} onChange={e=>setForm({...form,share_new_sources:e.target.checked})}/>
+              <span>Reuse new files in testing and review
+                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">With parallel copies enabled, send up to 16 KB of new code directly to testers and the final reviewer, including fallback providers. Only files named in your request and created in this run qualify. This can save a read but increase uncached input. Enable only for trusted projects.</span>
               </span>
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>

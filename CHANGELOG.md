@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.12 · 14 December 2026
+
+- Reuse measured outputs and Node test results during review. Trusted projects can optionally include new source files from isolated workers.
+- Create new files in parallel copies on Windows. Avoid overwriting files created while a worker runs.
+- Route unassigned work to available agents, keep prerequisites separate from unrelated chat replies and preserve the end of long reports.
+- Count rejected plans once. Keep the breakdown for reported stages when another provider omits usage.
+
 ## 0.9.2-beta.11 · 14 December 2026
 
 - Routed simple single-file questions in Auto to one read-only worker.

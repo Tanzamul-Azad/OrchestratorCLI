@@ -4,13 +4,13 @@
 
 Give your team a project brief, choose a model for each role and follow the work in one chat. Start with one connected account and add others when you need them.
 
-**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.11) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
+**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.12) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
-Windows 10 or 11 · x64 · 0.9.2-beta.11 · Unsigned test build
+Windows 10 or 11 · x64 · 0.9.2-beta.12 · Unsigned test build
 
 ## Try it on a project
 
-1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.11/AI-Orchestrator-Setup-0.9.2-beta.11.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
+1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.12/AI-Orchestrator-Setup-0.9.2-beta.12.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
 2. Run Setup and open **AI Orchestrator Beta**. Pick one CLI. For Codex or Claude, select **Install & sign in** if needed. Setup can download a private Node.js runtime. Sign in through your browser and return to the app. If the page expires, select **Restart sign-in**. Add more under **Settings → Providers**.
 3. Open a disposable copy of your project. Open **Team & instructions** in the composer. Save your conventions and test command under **Memory**.
 4. Start in **Plan only**. Try “Find where settings are saved. Propose a fix for invalid values and list the tests you would run.”
@@ -53,7 +53,8 @@ flowchart TD
 - **Auto** can send an explicit, narrow source edit or simple file question to one worker. For example, “Read only orders.csv and total the paid rows” or “Summarize README.md”. Try “Fix cart.js to add tax. Change only cart.js. Run node test.js once.” Direct mentions such as @codex skip model planning in Auto and stay with the requested provider. Start the task with “Read only” to ask for a read-only run. Choose Team to allow automatic provider routing.
 - **Team** keeps planning and a separate final check for delegated tasks. With a single connected provider the same provider can perform several stages. Explicit independent review needs a different available worker.
 - **Routing** respects capacity and independent-review constraints. Unassigned non-critical roles can use recent local results from that project after at least three attempts and a completion rate of at least 75%. Jobs are grouped by role, effort and whether they are read-only. Equal success rates favor the lower median reported token count when there are at least three measurements from successful jobs. This is a routing heuristic. A completed task can still contain defects.
-- **Small files** · In Team & instructions → Limits, enable “Include small files to save a read” only for projects safe to share. Eligible single-file Auto edits and direct read requests include the full named UTF-8 file up to 4 KiB. The app reads it before the CLI checks file access. Keep this off for private projects or those with CLI-specific access restrictions. The default is off. No snapshot is added to Team plans, retries or attached-context prompts.
+- **Small files** · In Team & instructions → Limits, enable “Include small files to save a read” only for projects safe to share. Eligible single-file Auto edits and direct read requests include the full named UTF-8 file up to 4 KiB. The app reads it before the CLI checks file access. Keep this off for private projects or those with CLI-specific access restrictions. The default is off. This single-file option does not affect Team plans.
+- **Reuse new files in testing and review** is a separate option in Limits. It requires parallel copies. For trusted projects only, it can send up to 16 KiB of explicitly named new code directly to testers and the final reviewer, including fallback providers, before CLI file access checks. It checks the published file hash and blocks a stale verification result. Both options are off by default.
 - **Budget** starts at 200,000 reported tokens per request. Set zero to disable the soft limit. Cached input counts. An active call may exceed the estimate. Missing usage is reserved at the estimated amount. Pending jobs can pause for high usage, repeated failures or an estimate above the budget. Stop cancels pending assignments only.
 - **Parallel edits** are optional. Independent workers can each create or update one source file in an existing folder in separate temporary directories, with declared inputs and project guidance. A successful report allows a checked replacement or a new file without overwriting a concurrent creation. Changes outside the declared target are not copied back. Keep this off when workers need the entire repository. Staging is not a security sandbox.
 
@@ -75,7 +76,7 @@ Each provider controls its own models, free or paid access and limits. The usage
 
 Windows beta by [Tanzamul Azad](https://tanzamul.dev/). Visit the portfolio for contact details or [open an issue](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new) for product feedback.
 
-This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.11), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
+This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.12), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
 
 ### Run from source
 

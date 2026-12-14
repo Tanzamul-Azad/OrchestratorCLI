@@ -21,6 +21,19 @@ class TestEfficiency(unittest.TestCase):
         self.assertFalse(local_tools_only(text + " Use my local MCP."))
         self.assertFalse(local_tools_only("Read the project and run tests"))
 
+    def test_node_test_receipt_is_bounded_and_ignores_other_commands(self):
+        command = "node --test game.test.js"
+        footer = "private output\n# tests 6\n# pass 6\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n"
+        def checks(cmd, output):
+            event = {"type": "item.completed", "item": {"type": "command_execution",
+                     "command": cmd, "exit_code": 0, "aggregated_output": output}}
+            return _codex_actions(json.dumps(event), ".", command)["checks"]
+        receipt, = checks('pwsh.exe -Command "' + command + '"', footer)
+        self.assertEqual(receipt["tap"]["pass"], 6)
+        self.assertNotIn("private", str(receipt))
+        self.assertNotIn("tap", checks(command, footer.replace("pass 6", "pass 5"))[0])
+        self.assertFalse(checks(command + " && echo other", footer))
+
     def test_receipt_includes_only_exact_commands(self):
         with tempfile.TemporaryDirectory() as cwd:
             rows = [{"type": "item.completed", "item": {

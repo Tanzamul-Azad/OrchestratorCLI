@@ -1,4 +1,5 @@
 """Opt-in staging for independent edits. Publish one checked file per successful task."""
+import hashlib
 import os
 import re
 import shutil
@@ -57,6 +58,7 @@ class StagedEdit:
                     if (self.root / parent / guide).exists():
                         names.add((parent / guide).as_posix())
         self.originals = {}
+        self.created_digest = None
         for name in sorted(names):
             source = checked(self.root, name, allow_new=name == self.target)
             dest = self.stage / name
@@ -97,6 +99,7 @@ class StagedEdit:
                 # Same-directory link publishes complete bytes without replacing a racing creator.
                 checked(self.root, self.target, allow_new=True)
                 os.link(temp, target)
+                self.created_digest = hashlib.sha256(updated).hexdigest()
                 return True
             shutil.copymode(target, temp)
             if checked(self.root, self.target).read_bytes() != self.originals[self.target]:
