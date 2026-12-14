@@ -122,6 +122,13 @@ app = FastAPI(
 
 register_exception_handlers(app)
 
+# The desktop launcher passes a fresh key privately. Remove it before starting CLIs.
+_desktop_key = os.environ.pop("ORCHESTRATOR_DESKTOP_SESSION", "")
+if _desktop_key:
+    from backend.desktop_session import DesktopSession
+    app.add_middleware(DesktopSession, key=_desktop_key)
+    del _desktop_key
+
 
 # Configure CORS middleware
 app.add_middleware(

@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.7 · 14 December 2026
+
+- Added a task progress row with stage totals, cache breakdown, test receipts, attempts and worker duration.
+- Reduced the planning prompt for explicit single-worker assignments and limited the Codex tool catalogue for explicit offline tasks. Kept the final review.
+- Combined helper installation and browser sign-in for ChatGPT and Claude.
+- Added per-launch desktop session validation for API requests and terminal connections.
+
 ## 0.9.2-beta.6 · 14 December 2026
 
 - Added **Restart sign-in** to onboarding. Installation errors stay visible while you troubleshoot.

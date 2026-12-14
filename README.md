@@ -4,17 +4,17 @@
 
 Give Claude Code, Codex and Antigravity a shared project brief. Plan a change in one conversation, follow each assignment and review what changed.
 
-**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.6) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
+**[Download for Windows](https://tanzamul-azad.github.io/OrchestratorCLI/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.7) · [Report a bug](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
-Windows 10 or 11 · x64 · 0.9.2-beta.6 · Unsigned test build
+Windows 10 or 11 · x64 · 0.9.2-beta.7 · Unsigned test build
 
 ## Try it on a project
 
-1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.6/AI-Orchestrator-Setup-0.9.2-beta.6.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
-2. Run Setup and open **AI Orchestrator Beta**. Pick one CLI. For Codex or Claude, use **Install** if needed. Setup can download a private Node.js runtime. Sign in through your browser and return to the app. If the page expires, select **Restart sign-in**. Add more under **Settings → Providers**.
+1. Download the [installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.7/AI-Orchestrator-Setup-0.9.2-beta.7.exe) and [verify the SHA-256 checksum](https://tanzamul-azad.github.io/OrchestratorCLI/#verify). If Windows blocks installation, wait for a signed build.
+2. Run Setup and open **AI Orchestrator Beta**. Pick one CLI. For Codex or Claude, select **Install & sign in** if needed. Setup can download a private Node.js runtime. Sign in through your browser and return to the app. If the page expires, select **Restart sign-in**. Add more under **Settings → Providers**.
 3. Open a disposable copy of your project. Save its conventions and test command in **Instructions**.
 4. Start in **Plan only**. Try “Find where settings are saved. Propose a fix for invalid values and list the tests you would run.”
-5. Review the plan. Choose **Team workflow** when you are ready to let agents edit files and run commands. Follow the assignments in **Monitor** and inspect the diff before merging.
+5. Review the plan. Choose **Team workflow** when you are ready to let agents edit files and run commands. Expand the status row in chat for reported tokens, stages and retries. Use **Checks and attempts** for recorded tests and changes. Inspect the diff before merging.
 
 ## How a task moves between agents
 
@@ -30,7 +30,7 @@ Each provider controls its own models, free or paid access and limits. The usage
 
 [Tanzamul Azad](https://github.com/Tanzamul-Azad) maintains this Windows beta. This fork builds on [Md Ahbab’s original OrchestratorCLI](https://github.com/MdAhbab/OrchestratorCLI) and the work of its contributors.
 
-This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.6), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
+This release adds project chats, task handoffs with account approval, per-profile usage tracking and Windows onboarding. See the [implementation changes](https://github.com/Tanzamul-Azad/OrchestratorCLI/compare/6c4bb3e...v0.9.2-beta.7), [test notes](docs/BETA_CHECKS.md) and [MIT license](LICENSE).
 
 ### Run from source
 

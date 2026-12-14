@@ -122,6 +122,19 @@ async function createWindow(loadUrl: string): Promise<void> {
   });
 
   const allowedOrigin = new URL(loadUrl).origin;
+  if (!isDev && backend) {
+    const key = backend.sessionKey;
+    const network = mainWindow.webContents.session.webRequest;
+    const socketOrigin = allowedOrigin.replace(/^http:/, "ws:");
+    network.onBeforeSendHeaders((details, callback) => {
+      const url = new URL(details.url);
+      if ((url.origin === allowedOrigin || url.origin === socketOrigin) &&
+          /^\/(api|ws|health)(\/|$)/.test(url.pathname)) {
+        details.requestHeaders["X-Orchestrator-Session"] = key;
+      }
+      callback({requestHeaders: details.requestHeaders});
+    });
+  }
   const openExternally = (url: string) => {
     try {
       const proto = new URL(url).protocol;

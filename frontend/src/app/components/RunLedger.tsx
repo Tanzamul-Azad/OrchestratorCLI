@@ -1,0 +1,90 @@
+import type { Msg, CliUsage } from "./ChatView";
+import { ChevronDown } from "lucide-react";
+
+type Stage = {
+  label: string;
+  provider?: string;
+  account?: string | null;
+  status: string;
+  tokens?: number | null;
+  usage?: CliUsage | null;
+  start?: string;
+  end?: string;
+};
+
+const format = (n: number) => n.toLocaleString();
+
+export function stagesFor(m: Msg): Stage[] {
+  const rows: Stage[] = (m.rejected_planners ?? []).map(p => ({
+    label: "Plan retry", provider: p.provider_id, status: "rejected", tokens: p.reported_tokens,
+    usage: p.cli_usage,
+  }));
+  if (m.provider_id || m.reported_tokens != null) rows.push({
+    label: "Plan", provider: m.provider_id, account: m.account, usage: m.cli_usage,
+    tokens: m.reported_tokens, status: m.plan_quality === "degraded" ? "failed" : "done",
+  });
+  for (const d of m.divisions ?? []) {
+    const label = d.task_id === "leader-review" ? "Final review" : d.task_id || d.role || "Work";
+    const attempts = d.attempts ?? [];
+    if (!attempts.length) rows.push({label, provider: d.short, status: d.status, tokens: d.reported_tokens});
+    attempts.forEach((a, i) => rows.push({
+      label, provider: a.agent, status: a.status, account: a.account, start: a.started_at, end: a.finished_at,
+      usage: a.cli_usage, tokens: a.reported_tokens ?? (i === attempts.length - 1 ? d.reported_tokens : null),
+    }));
+  }
+  return rows;
+}
+
+export function codexParts(row: Stage) {
+  const u = row.usage;
+  if (row.provider?.replace(/-cli$/, "") !== "codex" || u?.input_tokens == null ||
+      u.cached_input_tokens == null || u.output_tokens == null || u.cached_input_tokens > u.input_tokens ||
+      u.input_tokens + u.output_tokens !== row.tokens) return null;
+  return [u.input_tokens - u.cached_input_tokens, u.cached_input_tokens, u.output_tokens];
+}
+
+export function RunLedger({message}: {message: Msg}) {
+  const rows = stagesFor(message);
+  const total = rows.reduce((sum, row) => sum + (row.tokens ?? 0), 0);
+  const partial = rows.some(row => row.tokens == null);
+  const parts = rows.map(codexParts);
+  const breakdown = total > 0 && parts.every(Boolean) ?
+    [0, 1, 2].map(i => parts.reduce((sum, entry) => sum + entry![i], 0)) : null;
+  const active = rows.filter(r => r.status === "running").length;
+  const paused = rows.filter(r => r.status === "waiting").length;
+  const failed = message.divisions?.some(d => d.status === "failed");
+  const settled = message.divisions?.every(d => d.status === "done");
+  const status = active ? active + " running" : paused ? "Waiting" : failed ? "Needs attention" : settled ? "Complete" : "Queued";
+  return <details className="group rounded-lg border border-zinc-200 dark:border-zinc-800">
+    <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-xs focus-visible:outline-violet-500">
+      <span className={failed || paused ? "text-amber-700 dark:text-amber-300" : "text-teal-700 dark:text-teal-300"}>{status}</span>
+      <span className="ml-auto font-medium tabular-nums">{total ? format(total) + " reported tokens" : "Usage pending"}</span>
+      <ChevronDown size={14} className="transition-transform group-open:rotate-180"/>
+    </summary>
+    <div className="space-y-2 px-3 pb-3 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+      {breakdown && <>
+        <div className="flex h-1.5 overflow-hidden rounded-full" aria-hidden>
+          {breakdown.map((n,i) => <span key={i} style={{width: n/total*100+"%"}} className={["bg-violet-500","bg-teal-500","bg-amber-500"][i]}/>)}
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+          {breakdown.map((n,i) => <span key={i} className="inline-flex items-center gap-1">
+            <span className={"size-2 rounded-full "+["bg-violet-500","bg-teal-500","bg-amber-500"][i]}/>
+            {format(n)} {["new input","cached input","output"][i]}
+          </span>)}
+        </div>
+      </>}
+      <ol className="divide-y divide-zinc-200 dark:divide-zinc-800">
+        {rows.map((r,i) => {
+          const seconds = r.end && r.start ? Math.round((Date.parse(r.end)-Date.parse(r.start))/1000) : null;
+          return <li key={i} className="flex items-center justify-between gap-3 py-1.5">
+            <div className="min-w-0 break-words"><strong className="font-medium">{r.label}</strong> · {r.provider} {r.account && " · "+r.account}
+              <div className="text-zinc-500 dark:text-zinc-400">{r.status}{seconds != null && Number.isFinite(seconds) && " · "+seconds+"s"}</div>
+            </div>
+            <span className="shrink-0 tabular-nums">{r.tokens == null ? "—" : format(r.tokens)}</span>
+          </li>;
+        })}
+      </ol>
+      <p>{partial && "Only stages with reported usage are counted. "}Cached input is part of Codex input. Check your provider for quota and billing.</p>
+    </div>
+  </details>;
+}

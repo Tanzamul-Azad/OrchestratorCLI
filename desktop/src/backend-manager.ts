@@ -209,6 +209,9 @@ export class BackendManager {
   private lastRestarts: number[] = [];
   port: number;
   private readonly host = "127.0.0.1";
+  readonly sessionKey = process.env.ORCHESTRATOR_DEV === "1" ? "" :
+    (process.env.ORCHESTRATOR_QA_USER_DATA_DIR && process.env.ORCHESTRATOR_QA_SESSION_KEY) ||
+    crypto.randomBytes(32).toString("hex");
 
   constructor(port = DEFAULT_BACKEND_PORT) {
     this.port = port;
@@ -294,9 +297,11 @@ export class BackendManager {
         process.env.SECRET_KEY || readOrCreateSecret("secret.key"),
       ORCHESTRATOR_USER_DATA: userDataDir,
       ORCHESTRATOR_DESKTOP_INSTANCE: crypto.randomUUID(),
+      ORCHESTRATOR_DESKTOP_SESSION: this.sessionKey,
       PYTHONDONTWRITEBYTECODE: "1",
     };
 
+    delete env.ORCHESTRATOR_QA_SESSION_KEY;
     const debugValue = env.DEBUG?.trim().toLowerCase();
     if (debugValue && !["true", "false", "1", "0"].includes(debugValue)) {
       delete env.DEBUG;
@@ -381,7 +386,7 @@ export class BackendManager {
           return;
         }
 
-        const req = http.get(url, (res) => {
+        const req = http.get(url, {headers: {"X-Orchestrator-Session": this.sessionKey}}, (res) => {
           res.resume();
           if (res.statusCode === 200 && res.headers["x-orchestrator-desktop-instance"] === instance) {
             resolve();

@@ -6,7 +6,31 @@ The release targets Windows 10 and 11 on x64. Run the automated suite from the r
 python -m pytest backend/tests -q
 ```
 
-The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The release preparation run passed 67 tests.
+The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
+
+## Beta.7 measurements on 14 December 2026
+
+The same addition bug was submitted through the local app API in a new project with the same prompt, Team workflow, one parallel slot, Codex CLI default and low effort. The CLI did not return an exact model ID. A saved project instruction supplied a reference that was absent from the chat prompt. The worker reported it, changed only the addition function and ran the test once. The final reviewer passed the work. After the run, the original test file matched its checksum and passed independently. Total elapsed time including polling was 40.4 seconds.
+
+| CLI report | Beta.6 | Beta.7 |
+| --- | ---: | ---: |
+| Planner | 15,572 | 12,822 |
+| Worker | 61,707 | 52,826 |
+| Reviewer | 15,244 | 26,431 |
+| Total | 92,523 | 92,079 |
+| Of which cached input | 75,008 | 81,792 |
+| Uncached input | 16,874 | 9,801 |
+| Output | 641 | 486 |
+| Uncached input plus output | 17,515 | 10,287 |
+
+The final run used 41.3% fewer uncached input plus output tokens and 0.5% fewer total tokens. The reviewer made one extra read. Cache hits vary, so this single comparison cannot establish a typical saving or a reduction in billed usage. Two earlier development runs used 90,455 and 91,907 reported tokens. Both were blocked at review for incomplete evidence. The new receipts distinguish simple file reads, recorded patches and supported test commands without saving raw shell commands or output. Small flat projects also get a before and after metadata comparison. These checks do not prove the absence of every possible side effect.
+
+### Windows and package checks
+
+- The backend suite passed 71 tests. A React render test checked the token breakdown, partial results and retries. Production builds passed for the desktop app and download site.
+- On Windows 10 x64, per-user setup upgraded the test install. The packaged app reached the account status API. Requests missing the desktop session key or carrying a foreign origin were denied. Both HTTP and WebSocket session checks have local automated tests.
+- npm audit reported zero known production dependency findings for desktop, frontend and website at test time. This does not cover bundled Python, third-party CLI downloads or publisher identity.
+- The installer remains unsigned. First-time browser authentication, SmartScreen and a clean Windows 11 desktop still need manual testing.
 
 ## Windows beta.6 verification on 14 December 2026
 

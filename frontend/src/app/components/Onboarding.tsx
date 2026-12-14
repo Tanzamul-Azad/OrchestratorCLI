@@ -372,9 +372,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         if (ev.status === "error" && !failure) failure = String(ev.message || "Installation failed.");
         if (ev.slug === item.installer_slug && (ev.status === "done" || ev.status === "already_installed")) completed = true;
       });
-      const detected = (await fetchCliAuthStatus(true)).some((account) => account.id === item.id && account.installed);
+      const detected = (await fetchCliAuthStatus(true)).find((account) => account.id === item.id && account.installed);
       if (completed && detected && !failure) {
-        toast.success(`${item.name} installed. Sign in to connect your account.`);
+        if (!detected.logged_in) await handleStartLogin(detected);
+        else toast.success("Connected. Choose your project folder to continue.");
       } else {
         setInstallError(failure || "The CLI could not be verified. Click Refresh or try installing again.");
       }
@@ -625,7 +626,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 Choose your project folder
               </h2>
               <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
-                Choose the folder your agents can work in. Plans and outputs stay with this workspace.
+                Select Browse and choose a project folder. For your first task, use a copy or create an empty folder. Keep personal files and passwords outside it.
               </p>
 
               <div className="mt-5 space-y-3">
@@ -721,10 +722,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                    Connect your AI accounts
+                    Start with one account
                   </h2>
                   <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
-                    Connect at least one account to run agents. Use the same Claude, ChatGPT, or Google login you use with the provider.
+                    Choose an account you already use. Finish signing in through your browser, then come back here. You can add others later.
                   </p>
                 </div>
                 <button
@@ -772,14 +773,14 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                                  {item.name}
+                                  {ACCOUNT_NAMES[item.id]}
                                 </span>
                                 <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-                                  {item.plan_label}
+                                  {item.name}
                                 </span>
                               </div>
                               <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                                {item.logged_in ? "Use this account in the workspace" : item.specialty}
+                                {item.logged_in ? "Ready to use in this project" : item.installed ? "Ready for browser sign-in" : item.id === "gemini" ? "Requires the Google installer" : "Installs the local helper, then opens sign-in"}
                               </div>
                             </div>
                           </label>
@@ -808,7 +809,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 ) : (
                                   <Download className="h-3 w-3" />
                                 )}
-                                {isInstalling ? "Installing…" : `Install ${item.name}`}
+                                {isInstalling ? "Installing…" : "Install & sign in"}
                               </button>
                             ) : item.logged_in ? (
                               <div className="flex flex-wrap items-center gap-2">
@@ -930,7 +931,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 Review and open workspace
               </h2>
               <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
-                Choose a preferred planner. You can switch models directly in chat.
+                Leave Automatic selected to start. Try Plan only in chat before allowing edits. Selected providers may receive your instructions and project files.
               </p>
               {!selected.length && !Object.values(apiKeys).some((key) => key.trim()) && (
                 <p className="mt-3 text-sm text-amber-700 dark:text-amber-200">

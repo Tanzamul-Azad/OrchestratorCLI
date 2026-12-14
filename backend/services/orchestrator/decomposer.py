@@ -31,6 +31,16 @@ AGENT_COLORS = {
 # Enhanced system prompt — forces conflict-free task decomposition
 # ---------------------------------------------------------------------------
 
+SINGLE_WORKER_PROMPT = """Plan only. Do not use tools. Return one compact JSON object.
+For an explicit single-worker assignment use the available worker and one division. A separate
+leader reviews the result automatically. Keep restrictions, test requirements and file scope.
+The worker also receives the original request and project guidance. Avoid copying them.
+Use workspace-relative paths, read_only=true and no owned files for read-only work. Respect
+capacity limits. For questions or planning only return content and an empty divisions list.
+Schema (effort small/medium/large, priority low/normal/critical, role implementation/testing/review):
+{"content":"brief plan","divisions":[{"short":"worker ID","task":"action","role":"implementation",
+"effort":"small","priority":"normal","read_only":false,"owns_files":[],"reads_files":[],"acceptance":["check"]}]}"""
+
 ORCHESTRATOR_SYSTEM_PROMPT = """\
 You coordinate a software delivery team. First plan the work, then emit a machine-readable execution plan.
 The backend validates task dependencies, assigns a signed-in worker, and starts each task only after its prerequisites succeed.

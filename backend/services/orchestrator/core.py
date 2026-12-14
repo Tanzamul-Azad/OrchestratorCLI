@@ -502,8 +502,12 @@ class OrchestratorEngine:
             f"Session id: {ctx.session_id}. Requested mode: {mode}."
         )
 
+        from .decomposer import SINGLE_WORKER_PROMPT
+        from .intent import single_worker_request, local_tools_only
+        compact = (mode == "team" and not ctx.task_state.get("attachments")
+                   and single_worker_request(task, roster))
         messages = [
-            ChatMessage(role="system", content=ORCHESTRATOR_SYSTEM_PROMPT),
+            ChatMessage(role="system", content=SINGLE_WORKER_PROMPT if compact else ORCHESTRATOR_SYSTEM_PROMPT),
             *ctx.brief(10, exclude_request=True),
             ChatMessage(role="user", content=user_prompt),
         ]
@@ -532,6 +536,7 @@ class OrchestratorEngine:
                     ))] if plan_error else []
                     result, decision = await self.router.complete_with_fallback(
                         candidates, messages + repair, session_id=ctx.session_id, deadline=deadline,
+                        local_tools=not ctx.task_state.get("attachments") and local_tools_only(task),
                         model=model or self.default_model,
                         max_tokens=4096 if attempt == 0 else 8192,
                         routing_strategy=strategy, user_id=user_id,
@@ -552,6 +557,7 @@ class OrchestratorEngine:
                         rejected_planners.append({
                             "provider_id": result.provider_id,
                             "model": result.model,
+                            "cli_usage": (result.raw or {}).get("cli_usage"),
                             "reported_tokens": (result.raw or {}).get("reported_tokens"),
                         })
                         if not preferred_provider_key and ctx.task_state["auto_failover"]:

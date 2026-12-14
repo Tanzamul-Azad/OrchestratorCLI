@@ -223,6 +223,59 @@ async def check_codex_windows_workspace(exe: str, cwd: str, *, read_only: bool) 
         )
 
 
+def _simple_local_read(cmd: str) -> bool:
+    """Classify only plain reads with simple relative paths, never expressions or pipelines."""
+    if not cmd or len(cmd) > 1600 or ".." in cmd or re.search(r"[$|&<>():\x60\r\n]", cmd):
+        return False
+    name = r"(?:\.[\\/])?[\w.-]+(?:[\\/][\w.-]+)*"
+    arg = rf"""(?:{name}|'{name}'|"{name}")"""
+    read = rf"(?:get-content|gc|cat|type)(?:\s+-(?:Raw|LiteralPath|Path))*\s+{arg}(?:(?:\s*,\s*|\s+){arg})*(?:\s+-Raw)?"
+    listing = r"(?:get-childitem|ls|dir)(?:\s+-(?:Force|Name))*"
+    return all(re.fullmatch(rf"(?:{read}|{listing})", part.strip(), re.I) for part in cmd.rstrip(";").split(";"))
+
+
+def _codex_actions(stdout: str, cwd: str, prompt: str) -> dict:
+    """Keep only bounded, non-executable receipts. Never persist shell lines or tool output."""
+    actions = {"command_count": 0, "read_commands": 0, "failed_commands": 0, "patch_count": 0, "checks": [], "patched": []}
+    root = Path(cwd).resolve()
+    for line in stdout.splitlines():
+        event = json.loads(line)
+        item = event.get("item") or {}
+        if event.get("type") != "item.completed" or not isinstance(item, dict):
+            continue
+        if item.get("type") == "file_change":
+            for change in item.get("changes") or []:
+                if not isinstance(change, dict):
+                    continue
+                actions["patch_count"] += 1
+                try:
+                    name = (root / change["path"]).resolve().relative_to(root).as_posix()
+                except (KeyError, OSError, ValueError, TypeError, RuntimeError):
+                    continue
+                if name in prompt and len(name) <= 150 and len(actions["patched"]) < 20:
+                    actions["patched"].append(name)
+        elif item.get("type") == "command_execution":
+            actions["command_count"] += 1
+            code = item.get("exit_code")
+            if code != 0:
+                actions["failed_commands"] += 1
+            # Match whole invocations, never quoted substrings or composites.
+            cmd = str(item.get("command") or "").strip()
+            wrapper = re.fullmatch(
+                r'(?:"[^"]*(?:powershell|pwsh)(?:\.exe)?"|[^\s"]*(?:powershell|pwsh)(?:\.exe)?) '
+                r'(?:-NoProfile )?-Command (.+)', cmd, re.I)
+            if wrapper:
+                cmd = wrapper[1]
+                if cmd[:1] in ("'", '"') and cmd[-1:] == cmd[:1]:
+                    cmd = cmd[1:-1]
+            if _simple_local_read(cmd):
+                actions["read_commands"] += 1
+            if (len(actions["checks"]) < 20 and len(cmd) <= 140 and cmd in prompt
+                    and re.fullmatch(r"(?:node [\w./-]+\.[cm]?js|(?:npm|yarn|pnpm|cargo) test|(?:python -m )?pytest|go test \./\.\.\.)", cmd)):
+                actions["checks"].append({"command": cmd, "exit_code": code if type(code) is int else None})
+    return actions
+
+
 def _activity_from_cli(binary: str, line: bytes) -> str | None:
     """Allowlist observable work events without exposing model reasoning, commands, or tool output."""
     try:
@@ -683,6 +736,7 @@ class CLISubscriptionProvider(LLMProvider):
         effort: Optional[str] = None, read_only: bool = False,
         on_activity: Callable[[str], None] | None = None,
         on_answer_delta: Callable[[str], None] | None = None,
+        local_tools: bool = False,
     ) -> CompletionResult:
         exe = self.resolve_binary()
         if not exe:
@@ -711,6 +765,10 @@ class CLISubscriptionProvider(LLMProvider):
         if on_activity:
             on_activity("Starting the provider CLI")
         argv = self._build_argv(exe, model, worker=worker, effort=effort, read_only=read_only)
+        if self.binary == "codex" and local_tools:
+            # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
+            argv[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
+                         "-c", 'web_search="disabled"']
         if on_answer_delta and self.binary == "claude":
             argv.append("--include-partial-messages")
         try:
@@ -749,6 +807,7 @@ class CLISubscriptionProvider(LLMProvider):
             finish_reason="stop",
             raw={
                 "cli_binary": self.binary,
+                "actions": _codex_actions(stdout, cwd, prompt) if worker and cwd and self.binary == "codex" else None,
                 "effort": effort,
                 "reported_tokens": tokens or None,
                 "cli_usage": usage,
@@ -773,19 +832,20 @@ class CLISubscriptionProvider(LLMProvider):
                 effort = "low"
             return await self._complete_prompt(
                 _format_messages_for_cli(request), self._resolve_model_override(config, request),
-                directory, worker=False, effort=effort,
+                directory, worker=False, effort=effort, local_tools=bool(request.metadata.get("local_tools")),
                 on_activity=request.metadata.get("on_activity"),
                 on_answer_delta=request.metadata.get("on_answer_delta"),
             )
 
     async def run_task(
         self, prompt: str, workspace: str, model: Optional[str] = None, effort: Optional[str] = None,
-        *, read_only: bool = False, on_activity: Callable[[str], None] | None = None,
+        *, read_only: bool = False, on_activity: Callable[[str], None] | None = None, local_tools: bool = False,
     ) -> CompletionResult:
         if model and not self._resolve_model_override(ProviderConfig(self.provider_id, self.display_name), CompletionRequest(messages=[], model=model)):
             raise RuntimeError(f"Invalid model selection for {self.display_name}.")
         return await self._complete_prompt(
             prompt, model, workspace, worker=True, effort=effort, read_only=read_only, on_activity=on_activity,
+            local_tools=local_tools,
         )
 
 

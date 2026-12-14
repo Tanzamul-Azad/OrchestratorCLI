@@ -1,8 +1,8 @@
 # Disposable hosted Windows runners only. Do not install over a developer's desktop.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
-$version = '0.9.2-beta.6'
-$expected = 'e42e2dd233b431430904cc218742e5652c44d2fe34fdef95a04ca4fb81816617'
+$version = '0.9.2-beta.7'
+$expected = '26d7620a3978e4d08c5aeead9f6e28505e9c465c9490d6164904558c975d2dd6'
 $index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
 $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
 if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
@@ -21,6 +21,8 @@ function Read-Registration {
 }
 if ((Read-Registration) -or (Test-Path $profilePath)) { throw 'Expected no previous installation' }
 $env:ORCHESTRATOR_QA_USER_DATA_DIR = $profilePath
+$env:ORCHESTRATOR_QA_SESSION_KEY = [Guid]::NewGuid().ToString('N')
+$auth = @{'X-Orchestrator-Session'=$env:ORCHESTRATOR_QA_SESSION_KEY}
 $installer = Start-Process $setup -WindowStyle Hidden -ArgumentList @('/S','/currentuser',"/D=$install") -Wait -PassThru
 $exe = Join-Path $install 'AI Orchestrator Beta.exe'
 if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $version) { throw 'First install failed' }
@@ -42,7 +44,7 @@ function Start-Beta {
       $lines = (Get-Content $log | Select-Object -Skip $before) -join ' '
       if ($lines -match '\[ui\] (http://127.0.0.1:\d+)') {
         $script:url = $Matches[1]
-        if ((Invoke-RestMethod "$url/api/health").status -ne 'healthy') { throw 'Unhealthy backend' }
+        if ((Invoke-RestMethod -Headers $auth -Uri "$url/api/health").status -ne 'healthy') { throw 'Unhealthy backend' }
         if ((Invoke-WebRequest $url).Content -notmatch 'id="root"') { throw 'Missing UI' }
         return
       }
@@ -55,14 +57,17 @@ function Stop-Beta {
   if ($app -and !$app.HasExited) { taskkill.exe /PID $app.Id /T /F | Out-Null; $app.WaitForExit(10000) | Out-Null }
 }
 function Post-Json($route, $payload) {
-  Invoke-RestMethod "$url/api/$route" -Method Post -ContentType 'application/json' -Body (ConvertTo-Json -Depth 5 -InputObject $payload) -TimeoutSec 45
+  Invoke-RestMethod -Headers $auth -Uri "$url/api/$route" -Method Post -ContentType 'application/json' -Body (ConvertTo-Json -Depth 5 -InputObject $payload) -TimeoutSec 45
 }
 try {
   Start-Beta
-  $node = (Invoke-RestMethod "$url/api/installer/status").node
+  $denied = Invoke-WebRequest "$url/api/installer/status" -SkipHttpErrorCheck
+  if ($denied.StatusCode -ne 403) { throw 'Unverified API request accepted' }
+  Write-Host 'PASS desktop API requires session key'
+  $node = (Invoke-RestMethod -Headers $auth -Uri "$url/api/installer/status").node
   if ($node.installed) { throw "Expected no Node on initial PATH" }
   Write-Host "Node installed=$($node.installed) version=$($node.version)"
-  $status = Invoke-RestMethod "$url/api/onboarding/cli-auth-status"
+  $status = Invoke-RestMethod -Headers $auth -Uri "$url/api/onboarding/cli-auth-status"
   foreach ($cli in $status.clis) { Write-Host "$($cli.id) installed=$($cli.installed) signedIn=$($cli.logged_in)" }
   if ($status.ready_count -ne 0) { throw 'Unexpected signed-in CLI' }
   Write-Host 'PASS first launch, backend and no inherited sign-ins'
@@ -75,10 +80,10 @@ try {
   Write-Host 'PASS invalid folder rejected, setup without accounts and new chat'
   Stop-Beta
   Start-Beta
-  $restored = Invoke-RestMethod "$url/api/sessions/$($chat.id)"
+  $restored = Invoke-RestMethod -Headers $auth -Uri "$url/api/sessions/$($chat.id)"
   if ($restored.title -ne 'First run') { throw 'Session missing after restart' }
   Write-Host 'PASS session survived restart'
-  $result = Invoke-WebRequest "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
+  $result = Invoke-WebRequest -Headers $auth -Uri "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
   foreach ($line in ($result.Content -split "\n")) {
     if ($line.StartsWith("data: ")) {
       $event = ConvertFrom-Json $line.Substring(6)
@@ -86,16 +91,16 @@ try {
     }
   }
   if ($result.Content -match '"status": "error"' -or $result.Content -notmatch 'stream_end') { throw 'In-app CLI installer failed' }
-  $provider = (Invoke-RestMethod "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  $provider = (Invoke-RestMethod -Headers $auth -Uri "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
   Write-Host "Codex installed=$($provider.installed) signedIn=$($provider.logged_in) version=$($provider.version)"
   $bin = Join-Path $env:USERPROFILE '.ai-clis\node_modules\.bin\codex.cmd'
   if (!(Test-Path $bin)) { throw 'Codex launcher missing' }
-  $runtime = (Invoke-RestMethod "$url/api/installer/status").node
+  $runtime = (Invoke-RestMethod -Headers $auth -Uri "$url/api/installer/status").node
   if (!$runtime.meets_requirement) { throw 'Node unavailable after setup' }
   Write-Host "PASS private Node.js $($runtime.version) with no global install"
   Stop-Beta
   Start-Beta
-  $again = (Invoke-RestMethod "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
+  $again = (Invoke-RestMethod -Headers $auth -Uri "$url/api/onboarding/cli-auth-status?provider=codex").clis[0]
   if (!$again.installed -or $again.logged_in -or !$again.version) { throw 'CLI detection failed after app restart' }
   Write-Host 'PASS CLI and runtime survived restart'
   if (!$provider.installed -or $provider.logged_in -or !$provider.version) { throw 'CLI installed or login status incorrect' }

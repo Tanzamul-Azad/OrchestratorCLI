@@ -297,7 +297,7 @@ function Shell() {
           repo_url: meta?.repo_url,
           account: meta?.account,
           auth_source: meta?.auth_source,
-          cli_usage: meta?.cli_usage,
+          cli_usage: meta?.cli_usage, rejected_planners: meta?.rejected_planners,
         };
       });
       setMsgs(mapped);
@@ -560,6 +560,7 @@ function Shell() {
             account?: string | null;
             auth_source?: Msg["auth_source"];
             cli_usage?: Msg["cli_usage"];
+            rejected_planners?: Msg["rejected_planners"];
           };
           const divisions = (meta.divisions || []) as Division[];
           setMsgs((m) =>
@@ -583,7 +584,7 @@ function Shell() {
                     repo_url: meta.repo_url,
                     account: meta.account,
                     auth_source: meta.auth_source,
-                    cli_usage: meta.cli_usage,
+                    cli_usage: meta.cli_usage, rejected_planners: meta.rejected_planners,
                   }
                 : row,
             ),
@@ -617,7 +618,7 @@ function Shell() {
           repo_url: data.metadata?.repo_url,
           account: data.metadata?.account,
           auth_source: data.metadata?.auth_source,
-          cli_usage: data.metadata?.cli_usage,
+          cli_usage: data.metadata?.cli_usage, rejected_planners: data.metadata?.rejected_planners,
         };
         setMsgs((m) => [...m, reply]);
       } else {

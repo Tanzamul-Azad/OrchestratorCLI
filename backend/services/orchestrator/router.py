@@ -152,6 +152,7 @@ class ProviderRouter:
         preferred_provider_id: Optional[str] = None,
         db: Optional[Any] = None,
         quick: bool = False,
+        local_tools: bool = False,
         session_id: Optional[int] = None,
         deadline=None,
         effort: Optional[str] = None,
@@ -228,7 +229,7 @@ class ProviderRouter:
                             ) or cfg.default_model,
                             temperature=temperature,
                             max_tokens=max_tokens,
-                            metadata={"quick": quick, "effort": (
+                            metadata={"quick": quick, "local_tools": local_tools, "effort": (
                                 effort if preferred_provider_id in (None, cfg.provider_id)
                                 and cfg.extra.get("cli_subscription") else None
                             ), "on_activity": on_activity, "on_answer_delta": on_answer_delta if quick else None},

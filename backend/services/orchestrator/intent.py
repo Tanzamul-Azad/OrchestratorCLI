@@ -72,3 +72,22 @@ def resolve_follow_up(context: SharedContext) -> str | None:
             return message.content
         return None
     return None
+
+
+def single_worker_request(text: str, roster: dict[str, str]) -> bool:
+    """Use a shorter planner schema only when a single eligible worker was requested."""
+    if len(roster) != 1 or len(text) > 800:
+        return False
+    match = re.match(
+        r"^(?:please )?(?:assign|use|ask) (?:a single|one|a) (codex|claude|gemini) (?:worker|agent) to "
+        r"(?:fix|edit|change|update|implement|add|write|create|check|review|test)\b", _normalized(text),
+    )
+    return bool(match and match[1] in roster and not re.search(
+        r"\b(critical|production|security|auth|credentials|migration|payment|deploy|independent|parallel)\b", text, re.I
+    ))
+
+
+def local_tools_only(text: str) -> bool:
+    """Narrow the CLI tool catalogue only on explicit offline requests."""
+    return bool(re.search(r"(?:^|[.!?\n]\s*)(?:no network\b|offline only\b|without network access\b)", text, re.I)
+                and not re.search(r"[$@]|\b(?:plugins?|skills?|mcp|connectors?|subagents?)\b", text, re.I))

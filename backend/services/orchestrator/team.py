@@ -25,7 +25,8 @@ def add_final_review(divisions, agents, capacities, planner):
     reviewer = TaskDivision(
         agent="", short=planner.removesuffix("-cli"), task_id="leader-review",
         task=("Review the team's work against the original request and every acceptance check. "
-              "Use the recorded outputs and verify relevant workspace evidence when permitted. "
+              "Use the worker report, CLI action receipts and file measurements as evidence. "
+              "Do not repeat checks when evidence suffices. Respect one-run limits. "
               "Respect user restrictions on commands and file access. Do not edit files. "
               "Report blocked if any requirement is unmet or lacks evidence. In summary give the user "
               "the final answer in their language, checks performed and remaining limitations."),

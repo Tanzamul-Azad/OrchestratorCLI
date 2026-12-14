@@ -51,7 +51,20 @@ function createStaticServer(distDir: string, backendBaseUrl: string): http.Serve
   const proxy = httpProxy.createProxyServer({ ws: true, xfwd: true });
   const backendWs = backendBaseUrl.replace(/^http/, "ws");
 
+  function sameOrigin(req: http.IncomingMessage) {
+    const host = "127.0.0.1:" + req.socket.localPort;
+    const site = req.headers["sec-fetch-site"];
+    return req.headers.host === host &&
+      (!req.headers.origin || req.headers.origin === "http://" + host) &&
+      (!site || site === "none" || site === "same-origin");
+  }
+
   const server = http.createServer((req, res) => {
+    if (!sameOrigin(req)) { res.writeHead(403); res.end(); return; }
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; script-src 'self'");
     const url = req.url ?? "/";
 
     if (
@@ -81,7 +94,7 @@ function createStaticServer(distDir: string, backendBaseUrl: string): http.Serve
     // An unhandled 'error' on the proxy or raw socket would crash the main
     // process; terminal reconnects while the backend restarts hit this path.
     socket.on("error", () => socket.destroy());
-    if (url.startsWith("/ws")) {
+    if (sameOrigin(req) && url.startsWith("/ws")) {
       proxy.ws(req, socket, head, { target: backendWs }, (err) => {
         console.warn(`[ui] ws proxy error: ${err?.message ?? err}`);
         socket.destroy();

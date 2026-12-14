@@ -1,3 +1,4 @@
+import { RunLedger } from "./RunLedger";
 import { OrchestratorLogo } from "./OrchestratorLogo";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -50,6 +51,11 @@ export type Division = {
     account?: string | null;
     auth_source?: string | null;
     cli_usage?: CliUsage | null;
+    started_at?: string;
+    finished_at?: string;
+    reported_tokens?: number | null;
+    actions?: { command_count: number; read_commands: number; failed_commands: number; patch_count: number; checks: {command: string; exit_code: number | null}[] };
+    file_check?: { changed_owned: string[]; other_metadata_changes: number };
     status: "running" | "done" | "failed" | "quota";
     model?: string;
     effort?: string;
@@ -79,6 +85,7 @@ export type Msg = {
   provider_id?: string;
   reported_tokens?: number | null;
   effort?: string | null;
+  rejected_planners?: { provider_id: string; reported_tokens?: number | null; cli_usage?: CliUsage | null }[];
   plan_quality?: string;
   plan_quality_reason?: string;
   repo_url?: string;
@@ -151,6 +158,7 @@ function DivisionsPanel({
     <div className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/80 dark:border-zinc-800 dark:bg-[#111318]">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between px-3 py-2 text-left"
       >
@@ -174,6 +182,11 @@ function DivisionsPanel({
           className={`h-3.5 w-3.5 text-zinc-400 transition ${open ? "rotate-180" : ""}`}
         />
       </button>
+      {divs.some(d => d.execution_id) && <div className="mx-3 mb-2 flex gap-1" aria-hidden>
+        {divs.map((d,i) => <span key={i} className={"h-1 flex-1 rounded-full " + ({
+          done:"bg-teal-500", failed:"bg-rose-500", waiting:"bg-amber-500", running:"bg-violet-500 motion-safe:animate-pulse", queued:"bg-zinc-200 dark:bg-zinc-700",
+        }[d.status])}/>)}
+      </div>}
       {open && (
         <div className="space-y-1.5 border-t border-zinc-200 p-2.5 dark:border-zinc-800">
           {divs.map((d, i) => {
@@ -259,6 +272,11 @@ function DivisionsPanel({
                             {cliUsageText(attempt.cli_usage) ? " · " + cliUsageText(attempt.cli_usage) : ""}
                             {attempt.reason ? " · " + attempt.reason : ""}
                           </p>
+                          {attempt.actions && <div className="mt-1">
+                            <p>{attempt.actions.command_count} commands · {attempt.actions.read_commands} simple reads · {attempt.actions.patch_count} file patches · {attempt.actions.failed_commands} command failures</p>
+                            {attempt.actions.checks.map((check, i) => <p key={i} className="font-mono">{check.command} · exit {check.exit_code ?? "unknown"}</p>)}
+                          </div>}
+                          {attempt.file_check && <p>Changed files · {attempt.file_check.changed_owned.join(", ") || "None detected"} · {attempt.file_check.other_metadata_changes} other metadata changes</p>}
                           {attempt.status !== "running" && attempt.activity?.length ? (
                             <p className="mt-0.5 text-zinc-500">{attempt.activity.map((event) => event.label).join(" → ")}</p>
                           ) : null}
@@ -507,11 +525,14 @@ const MessageBubble = memo(function MessageBubble({
       <div className="mt-3 space-y-2.5">
         {m.thinking && m.thinking.length > 0 && m.plan_quality === "degraded" && <ThinkingPanel items={m.thinking} />}
         {m.divisions && m.divisions.length > 0 && (
+          <>
+          {m.divisions.some(d => d.execution_id) && <RunLedger message={m}/>}
           <DivisionsPanel
             divs={m.divisions}
             enabledAgentIds={enabledAgentIds}
             onFocusAgent={onFocusAgent}
           />
+          </>
         )}
 
         {m.artifacts && m.artifacts.length > 0 && (
