@@ -10,6 +10,18 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.15 Windows release
+
+The final x64 installer passed a fresh per-user install on Windows 10 alongside the existing stable edition. We checked the installed files against the build, rejected an unauthenticated API request and an invalid path, and opened a folder with spaces from a blank profile. A single click on Review setup reached the confirmation screen. Selecting only ChatGPT opened a project with only Codex enabled.
+
+Using an existing ChatGPT login, Ask project read a random reference and calculated the result of a deliberately incorrect Python function without changing the file. Auto dispatched one Codex worker to fix the function. We checked the syntax tree and reference independently, then restarted the app and reopened the session. These checks did not exercise a new OAuth login or other model providers.
+
+The source suite passed 110 backend and 10 frontend and game tests. The unsigned installer is 164,483,867 bytes. Its SHA-256 is recorded below.
+
+~~~text
+a8127d090f539fcfceae38aa3b8b1a8fdc07727d01138b806edcb3d6d263343a
+~~~
+
 ## Beta.14 standalone release
 
 The Windows x64 build verifies the GitHub updater configuration and six destinations in the compiled desktop client. The first-run workflow checks them again after installing from the [public page](https://tanzamul-azad.github.io/Orchestrator/). The source tests passed 109 backend tests with 16 subtests and 10 frontend and game tests.

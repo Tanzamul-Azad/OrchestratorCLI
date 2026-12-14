@@ -337,6 +337,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     return false;
   };
 
+  // Validate on submission. A blur response can move the button before click.
+  const reviewFolder = async () => {
+    if (await validateFolder(folderPath)) setStep(2);
+  };
+
   const pickFolder = async () => {
     const selectWorkspaceFolder = window.electronAPI?.selectWorkspaceFolder;
     if (selectWorkspaceFolder) {
@@ -700,7 +705,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                         setFolderPath(e.target.value);
                         setFolderValid({ checked: false, exists: false });
                       }}
-                      onBlur={() => void validateFolder(folderPath)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
+                        event.preventDefault();
+                        void reviewFolder();
+                      }}
                       aria-label="Workspace folder"
                       placeholder="Path to your project folder"
                       className="w-full bg-transparent py-2.5 font-mono text-[12.5px] text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
@@ -764,9 +773,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 <button
                   type="button"
                   disabled={!folderPath.trim()}
-                  onClick={async () => {
-                    if (await validateFolder(folderPath)) setStep(2);
-                  }}
+                  onClick={reviewFolder}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                 >
                   {validatingFolder ? "Checking folder…" : "Review setup"}

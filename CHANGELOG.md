@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.15 · 15 December 2026
+
+- Choose which signed-in accounts to use. The setup screen masks email addresses and shows the active project before launch.
+- Review a typed folder path with one click or Enter. An invalid folder keeps you on the same step.
+- Use Ask project to read files without editing, open the guide with F1 and track tasks alongside the conversation.
+- The Windows package includes the default agent configuration. Release, support and update links point to OrchestratorCLI.
+
 ## 0.9.2-beta.14 · 14 December 2026
 
 - The installed Windows app now opens the standalone Orchestrator repository for releases, credits and changes. Settings also links to the download site and issue form.

@@ -52,7 +52,7 @@ for (const url of [project, project + "/releases", project + "#credits", project
                    project + "/blob/main/CHANGELOG.md", "https://getorchestrator.tech/"]) {
   if (!client.includes('"' + url + '"')) throw new Error("Missing packaged link " + url);
 }
-if (/github\.com\/(?:MdAhbab|Tanzamul-Azad)\/OrchestratorCLI|tanzamul-azad\.github\.io\/OrchestratorCLI/i.test(client)) {
+if (/github\.com\/(?:MdAhbab\/OrchestratorCLI|Tanzamul-Azad\/Orchestrator(?!CLI))|tanzamul-azad\.github\.io\/Orchestrator/i.test(client)) {
   throw new Error("An obsolete repository link remains in the desktop client.");
 }
 console.log("Verified packaged project, download, support and update links.");

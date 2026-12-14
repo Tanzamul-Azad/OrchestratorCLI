@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { Download, Apple, Terminal, ShieldAlert } from "lucide-react";
 
 // ─── Release config ──────────────────────────────────────────────────────────
-const RELEASE_VERSION = "0.9.2-beta.14";
+const RELEASE_VERSION = "0.9.2-beta.15";
 
 // Per-OS installer downloads. Only the Windows beta is distributed here.
 // Direct-download assets published on the project's GitHub Release — these download

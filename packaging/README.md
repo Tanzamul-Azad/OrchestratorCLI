@@ -9,10 +9,12 @@ npm ci --prefix frontend
 npm ci --prefix desktop
 npm ci --prefix downloader_page
 python packaging/fetch_python.py
+.\desktop\resources\python\python.exe -I -m pip install --no-compile --only-binary=:all: -r backend/requirements.txt
+.\desktop\resources\python\python.exe -I -B -m pip check
 npm run dist:beta --prefix desktop
 ```
 
-A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.14/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
+A successful run stages the installer, checksum and local website together under `release/0.9.2-beta.15/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
 
 ## Other packaging targets
 

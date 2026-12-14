@@ -1,8 +1,8 @@
 # Disposable hosted Windows runners only. Do not install over a developer's desktop.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
-$version = '0.9.2-beta.14'
-$expected = 'c409acae1932d726da6141e1e0215a9e9da38b181edeefc7219d5999eea4487f'
+$version = '0.9.2-beta.15'
+$expected = 'a8127d090f539fcfceae38aa3b8b1a8fdc07727d01138b806edcb3d6d263343a'
 $index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
 $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
 if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
@@ -28,18 +28,17 @@ $exe = Join-Path $install 'AI Orchestrator Beta.exe'
 if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $version) { throw 'First install failed' }
 Write-Host 'PASS per-user setup in a path with spaces'
 $resources = Join-Path $install 'resources'
-# The mirrored beta.14 binary retains its original embedded release and support links.
 $updates = Get-Content -LiteralPath (Join-Path $resources 'app-update.yml') -Raw
-if ($updates -cnotmatch '(?m)^owner: Tanzamul-Azad\r?$' -or $updates -cnotmatch '(?m)^repo: Orchestrator\r?$') {
+if ($updates -cnotmatch '(?m)^owner: Tanzamul-Azad\r?$' -or $updates -cnotmatch '(?m)^repo: OrchestratorCLI\r?$') {
   throw 'Unexpected updater destination'
 }
 $client = (Get-ChildItem -LiteralPath (Join-Path $resources 'frontend\dist\assets') -Filter '*.js' -File |
   ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join [Environment]::NewLine
-$projectUrl = 'https://github.com/Tanzamul-Azad/Orchestrator'
-foreach ($target in @($projectUrl, "$projectUrl/releases", "$projectUrl/issues/new", "$projectUrl#credits", "$projectUrl/blob/main/CHANGELOG.md", 'https://tanzamul-azad.github.io/Orchestrator/')) {
+$projectUrl = 'https://github.com/Tanzamul-Azad/OrchestratorCLI'
+foreach ($target in @($projectUrl, "$projectUrl/releases", "$projectUrl/issues/new", "$projectUrl#credits", "$projectUrl/blob/main/CHANGELOG.md", 'https://getorchestrator.tech/')) {
   if (!$client.Contains('"' + $target + '"')) { throw "Missing installed link $target" }
 }
-if ($client -match 'github\.com/(MdAhbab|Tanzamul-Azad)/OrchestratorCLI|tanzamul-azad\.github\.io/OrchestratorCLI') {
+if ($client -match 'github\.com/(?:MdAhbab/OrchestratorCLI|Tanzamul-Azad/Orchestrator(?!CLI))|tanzamul-azad\.github\.io/Orchestrator') {
   throw 'Old repository link in installed app'
 }
 Write-Host 'PASS installed app links and updater target the standalone repository'

@@ -1,6 +1,6 @@
 {
   "name": "orchestrator-desktop",
-  "version": "0.9.2-beta.14",
+  "version": "0.9.2-beta.15",
   "description": "AI Orchestrator - native desktop shell",
   "private": true,
   "main": "dist/main.js",
@@ -52,6 +52,7 @@
     ],
     "extraResources": [
       { "from": "../LICENSE", "to": "LICENSE.txt" },
+      { "from": "../central_ai.json", "to": "central_ai.json" },
       {
         "from": "../frontend/dist",
         "to": "frontend/dist",

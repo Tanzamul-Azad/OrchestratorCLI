@@ -10,7 +10,7 @@ exports.default = async function verifyPackagedResources(context) {
     ? path.join(context.appOutDir, appName + ".app", "Contents", "Resources")
     : path.join(context.appOutDir, "resources");
   const paths = [
-    "LICENSE.txt",
+    "LICENSE.txt", "central_ai.json",
     "frontend/dist/index.html", "backend/main.py", "backend/database/schema.sql",
     "migrations/006_cli_capacity.sql", "migrations/007_project_chats.sql",
     "backend/services/orchestrator/switching.py", "migrations/008_cli_profiles.sql", "backend/services/providers/accounts.py",
