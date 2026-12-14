@@ -1,8 +1,8 @@
 # Disposable hosted Windows runners only. Do not install over a developer's desktop.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
-$version = '0.9.2-beta.12'
-$expected = '01b39ac64d652d7cdad9267ff888e2e53c5022427fd70a636536498912ca4056'
+$version = '0.9.2-beta.13'
+$expected = '7539cc88537b9f9a0eee82c9f23cbeaeb4df0000da634af1adf6c618c541745e'
 $index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
 $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
 if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }

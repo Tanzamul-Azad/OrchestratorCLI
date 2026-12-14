@@ -292,6 +292,7 @@ function Shell() {
           provider_id: meta?.provider_id,
           reported_tokens: meta?.reported_tokens,
           effort: meta?.effort,
+          auto_decision: meta?.auto_decision,
           plan_quality: meta?.plan_quality,
           plan_quality_reason: meta?.plan_quality_reason,
           repo_url: meta?.repo_url,
@@ -554,6 +555,7 @@ function Shell() {
             provider_id?: string;
             reported_tokens?: number | null;
             effort?: string | null;
+            auto_decision?: Msg["auto_decision"];
             plan_quality?: string;
             plan_quality_reason?: string;
             repo_url?: Msg["repo_url"];
@@ -579,6 +581,7 @@ function Shell() {
                     provider_id: meta.provider_id,
                     reported_tokens: meta.reported_tokens,
                     effort: meta.effort,
+                    auto_decision: meta.auto_decision,
                     plan_quality: meta.plan_quality,
                     plan_quality_reason: meta.plan_quality_reason,
                     repo_url: meta.repo_url,
@@ -613,6 +616,7 @@ function Shell() {
           provider_id: data.metadata?.provider_id,
           reported_tokens: data.metadata?.reported_tokens,
           effort: data.metadata?.effort,
+          auto_decision: data.metadata?.auto_decision,
           plan_quality: data.metadata?.plan_quality,
           plan_quality_reason: data.metadata?.plan_quality_reason,
           repo_url: data.metadata?.repo_url,
@@ -710,6 +714,7 @@ function Shell() {
           provider_id: data.metadata?.provider_id,
           reported_tokens: data.metadata?.reported_tokens,
           effort: data.metadata?.effort,
+          auto_decision: data.metadata?.auto_decision,
           plan_quality: data.metadata?.plan_quality,
           plan_quality_reason: data.metadata?.plan_quality_reason,
         };

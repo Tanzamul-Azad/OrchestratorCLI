@@ -1,0 +1,1 @@
+No network. Fix the shipping fee in shipping.js. Express costs 1250 cents even at the threshold, standard costs 495 below 5000 cents and zero from 5000 inclusive. Reject negative or non-integer subtotals with RangeError. Edit shipping.js only. Run node --test shipping.test.js once and report the result. No other files.

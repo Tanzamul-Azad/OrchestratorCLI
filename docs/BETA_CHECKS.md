@@ -10,6 +10,16 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Beta.13 Auto routing
+
+[Live paired trials and fixtures](AUTO_ROUTING.md) cover a shipping fix and a two-module retail tool. The suite passed 109 backend tests with 16 subtests, four ledger tests and six game tests. The Windows x64 build is unsigned.
+
+SHA-256 for version 0.9.2-beta.13
+
+~~~text
+7539cc88537b9f9a0eee82c9f23cbeaeb4df0000da634af1adf6c618c541745e
+~~~
+
 ## Beta.12 testing and review
 
 The [paired Snake benchmark](SIGNAL_SNAKE_BENCHMARK.md) compares a new Team build with standalone Codex, including a separate source reuse experiment. For this small game, direct Codex was faster and used fewer reported tokens. The Team reviewer verified file measurements and eight passing tests without repeating a tool call. The backend suite passed 97 tests. Four ledger and six game tests also passed.

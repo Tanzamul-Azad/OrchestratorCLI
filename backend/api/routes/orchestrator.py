@@ -967,6 +967,7 @@ async def _plan_chat_request(
     explicit = (request.model_name not in (None, "", "auto", "codex-cli", "claude-cli", "gemini-cli") or request.planner_provider or request.provider_id)
     local_edit = request.mode == "auto" and not ctx.task_state.get("attachments") and narrow_edit(ctx.user_message)
     planner = policy.routes.get("planner") if not (explicit or local_edit) else None
+    ctx.task_state["project_planner"] = bool(planner)
     if planner:
         from backend.services.orchestrator.workflow import WORKERS
         if planner.model and planner.model not in WORKERS[planner.agent].default_models:

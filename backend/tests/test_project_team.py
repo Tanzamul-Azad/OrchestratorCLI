@@ -280,6 +280,27 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(snapshot(self.root,p.name))
         self.assertIsNone(snapshot(self.root,"second.txt"))
 
+    async def test_auto_dispatch_without_planner_calls(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root))
+        ctx.task_state.update(policy=Policy(isolated=True), project_planner=True)
+        with (patch.object(engine.router, "health_check_all", return_value=[
+                  ProviderHealth(slug + "-cli", ProviderHealthStatus.HEALTHY) for slug in ("codex", "gemini")]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback") as complete):
+            for text, strategy, count in [
+                ("Create a simple offline game with keyboard controls.", "single", 1),
+                ("Build two independent modules.\n- sum.js: Total the confirmed items for each user.\n"
+                 "- days.js: Count distinct dates in a list of UTC timestamps.", "team", 3),
+            ]:
+                ctx.user_message = text
+                plan = await engine.run(self.db, 1, ctx, preferred_provider_key="codex-cli")
+                self.assertEqual(plan.to_metadata_dict()["auto_decision"]["strategy"], strategy)
+                self.assertEqual(len(plan.divisions), count)
+            complete.assert_not_called()
+
     async def test_single_read_no_planner_and_unchanged_team_contract(self):
         from backend.services.orchestrator.core import OrchestratorEngine
         from backend.services.providers.base import ProviderHealth, ProviderHealthStatus

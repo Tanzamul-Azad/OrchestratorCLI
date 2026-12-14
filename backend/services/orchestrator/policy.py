@@ -128,6 +128,17 @@ def budget_check(job, batch):
                 "proposed": max(cap, used + extra)}
 
 
+def worker_history(context):
+    """One context calculation for route estimates and actual queue reservations."""
+    history = [
+        {"role": msg.role, "content": msg.content if msg.role == "system" else msg.content[:8000]}
+        for msg in context.brief(12, exclude_request=True, worker=True)
+    ]
+    if context.task_state.get("instructions"):
+        history = history[1:]  # Guidance is sent separately.
+    return compact_history(history)
+
+
 def compact_history(records):
     """Identical neighbouring evidence is safe to collapse. Preserve user turns verbatim."""
     out = []

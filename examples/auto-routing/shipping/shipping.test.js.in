@@ -1,0 +1,5 @@
+const assert=require('node:assert/strict'); const test=require('node:test');
+const fee=require('./shipping');
+test('standard',()=>assert.deepEqual([fee(0),fee(4999),fee(5000),fee(5100)],[495,495,0,0]));
+test('express',()=>assert.deepEqual([fee(120,true),fee(5000,true),fee(8400,true)],[1250,1250,1250]));
+test('invalid',()=>{for(const v of [-1,2.5,NaN,'5000'])assert.throws(()=>fee(v,true),RangeError)});

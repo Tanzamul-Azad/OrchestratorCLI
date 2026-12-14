@@ -18,7 +18,7 @@ from backend.utils import utc_now
 from ..providers import accounts
 from . import switching, isolated, economy
 from .intent import local_tools_only
-from .policy import budget_check, compact_history, estimate
+from .policy import budget_check, worker_history, estimate
 from .benchmarks import canonical_agent_slug
 from .capacity import fits, observe_worker_capacity, rank_team, record_limit, refresh_capacity, worker_capacities
 from ..providers.cli_llm import (
@@ -39,14 +39,8 @@ _LIVE_ACTIVITY: dict[str, list[dict[str, str]]] = {}
 async def enqueue_plan(db, session_id, message_id, metadata, context):
     divisions = metadata.get("divisions") or []
     workspace = context.workspace_path
-    history = [
-        {"role": msg.role, "content": msg.content if msg.role == "system" else msg.content[:8000]}
-        for msg in context.brief(12, exclude_request=True, worker=True)
-    ]
+    history = worker_history(context)
     guidance = context.task_state.get("instructions", "")
-    if guidance:
-        history = history[1:]  # brief always prepends the separate project instructions
-    history = compact_history(history)
     candidates = []
     if context.task_state.get("policy") and context.task_state["policy"].isolated and workspace:
         for entry in divisions:

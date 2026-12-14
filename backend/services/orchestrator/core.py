@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
+from . import auto
 from .capacity import Capacity, schedule_capacity_refresh, worker_capacities
 from .team import InvalidTeamPlan, prepare_team, add_final_review
 from ..providers.base import ChatMessage, ProviderConfig
@@ -430,10 +431,11 @@ class OrchestratorEngine:
             stats=await project_history(db, ctx.workspace_path, user_id) if policy.adapt and roster else {},
         )
         if mode == "auto" and roster and ctx.workspace_path and not ctx.task_state.get("attachments"):
-            edit = narrow_edit(task)
+            edit = narrow_edit(task) if not auto.guarded_instructions(ctx) else None
             read = narrow_read(task)
-            if (edit or read) and (not preferred_provider_key or preferred_provider_key.removesuffix("-cli") in roster) and not (model and not preferred_provider_key and model not in {"auto","codex-cli","claude-cli","gemini-cli"}):
-                target = preferred_provider_key.removesuffix("-cli") if preferred_provider_key else "auto"
+            if (read or (edit and not auto.guarded(task))) and (not preferred_provider_key or preferred_provider_key.removesuffix("-cli") in roster) and not (model and not preferred_provider_key and model not in {"auto","codex-cli","claude-cli","gemini-cli"}):
+                target = (preferred_provider_key.removesuffix("-cli")
+                          if preferred_provider_key and not ctx.task_state.get("project_planner") else "auto")
                 if read:
                     d = TaskDivision(agent="", short=target, task=task, task_id="single-read", role="testing",
                                      effort="small", read_only=True, reads_files=[read])
@@ -445,7 +447,18 @@ class OrchestratorEngine:
                 prepare_team([d], roster, capacities, **{**options, "policy": None if d.route else policy})
                 description = (f"{d.agent} will read {read} without editing it." if read else
                                f"One scoped edit · {d.agent} will edit {edit[0]} and report checks.")
-                return OrchestratorPlan(content=description, model="local-dispatch", divisions=[d])
+                return auto.describe(OrchestratorPlan(content=description, model="local-dispatch", divisions=[d]),
+                                     "A single named file is enough for this request.")
+            explicit = bool(preferred_provider_key or preferred_provider_db_id or
+                            model not in (None, "", "auto", "codex-cli", "gemini-cli", "claude-cli"))
+            from ..providers import accounts
+            local = auto.dispatch(task, ctx, roster, capacities, options,
+                                  busy={s for s, count in accounts.busy.items() if count},
+                                  explicit_selection=explicit and not ctx.task_state.get("project_planner"))
+            if local:
+                if ctx.on_activity:
+                    ctx.on_activity(local.metadata["auto_decision"]["reason"])
+                return local
         planner_estimate = 16000 + (len(task) + sum(len(m.content) for m in ctx.brief(10, exclude_request=True))) // 3
         allowance = {"remaining": policy.budget, "estimate": planner_estimate, "reserved": 0} if policy.budget else None
         if policy.budget and planner_estimate > policy.budget:
@@ -538,6 +551,8 @@ class OrchestratorEngine:
         from .intent import single_worker_request, local_tools_only
         compact = (mode == "team" and not ctx.task_state.get("attachments")
                    and single_worker_request(task, roster))
+        if mode == "auto":
+            user_prompt += auto.planner_guidance(ctx, capacities, roster, policy)
         if policy.routes:
             user_prompt += "\nPreferred roles (use only eligible workers): " + ", ".join(
                 f"{role}={route.agent}" for role, route in policy.routes.items() if role != "planner")
@@ -591,6 +606,8 @@ class OrchestratorEngine:
                             tokens=result.tokens_used, cost=result.cost_estimate,
                         )
                         prepare_team(plan.divisions, roster, capacities, **options)
+                        if mode == "auto":
+                            auto.describe_planned(plan)
                         if mode == "team" or len(plan.divisions) > 1:
                             add_final_review(plan.divisions, roster, capacities, result.provider_id, **options)
                         break

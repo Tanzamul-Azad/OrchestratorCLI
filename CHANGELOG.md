@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.13 · 14 December 2026
+
+- Auto keeps bounded work and its tests together. Independent file assignments can run in parallel with a final check when capacity, isolation and budget allow.
+- Chat shows the chosen route and why. Saved planner preferences no longer force an extra planning call for supported requests.
+- See [Auto routing and measured results](docs/AUTO_ROUTING.md) for two paired trials, a missed edge case and the follow-up run.
+
 ## 0.9.2-beta.12 · 14 December 2026
 
 - Reuse measured outputs and Node test results during review. Trusted projects can optionally include new source files from isolated workers.

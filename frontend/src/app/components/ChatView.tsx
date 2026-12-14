@@ -93,6 +93,13 @@ export type Msg = {
   reported_tokens?: number | null;
   effort?: string | null;
   rejected_planners?: { provider_id: string; reported_tokens?: number | null; cli_usage?: CliUsage | null }[];
+  auto_decision?: {
+    strategy: "single" | "team";
+    method: "local" | "planner";
+    reason: string;
+    assignments: number;
+    providers: string[];
+  };
   plan_quality?: string;
   plan_quality_reason?: string;
   repo_url?: string;
@@ -502,7 +509,12 @@ const MessageBubble = memo(function MessageBubble({
           )}
           {m.model === "local-reply" && <span className="text-[10px] text-zinc-500">Local reply</span>}
           {m.model === "direct-mention" && <span className="text-[10px] text-zinc-500">Direct assignment</span>}
-          {m.model === "local-dispatch" && <span className="text-[10px] text-zinc-500">Workspace routing</span>}
+          {m.auto_decision && (
+            <span className="text-[11px] font-medium text-violet-700 dark:text-violet-300">
+              Auto · {m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
+            </span>
+          )}
+          {!m.auto_decision && m.model === "local-dispatch" && <span className="text-[10px] text-zinc-500">Workspace routing</span>}
           {m.plan_quality === "degraded" && (
             <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
               <AlertTriangle className="h-2.5 w-2.5" />
@@ -522,6 +534,13 @@ const MessageBubble = memo(function MessageBubble({
           }}>{m.content}</Markdown>
         </div>}
       </div>
+      {m.auto_decision && (
+        <details className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
+          <summary className="cursor-pointer">Why this route?</summary>
+          <p className="mt-1 leading-5">{m.auto_decision.reason}</p>
+          <p className="mt-1">{m.auto_decision.method === "local" ? "Local decision · no planner call" : "Model-assisted decision"}</p>
+        </details>
+      )}
       {m.repo_url && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(m.repo_url) && (
         <a href={m.repo_url} target="_blank" rel="noopener noreferrer"
           className="mt-2 inline-flex text-[13px] font-medium text-blue-700 underline underline-offset-4 dark:text-blue-300">

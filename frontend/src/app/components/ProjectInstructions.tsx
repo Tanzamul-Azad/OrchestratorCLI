@@ -75,14 +75,15 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
   const estimate= Math.ceil((draft.length+(saved?.instructions.length??0)+(saved?.decisions.length??0))/3)
     +(lightweight?55000:mode==="team"?118000:16000)
     +(saved?.inline_small_files && lightweight?4608:0);
-  const over = Boolean(saved?.budget && estimate>saved.budget);
+  const deciding = mode === "auto" && !lightweight;
+  const over = !deciding && Boolean(saved?.budget && estimate>saved.budget);
   return <>
     <button type="button" className="flex items-center gap-1.5 rounded-md border border-violet-500/30 px-2 py-1 text-xs font-medium text-violet-700 dark:text-violet-300"
       onClick={()=>{if(!saved){setRetry(n=>n+1);return;}setError("");setForm(saved);dialog.current?.showModal();}}>
       <SlidersHorizontal size={13}/>{!saved && error?"Retry team setup":"Team & instructions"}
     </button>
-    {saved && draft.trim() && <span className={"text-[11px] tabular-nums "+(over?"text-amber-600 dark:text-amber-300":"text-zinc-500 dark:text-zinc-400")} title="Rough estimate. Tool calls and history can change actual usage.">
-      {over?"Check limit · ":""}~{Math.ceil(estimate/1000)}k {lightweight?"worker":mode==="team"?"team":"first call"}{saved.budget?" / "+saved.budget.toLocaleString()+" cap":""}
+    {saved && draft.trim() && <span className={"text-[11px] tabular-nums "+(over?"text-amber-600 dark:text-amber-300":"text-zinc-500 dark:text-zinc-400")} title={deciding ? "Auto checks scope and capacity on send. The budget is checked before each assignment." : "Rough estimate. Tool calls and history can change actual usage."}>
+      {deciding ? "Auto · decides on send" : <>{over?"Check limit · ":""}~{Math.ceil(estimate/1000)}k {lightweight?"worker":mode==="team"?"team":"first call"}</>}{saved.budget?" / "+saved.budget.toLocaleString()+" cap":""}
     </span>}
     {createPortal(<dialog ref={dialog} aria-label="Project team" onCancel={e=>{if(saving)e.preventDefault();}} className="m-auto w-[min(94vw,650px)] rounded-2xl bg-white text-zinc-900 shadow-2xl backdrop:bg-black/50 dark:bg-[#101014] dark:text-zinc-100">
       {form && <div className="flex max-h-[88vh] flex-col text-sm">
