@@ -14,6 +14,20 @@ The suite covers workflow planning, handoffs, permission checks, account selecti
 
 Beta.9 updates the desktop About screen and uses the same orchestration engine as beta.8. The measurements below were taken during beta.8 development.
 
+The [Windows first-run check](https://github.com/Tanzamul-Azad/OrchestratorCLI/actions/runs/49286858228) passed in 1 minute 41 seconds on a GitHub-hosted Windows Server 2022 runner. It used silent per-user installation in a fresh profile and checked the packaged app through its local API.
+
+- The [public page](https://tanzamul-azad.github.io/OrchestratorCLI/) linked to the [beta.9 installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.9). A separate download returned 169,473,664 bytes. SHA-256 matched the pinned value below. SHA-512 matched the local beta.9 build manifest.
+- Setup started with no signed-in providers. The app rejected a missing project folder, created a project and chat without an account, then restored the chat, role, effort, instructions, decisions and budget after restart.
+- With global development tools absent from the app's PATH, the app installed private Node.js 26.15.0 and Codex CLI 0.177.4. Both survived a restart. Uninstall removed the app registration.
+- A Windows 10 x64 upgrade test also verified the saved debugging model, refusal of missing session keys and foreign origins, and a budget pause followed by Stop before a worker ran.
+- The installer is unsigned. These tests did not complete a new browser sign-in or an interactive Windows 11 installation. Use a disposable project for feedback.
+
+SHA-256 for 0.9.2-beta.9
+
+~~~text
+5d6454b1e690eb878690d1e0a76961cfb8c536c8e5a414a47c9fa7a0b8f0ca2c
+~~~
+
 ## Beta.8 vs Direct Codex on 14 December 2026
 
 **Result.** Both tools fixed the same addition bug and passed the unchanged test independently. In the final pair, Auto used 7,371 fewer total tokens (10.9%) but took 2.06 seconds longer and used 19,253 more uncached input plus output tokens. Cache hits changed substantially between runs. There is no evidence of reduced subscription quota or a consistent speed advantage.
