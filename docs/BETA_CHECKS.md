@@ -49,6 +49,10 @@ Removed the previous QA installation using its uninstaller. A new per-user insta
 
 This used silent setup and the desktop API on an existing Windows 10 machine. It did not test an OS reinstall, consumer Windows 11, or first-time interactive browser sign-in. Provider tests used separate profiles with existing CLI logins.
 
+The [hosted Windows first-run check](https://github.com/Tanzamul-Azad/OrchestratorCLI/actions/runs/49293761773) also passed in 1 minute 47 seconds on Windows Server 2022. It downloaded the linked installer, verified SHA-256, installed per user, checked the desktop API session requirement and restored chat and role settings after restart. With no global Node on PATH, in-app setup installed private Node.js 26.15.0 and Codex CLI 0.177.4. Both survived restart. Uninstall removed the app registration.
+
+A separate [public download](https://tanzamul-azad.github.io/OrchestratorCLI/) returned 169,474,498 bytes. SHA-256 matched the published digest and SHA-512 matched the local beta.10 build manifest. Authenticode status was NotSigned.
+
 SHA-256 for 0.9.2-beta.10
 
 ~~~text
@@ -57,7 +61,7 @@ ed3f3478555378300a2f99002dde83bc496490531dc2b090b7f5971f08e8b912
 
 ### Live selection checks
 
-32 of 34 selections completed the task with matching receipts. Claude Code Opus and Haiku hit provider limits. The successful model checks below accounted for 736,915 CLI-reported tokens. Including diagnostic calls, retries and the three workflow checks, the logs recorded 1,009,941 tokens. These totals include cache hits, omit calls without counters and include one early Claude receipt under the older counting method. They are unsuitable for comparing bills or measuring account quota debits.
+32 of 34 selections completed the task with matching receipts. Claude Code Opus and Haiku hit provider limits. The successful model checks below accounted for 736,915 CLI-reported tokens. Including diagnostic calls, retries and the three workflow checks, 49 local account receipts recorded 1,009,941 tokens. An independent database sum matched that total. These totals include cache hits, omit calls without counters and include one early Claude receipt under the older counting method. They are unsuitable for comparing bills or measuring account quota debits.
 
 One result per selection across the beta.9 baseline, beta.10 development backend and packaged beta.10 retests. Failed pre-fix attempts and the team run above are excluded. A quota response has no reported token receipt. Access varies by account.
 
