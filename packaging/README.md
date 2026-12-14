@@ -99,7 +99,7 @@ account. Verify a signed update from the previous version preserves the workspac
 
 ## Auto-update
 
-`desktop/src/updater.ts` checks GitHub Releases (`Tanzamul-Azad/Orchestrator`). Use a
+`desktop/src/updater.ts` checks GitHub Releases (`Tanzamul-Azad/OrchestratorCLI`). Use a
 new version and publish the installer, matching update manifest, and blockmaps
 together. Verify the public release feed, each asset URL, and the public download
 page before changing the download links. Keep the macOS `.zip` with the `.dmg`.

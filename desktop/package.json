@@ -165,7 +165,7 @@
     "publish": {
       "provider": "github",
       "owner": "Tanzamul-Azad",
-      "repo": "Orchestrator",
+      "repo": "OrchestratorCLI",
       "releaseType": "release"
     },
     "afterAllArtifactBuild": "scripts/release-gate.cjs"

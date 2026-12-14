@@ -41,15 +41,15 @@ if (!process.argv.includes("--stage-only")) {
 // Check the actual packaged files, including when staging a prebuilt installer.
 const resources = path.join(output, "win-unpacked", "resources");
 const update = fs.readFileSync(path.join(resources, "app-update.yml"), "utf8");
-if (!/^owner: Tanzamul-Azad\r?$/m.test(update) || !/^repo: Orchestrator\r?$/m.test(update)) {
-  throw new Error("The packaged updater must use Tanzamul-Azad/Orchestrator.");
+if (!/^owner: Tanzamul-Azad\r?$/m.test(update) || !/^repo: OrchestratorCLI\r?$/m.test(update)) {
+  throw new Error("The packaged updater must use Tanzamul-Azad/OrchestratorCLI.");
 }
 const assets = path.join(resources, "frontend", "dist", "assets");
 const client = fs.readdirSync(assets).filter(name => name.endsWith(".js"))
   .map(name => fs.readFileSync(path.join(assets, name), "utf8")).join("\n");
-const project = "https://github.com/Tanzamul-Azad/Orchestrator";
+const project = "https://github.com/Tanzamul-Azad/OrchestratorCLI";
 for (const url of [project, project + "/releases", project + "#credits", project + "/issues/new",
-                   project + "/blob/main/CHANGELOG.md", "https://tanzamul-azad.github.io/Orchestrator/"]) {
+                   project + "/blob/main/CHANGELOG.md", "https://getorchestrator.tech/"]) {
   if (!client.includes('"' + url + '"')) throw new Error("Missing packaged link " + url);
 }
 if (/github\.com\/(?:MdAhbab|Tanzamul-Azad)\/OrchestratorCLI|tanzamul-azad\.github\.io\/OrchestratorCLI/i.test(client)) {

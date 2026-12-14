@@ -7,8 +7,8 @@ For normal Windows use, [download the installer](https://getorchestrator.tech/).
 Use Git, Python 3.12 and Node.js 22.12 or newer with npm. If you already have the project, open a terminal in its root and run only the last command.
 
 ~~~sh
-git clone https://github.com/Tanzamul-Azad/Orchestrator.git
-cd Orchestrator
+git clone https://github.com/Tanzamul-Azad/OrchestratorCLI.git
+cd OrchestratorCLI
 python run.py
 ~~~
 

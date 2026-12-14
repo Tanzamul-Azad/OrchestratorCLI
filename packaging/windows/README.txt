@@ -32,5 +32,5 @@ any project or app data you want to retain before removing it.
 
 Releases and support
 --------------------
-https://github.com/Tanzamul-Azad/Orchestrator/releases
-https://github.com/Tanzamul-Azad/Orchestrator/issues
+https://github.com/Tanzamul-Azad/OrchestratorCLI/releases
+https://github.com/Tanzamul-Azad/OrchestratorCLI/issues

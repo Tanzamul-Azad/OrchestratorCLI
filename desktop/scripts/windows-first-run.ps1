@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
 $version = '0.9.2-beta.14'
 $expected = 'c409acae1932d726da6141e1e0215a9e9da38b181edeefc7219d5999eea4487f'
-$index = Invoke-WebRequest 'https://tanzamul-azad.github.io/Orchestrator/' -TimeoutSec 30
+$index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
 $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
-if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/Orchestrator/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
+if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
 $root = Join-Path $env:RUNNER_TEMP 'Windows Beta Check'
 New-Item -Type Directory $root | Out-Null
 $setup = Join-Path $root 'Setup.exe'
@@ -28,6 +28,7 @@ $exe = Join-Path $install 'AI Orchestrator Beta.exe'
 if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $version) { throw 'First install failed' }
 Write-Host 'PASS per-user setup in a path with spaces'
 $resources = Join-Path $install 'resources'
+# The mirrored beta.14 binary retains its original embedded release and support links.
 $updates = Get-Content -LiteralPath (Join-Path $resources 'app-update.yml') -Raw
 if ($updates -cnotmatch '(?m)^owner: Tanzamul-Azad\r?$' -or $updates -cnotmatch '(?m)^repo: Orchestrator\r?$') {
   throw 'Unexpected updater destination'

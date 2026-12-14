@@ -4,13 +4,15 @@
 
 Use Codex, Claude Code and Antigravity in one project chat. Start with one account. Add more when you want to split the work or ask another agent to review it.
 
-**[Download for Windows](https://getorchestrator.tech/)** · [Release notes](https://github.com/Tanzamul-Azad/Orchestrator/releases/tag/v0.9.2-beta.14) · [Report an issue](https://github.com/Tanzamul-Azad/Orchestrator/issues/new)
+**[Download for Windows](https://getorchestrator.tech/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.14) · [Report an issue](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
 Windows 10 or 11 · x64 · 0.9.2-beta.14 · Unsigned beta
 
+Windows edition developed and maintained by [Tanzamul Azad](https://tanzamul.dev/) · [Project contributors](https://github.com/Tanzamul-Azad/OrchestratorCLI/graphs/contributors)
+
 ## Get started
 
-1. **Install the app.** [Download the installer](https://github.com/Tanzamul-Azad/Orchestrator/releases/download/v0.9.2-beta.14/AI-Orchestrator-Setup-0.9.2-beta.14.exe) and [verify the file](https://getorchestrator.tech/#verify). If Windows blocks setup, wait for a signed release.
+1. **Install the app.** [Download the installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.14/AI-Orchestrator-Setup-0.9.2-beta.14.exe) and [verify the file](https://getorchestrator.tech/#verify). If Windows blocks setup, wait for a signed release.
 2. **Open a project.** Launch AI Orchestrator Beta and choose a test folder or a copy of your project.
 3. **Connect an account.** Pick Codex or Claude Code and follow the sign-in steps. For Google, install Antigravity first. You can always return to **Settings → Providers**.
 4. **Try a first task.** Choose **Plan only** and paste this in chat.
@@ -41,8 +43,8 @@ Save project instructions under **Team & instructions → Memory**. Check progre
 With Git, Python 3.12 and Node.js 22.12 or newer installed, run
 
 ~~~sh
-git clone https://github.com/Tanzamul-Azad/Orchestrator.git
-cd Orchestrator
+git clone https://github.com/Tanzamul-Azad/OrchestratorCLI.git
+cd OrchestratorCLI
 python run.py
 ~~~
 
@@ -50,6 +52,6 @@ Open the frontend URL printed by the launcher. See the [developer guide](docs/QU
 
 ## Credits
 
-Windows edition maintained by [Tanzamul Azad](https://tanzamul.dev/) · [@Tanzamul-Azad](https://github.com/Tanzamul-Azad)
+[Tanzamul Azad](https://tanzamul.dev/) ([GitHub](https://github.com/Tanzamul-Azad)) maintains the Windows edition and leads work on agent routing, account switching, project chat and release packaging.
 
-Thanks to [Md Ahbab](https://github.com/MdAhbab), [BariAkib005](https://github.com/BariAkib005) and the [original contributors](https://github.com/MdAhbab/OrchestratorCLI/graphs/contributors). This standalone repository began with the [beta.13 source and earlier history](https://github.com/Tanzamul-Azad/OrchestratorCLI/commits/ff35071579262df6a2787767d2c8a4cf2ca2d9cf/). The original [MIT license](LICENSE) and copyright notice are preserved.
+Thanks to [Md Ahbab](https://github.com/MdAhbab), [BariAkib005](https://github.com/BariAkib005) and the [original contributors](https://github.com/MdAhbab/OrchestratorCLI/graphs/contributors). The [project history](https://github.com/Tanzamul-Azad/OrchestratorCLI/commits/main/) includes the original collaboration and the Windows edition. The original [MIT license](LICENSE) and copyright notice are preserved.

@@ -1749,7 +1749,7 @@ function AboutPanel() {
           {window.electronAPI?.isMicrosoftStore ? (
             <span className="text-xs text-zinc-500">Updates are installed by Microsoft Store.</span>
           ) : appVersion.includes("-") ? (
-            <a href="https://github.com/Tanzamul-Azad/Orchestrator/releases" target="_blank" rel="noopener noreferrer"
+            <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
               className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
               View beta releases ↗
             </a>
@@ -1783,14 +1783,14 @@ function AboutPanel() {
           )}
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          <a href="https://tanzamul-azad.github.io/Orchestrator/" target="_blank" rel="noopener noreferrer"
+          <a href="https://getorchestrator.tech/" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Download page</a>
-          <a href="https://github.com/Tanzamul-Azad/Orchestrator/issues/new" target="_blank" rel="noopener noreferrer"
+          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Report an issue</a>
-          <a href="https://github.com/Tanzamul-Azad/Orchestrator#credits" target="_blank" rel="noopener noreferrer"
+          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI#credits" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Credits &amp; license</a>
           <a
-            href="https://github.com/Tanzamul-Azad/Orchestrator"
+            href="https://github.com/Tanzamul-Azad/OrchestratorCLI"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
@@ -1798,7 +1798,7 @@ function AboutPanel() {
             GitHub
           </a>
           <a
-            href="https://github.com/Tanzamul-Azad/Orchestrator/blob/main/CHANGELOG.md"
+            href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/CHANGELOG.md"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
