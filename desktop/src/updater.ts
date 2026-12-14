@@ -16,6 +16,7 @@ function notify(event: string, payload?: unknown) {
 }
 
 export function setupAutoUpdater(win: BrowserWindow): void {
+  if (process.windowsStore) return;
   mainWindow = win;
   // Re-activation on macOS creates a new window; only retarget notifications,
   // don't re-register updater/ipc listeners.
@@ -80,6 +81,7 @@ export function setupAutoUpdater(win: BrowserWindow): void {
 }
 
 export function checkForUpdates(): void {
+  if (process.windowsStore) return;
   autoUpdater.checkForUpdatesAndNotify().catch((err: Error) => {
     console.warn("[updater] manual check failed:", err.message);
   });

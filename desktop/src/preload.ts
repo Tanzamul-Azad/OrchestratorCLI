@@ -23,6 +23,7 @@ const subscribe = (
 };
 
 contextBridge.exposeInMainWorld("electronAPI", {
+  isMicrosoftStore: Boolean(process.windowsStore),
   /** Auto-update: called when a new version is found */
   onUpdateAvailable: (cb: (info: { version: string }) => void) =>
     subscribe("update-available", (info) => cb(info as { version: string })),

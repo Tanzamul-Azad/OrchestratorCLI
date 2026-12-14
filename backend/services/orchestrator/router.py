@@ -153,6 +153,7 @@ class ProviderRouter:
         db: Optional[Any] = None,
         quick: bool = False,
         local_tools: bool = False,
+        read_workspace: Optional[str] = None,
         allowance: Optional[dict] = None,
         session_id: Optional[int] = None,
         deadline=None,
@@ -235,13 +236,14 @@ class ProviderRouter:
                             ) or cfg.default_model,
                             temperature=temperature,
                             max_tokens=max_tokens,
-                            metadata={"quick": quick, "local_tools": local_tools, "effort": (
+                            metadata={"quick": quick, "local_tools": local_tools,
+                                      "read_workspace": read_workspace, "effort": (
                                 effort if preferred_provider_id in (None, cfg.provider_id)
                                 and cfg.extra.get("cli_subscription") else None
                             ), "on_activity": on_activity, "on_answer_delta": on_answer_delta if quick else None},
                         ),
                     )
-                    quick_timeout = 28 if len(ordered) == 1 else 17
+                    quick_timeout = (90 if len(ordered) == 1 else 48) if read_workspace else (28 if len(ordered) == 1 else 17)
                     with accounts.for_request(slug, choice):
                         result = await asyncio.wait_for(completion, timeout=quick_timeout) if quick else await completion
                     elapsed = (time.monotonic() - started) * 1000

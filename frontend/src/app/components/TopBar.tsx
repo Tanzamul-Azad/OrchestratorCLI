@@ -15,6 +15,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ProjectGuide } from "./ProjectGuide";
 import { useTheme } from "./theme";
 import { useStore } from "./store";
 import { apiFetch } from "../lib/api";
@@ -62,7 +63,11 @@ export function TopBar({
   activeAgents,
   onOpenPalette,
   onToggleSidebar,
+  onDraft,
+  canDraft,
 }: {
+  onDraft: (prompt: string) => void;
+  canDraft: boolean;
   view: View;
   onView: (v: View) => void;
   activeAgents: number;
@@ -174,7 +179,7 @@ export function TopBar({
               </button>
             )}
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
-            <span className="font-mono text-[11px]">{branch}</span>
+            <span className="max-w-40 truncate font-mono text-[11px]" title={branch}>{branch}</span>
             <span
               className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${
                 !git?.is_repo
@@ -223,6 +228,7 @@ export function TopBar({
 
         {/* Right: Quick search, active count, settings, theme, notifications */}
         <div className="flex items-center gap-1.5" style={noDrag}>
+          <ProjectGuide onDraft={onDraft} canDraft={canDraft} />
           <button
             onClick={onOpenPalette}
             className="hidden items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11.5px] text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 lg:flex"

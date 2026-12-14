@@ -560,7 +560,7 @@ function ProvidersPanel() {
       .catch(() => {
         if (!cancelled) setCustomCount(null);
       });
-    void apiFetch("/onboarding/cli-auth-status", { timeoutMs: 25_000 })
+    void apiFetch("/onboarding/cli-auth-status", { timeoutMs: 50_000 })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data?.clis) return;
@@ -1746,7 +1746,9 @@ function AboutPanel() {
           <span className="mt-2 block">Choose models for each role, share project instructions and track work across Claude Code, Codex and Antigravity.</span>
         </p>
         <div className="mt-4 flex items-center gap-3">
-          {appVersion.includes("-") ? (
+          {window.electronAPI?.isMicrosoftStore ? (
+            <span className="text-xs text-zinc-500">Updates are installed by Microsoft Store.</span>
+          ) : appVersion.includes("-") ? (
             <a href="https://github.com/Tanzamul-Azad/Orchestrator/releases" target="_blank" rel="noopener noreferrer"
               className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
               View beta releases ↗

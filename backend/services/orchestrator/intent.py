@@ -35,6 +35,22 @@ def is_broad_ui_request(text: str) -> bool:
     return bool(_UI_REFRESH.fullmatch(_normalized(text)))
 
 
+def is_workspace_inspection(text: str) -> bool:
+    """Keep project-status and file discovery requests on a read-only worker path."""
+    value = _normalized(text)
+    if len(value) > 600 or re.search(
+        r"\b(?:edit|change|delete|modify|implement|deploy|install|commit|push|run|execute|create|replace|add|fix|update)\b|"
+        r"যোগ করো|মুছে ফেল|বদলে দাও|চালাও|ঠিক করো|add koro|fix koro", value,
+    ):
+        return False
+    scope = re.search(r"\b(?:project|workspace|repo|repository|codebase|portfolio|files?|folders?)\b|প্রজেক্ট|ফাইল|ফোল্ডার|পোর্টফোলিও", value)
+    inspection = re.search(
+        r"\b(?:inspect|check|list|review|summarize|status|currently|where is|what.s in|what is in|obostha)\b"
+        r"|দেখে বল|অবস্থা|কোথায়|খুঁজে বল|ফাইলগুলো দেখ", value,
+    )
+    return bool(scope and inspection)
+
+
 def is_quick_question(text: str) -> bool:
     """Keep ambiguous workspace instructions on the planner path."""
     value = _normalized(text)

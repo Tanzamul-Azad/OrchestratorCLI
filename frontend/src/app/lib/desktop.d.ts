@@ -5,6 +5,7 @@ export interface OrchestratorDesktopApi {
 
 export interface ElectronApi {
   appVersion?: string;
+  isMicrosoftStore?: boolean;
   installUpdate?: () => void;
   checkForUpdates?: () => void;
   onUpdateAvailable?: (

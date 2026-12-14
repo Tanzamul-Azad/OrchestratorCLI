@@ -14,6 +14,7 @@
     "dev": "npm run build:main && node scripts/dev.js",
     "start": "npm run build:main && electron .",
     "dist": "npm run build && electron-builder",
+    "dist:store": "node scripts/windows-store.cjs",
     "dist:beta": "node scripts/windows-beta.cjs",
     "dist:beta:signed": "node scripts/windows-beta.cjs --signed",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
