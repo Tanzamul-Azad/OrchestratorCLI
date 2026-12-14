@@ -4,6 +4,8 @@ The release targets Windows 10 and 11 on x64. Run the automated suite from the r
 
 ```powershell
 python -m pytest backend/tests -q
+# After npm ci --prefix frontend
+node --test frontend/tests/run-ledger.test.mjs
 ```
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
@@ -27,6 +29,13 @@ The final run used 41.3% fewer uncached input plus output tokens and 0.5% fewer 
 
 ### Windows and package checks
 
+The public [beta.7 installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.7) downloaded without sign-in. The 169,463,669-byte file matched the local setup build and published SHA-256.
+
+~~~text
+26d7620a3978e4d08c5aeead9f6e28505e9c465c9490d6164904558c975d2dd6
+~~~
+
+- The [clean Windows Server 2022 run](https://github.com/Tanzamul-Azad/OrchestratorCLI/actions/runs/49278776322) passed in 1m34s. It used silent per-user setup, with global Node and npm off PATH. It checked the session key, rejected an invalid project, completed setup without a login and restored a chat. The app installed private Node 26.15.0 and Codex 0.177.4. After restart Codex still required a real login. Uninstall removed the app registration.
 - The backend suite passed 71 tests. A React render test checked the token breakdown, partial results and retries. Production builds passed for the desktop app and download site.
 - On Windows 10 x64, per-user setup upgraded the test install. The packaged app reached the account status API. Requests missing the desktop session key or carrying a foreign origin were denied. Both HTTP and WebSocket session checks have local automated tests.
 - npm audit reported zero known production dependency findings for desktop, frontend and website at test time. This does not cover bundled Python, third-party CLI downloads or publisher identity.
