@@ -1,16 +1,80 @@
-
-  <!DOCTYPE html>
-  <html lang="en">
-    <head>
-      <meta charset="UTF-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>AI CLI Orchestrator - Download</title>
-      <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
-    </head>
-
-    <body>
-      <div id="root"></div>
-      <script type="module" src="/src/main.tsx"></script>
-    </body>
-  </html>
-  
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orchestrator — Windows beta</title>
+  <meta name="description" content="Bring Claude Code, Codex and Antigravity into one project. Download the Orchestrator beta for Windows x64.">
+  <meta name="theme-color" content="#08080b">
+  <meta property="og:title" content="Orchestrator for Windows">
+  <meta property="og:description" content="One conversation for Claude Code, Codex and Antigravity. Download the Windows beta.">
+  <meta property="og:image" content="https://tanzamul-azad.github.io/OrchestratorCLI/orbit.jpg">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="/mark.svg">
+  <link rel="stylesheet" href="/src/styles/install.css">
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href="#download"><img src="/mark.svg" alt="" width="36" height="36">Orchestrator</a>
+    <nav aria-label="Main">
+      <a href="#install">Installation</a>
+      <a class="notes" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.5">Release notes</a>
+      <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main class="wrap" id="download">
+    <section class="hero" aria-labelledby="headline">
+      <div class="copy">
+        <div class="edition"><i></i> Windows beta <b>/</b> 0.9.2-beta.5</div>
+        <h1 id="headline">Your agents.<br><em>One workspace.</em></h1>
+        <p>Plan with Claude Code, build with Codex and ask Antigravity to review. Keep the same project context through every handoff.</p>
+        <a class="cta" href="DOWNLOAD_ROOT/AI-Orchestrator-Setup-0.9.2-beta.5.exe" download>
+          <svg width="19" height="19" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M0 0h9.3v9.3H0zm10.7 0H20v9.3h-9.3zM0 10.7h9.3V20H0zm10.7 0H20V20h-9.3z"/></svg>
+          Download for Windows
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg>
+        </a>
+        <div class="specs">Windows 10 / 11 x64 &nbsp;·&nbsp; INSTALLER_SIZE MB &nbsp;·&nbsp; .exe</div>
+        <div class="notice">Unsigned beta &nbsp;·&nbsp; <a href="#verify">Verify SHA-256</a></div>
+      </div>
+      <div class="art" aria-hidden="true">
+        <img src="/orbit.jpg" width="1254" height="1254" fetchpriority="high" alt="">
+        <svg viewBox="0 0 1254 1254" fill="none" stroke-linecap="round">
+          <g class="relay" stroke="#ede8ff" stroke-width="4">
+            <path pathLength="100" d="M538 219C693 42 923 105 1035 307C1139 487 1113 672 980 790"/>
+            <path pathLength="100" d="M350 346C504 120 794 209 912 450C1009 651 964 851 761 960"/>
+            <path pathLength="100" d="M278 388C475 274 718 472 773 730C833 1070 544 1210 287 950C113 774 89 499 278 388Z"/>
+          </g>
+        </svg>
+      </div>
+    </section>
+    <section id="install" class="guide">
+      <div><small>01 &nbsp;/&nbsp; Setup</small><h2>First launch</h2></div>
+      <ol>
+        <li><h3>Check the installer</h3><p>Compare the <a href="#verify">file checksum</a> before opening Setup. This beta is unsigned. If Windows blocks it, wait for a signed build.</p></li>
+        <li><h3>Connect an agent</h3><p>Open AI Orchestrator Beta. Choose one CLI and follow the browser sign-in. Add others later in Settings → Providers.</p></li>
+        <li><h3>Try a plan</h3><p>Open a test copy of your project. Select <strong>Plan only</strong> and ask for a change. Review the plan before letting agents edit files.</p></li>
+      </ol>
+    </section>
+    <section class="guide">
+      <div><small>02 &nbsp;/&nbsp; Reference</small><h2>Beta details</h2></div>
+      <div class="questions">
+        <details id="verify"><summary>How do I verify the download?</summary>
+          <p>In your Downloads folder, open PowerShell and run</p>
+          <code>Get-FileHash .&#92;AI-Orchestrator-Setup-0.9.2-beta.5.exe -Algorithm SHA256 | Select-Object -ExpandProperty Hash</code>
+          <p>Check that every character matches this SHA-256 value. Letter case can differ. A matching file hash does not verify the publisher.</p>
+          <code>INSTALLER_DIGEST</code>
+          <a href="DOWNLOAD_ROOT/SHA256SUMS.txt">Download checksum ↓</a>
+        </details>
+        <details><summary>Which accounts can I use?</summary><p>Use an eligible free or paid login for each CLI. Your provider controls model access and usage limits. When a saved account runs out of quota, review the proposed switch before resuming.</p></details>
+        <details><summary>What do agents have access to?</summary><p>Participating providers receive task context and project instructions. Agents can edit files and run commands in Team mode. Keep secrets out of prompts and use a test project with a clean backup.</p></details>
+        <details><summary>How do I update or report a problem?</summary><p>Check <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases">GitHub Releases</a> for manual updates. <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new">Report a bug</a> with your Windows version and steps to reproduce. Leave out personal information, code and credentials.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <div>Windows beta by <a href="https://github.com/Tanzamul-Azad">Tanzamul Azad</a></div>
+    <div>Based on <a href="https://github.com/MdAhbab/OrchestratorCLI">Md Ahbab’s OrchestratorCLI</a> &nbsp;·&nbsp; <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/LICENSE">MIT license</a></div>
+  </footer>
+  <script type="module" src="/src/install.ts"></script>
+</body>
+</html>

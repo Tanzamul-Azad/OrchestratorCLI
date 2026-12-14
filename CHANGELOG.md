@@ -5,7 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [Unreleased]
+## 0.9.2-beta.5 · 14 December 2026
+
+- Added project chats, reusable instructions, plan-only mode and task progress.
+- Added an approval step before continuing a task on another saved account.
+- Added first-run CLI setup and local usage reporting by account.
+- Bundled the backend runtime and license in the Windows x64 installer.
+- Published the Windows beta guide and manual update links for this fork.
+
+This unsigned beta is for testing on a project copy. [Installation guide](https://tanzamul-azad.github.io/OrchestratorCLI/)
+
+## Earlier development
 
 ### Performance
 - **Dependency prune** — removed 145 unused npm packages and 45 dead shadcn/ui components; the frontend now depends only on what it imports.

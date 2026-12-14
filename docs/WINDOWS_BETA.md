@@ -1,0 +1,11 @@
+AI Orchestrator for Windows | 0.9.2-beta.5 | Public beta · Tanzamul-Azad/OrchestratorCLI
+
+1. Check that Windows is x64. Compare the installer SHA-256 with the checksum from the distributor. This build is unsigned. If Windows blocks setup, wait for a signed build.
+2. Run Setup, select a folder, then open AI Orchestrator Beta. Start with a disposable copy of a project.
+3. Select one CLI during onboarding. Complete sign-in in your browser. Settings > Providers shows the selected login. Access to models and quotas depends on the provider.
+4. Use Instructions once per project for conventions and test commands. Never add secrets. The project instructions and task context are shared with participating providers.
+5. Start with Plan only. Use Team workflow when ready for agents to edit files and run commands. Monitor shows task progress and local usage. Review changes before merging.
+6. To add a second ChatGPT or Claude login use Settings > Providers > Add account. If an active login reaches quota, review the proposed account and project. Resume approves that request only. Stop cancels the task. Browser chat requests expire after 90 seconds waiting for approval. Background assignments retain their approval request. Google uses one active CLI login.
+7. Updates are manual. Use Windows Installed apps to uninstall. Removing the app does not revoke provider sessions. Do not share login files, project folders, local databases or logs when reporting issues.
+
+Tester feedback should include Windows version, CLI version, selected model, task mode and steps to reproduce. Redact emails, tokens, file paths and project details.
