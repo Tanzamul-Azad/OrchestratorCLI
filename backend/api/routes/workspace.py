@@ -4,7 +4,7 @@ Handles context files and artifacts management.
 """
 
 from typing import List, Optional, Set
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse, Response
 from datetime import datetime, timezone
 from pydantic import BaseModel, Field
@@ -14,10 +14,14 @@ import hashlib
 import mimetypes
 import aiofiles
 import logging
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 
 from backend.utils import utc_now
+from backend.services.orchestrator.isolated import publish_lock
 
 from backend.database.models import (
     ContextFile, ContextFileCreate, SessionArtifact,
@@ -213,6 +217,7 @@ class GitStatus(BaseModel):
     behind: int = 0
     files_changed: int = 0
     is_repo: bool = False
+    is_app_dir: bool = False
     error: Optional[str] = None
 
 
@@ -280,6 +285,7 @@ async def _active_workspace_path(
 
 @router.get("/validate-path")
 async def validate_path_endpoint(path: str, require_existing: bool = False) -> dict:
+    import asyncio as _asyncio
     from pathlib import Path
     try:
         # Expand user (~) and resolve absolute path
@@ -290,9 +296,81 @@ async def validate_path_endpoint(path: str, require_existing: bool = False) -> d
             is_valid = p.is_dir()
         elif not require_existing:
             is_valid = p.parent.exists() and p.parent.is_dir()
-        return {"valid": is_valid, "path": str(p)}
+        is_git_repo = False
+        branch: Optional[str] = None
+        if is_valid and p.is_dir():
+            rc, out, _ = await _asyncio.to_thread(_run_git_sync, str(p), ["rev-parse", "--abbrev-ref", "HEAD"], 3.0)
+            if rc == 0:
+                is_git_repo = True
+                branch = out.strip() or None
+            elif (p / ".git").exists():
+                is_git_repo = True
+        return {"valid": is_valid, "path": str(p), "is_git_repo": is_git_repo, "branch": branch}
     except Exception as e:
         return {"valid": False, "error": str(e)}
+
+
+@router.get("/browse-dirs")
+async def browse_local_directories(
+    path: Optional[str] = Query(default=None, description="Directory path to inspect (defaults to user home)"),
+    _user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """List local subdirectories for the browser-mode folder picker."""
+    import asyncio as _asyncio
+    import os as _os
+    import string as _string
+
+    def _scan() -> dict:
+        target = Path(normalize_workspace_path(path)) if (path and path.strip()) else Path.home()
+        if not target.exists() or not target.is_dir():
+            target = Path.home()
+        dirs: list[dict] = []
+        try:
+            for entry in target.iterdir():
+                name = entry.name
+                if name.startswith(".") or name in {"node_modules", "__pycache__", "$RECYCLE.BIN", "System Volume Information"}:
+                    continue
+                try:
+                    if not entry.is_dir() or entry.is_symlink():
+                        continue
+                except OSError:
+                    continue
+                dirs.append({
+                    "name": name,
+                    "path": str(entry),
+                    "is_git": (entry / ".git").exists(),
+                })
+        except OSError:
+            pass
+        dirs.sort(key=lambda d: (not d["is_git"], d["name"].casefold()))
+        parent = str(target.parent) if target.parent != target else None
+        roots: list[str] = []
+        if _os.name == "nt":
+            for letter in _string.ascii_uppercase:
+                drive = f"{letter}:\\"
+                if Path(drive).exists():
+                    roots.append(drive)
+        else:
+            roots = ["/"]
+        quick = []
+        for label, cand in [
+            ("Home", Path.home()),
+            ("Desktop", Path.home() / "Desktop"),
+            ("Documents", Path.home() / "Documents"),
+            ("Projects", Path.home() / "Projects"),
+        ]:
+            if cand.is_dir():
+                quick.append({"label": label, "path": str(cand)})
+        return {
+            "current": str(target),
+            "parent": parent,
+            "is_git": (target / ".git").exists(),
+            "dirs": dirs[:200],
+            "roots": roots,
+            "quick": quick,
+        }
+
+    return await _asyncio.to_thread(_scan)
 
 
 def _github_repo_url(remote: str) -> Optional[str]:
@@ -353,15 +431,21 @@ async def read_workspace_git_status(ws: Optional[str]) -> GitStatus:
         except Exception as e:
             return 1, "", str(e)
 
+    app_root = Path(__file__).resolve().parents[3]
+    try:
+        is_app_dir = Path(ws).resolve() == app_root
+    except OSError:
+        is_app_dir = False
+
     code, _, _ = await _asyncio.to_thread(run, ["git", "rev-parse", "--is-inside-work-tree"])
     if code != 0:
-        return GitStatus(workspace_path=ws, is_repo=False)
+        return GitStatus(workspace_path=ws, is_repo=False, is_app_dir=is_app_dir)
 
     results = await _asyncio.gather(
         _asyncio.to_thread(run, ["git", "rev-parse", "--abbrev-ref", "HEAD"]),
         _asyncio.to_thread(run, ["git", "rev-parse", "--short", "HEAD"]),
         _asyncio.to_thread(run, ["git", "log", "-1", "--format=%s"]),
-        _asyncio.to_thread(run, ["git", "status", "--porcelain"]),
+        _asyncio.to_thread(run, ["git", "status", "--porcelain", "--", "."]),
         _asyncio.to_thread(run, ["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"]),
         _asyncio.to_thread(run, ["git", "remote", "get-url", "origin"]),
     )
@@ -391,6 +475,7 @@ async def read_workspace_git_status(ws: Optional[str]) -> GitStatus:
         behind=behind,
         files_changed=len([line for line in porc.splitlines() if line.strip()]),
         is_repo=True,
+        is_app_dir=is_app_dir,
     )
 
 
@@ -490,6 +575,9 @@ async def workspace_git_run(
     if not ws or not Path(ws).is_dir():
         raise HTTPException(404, "no active workspace")
 
+    if subcmd in _GIT_WRITE and await _git_prefix(ws):
+        raise HTTPException(409, "Open the repository root for Git commands or use Changes for this folder.")
+
     def run() -> subprocess.CompletedProcess:
         return subprocess.run(
             ["git", *parts], cwd=ws, capture_output=True, text=True, timeout=20
@@ -509,6 +597,557 @@ async def workspace_git_run(
         exit_code=proc.returncode,
         cwd=ws,
     )
+
+
+def _resolve_workspace_path(ws: str, rel_path: str, *, allow_root: bool = False) -> tuple[Path, Path, str]:
+    """Validate and resolve a workspace-relative path without allowing escapes."""
+    raw = (rel_path or "").replace("\\", "/")
+    if "\x00" in raw:
+        raise HTTPException(400, "Invalid path")
+    if not raw or raw == ".":
+        if not allow_root:
+            raise HTTPException(400, "Relative file path is required")
+        root = Path(ws).resolve(strict=True)
+        return root, root, ""
+    if raw.startswith("/") or ":" in raw:
+        raise HTTPException(400, "Path must be relative to the workspace")
+    parts = [p for p in raw.split("/") if p and p != "."]
+    if any(p == ".." or p.lower() == ".git" for p in parts):
+        raise HTTPException(400, "Path traversal is not allowed")
+    rel_posix = "/".join(parts)
+    root = Path(ws).resolve(strict=True)
+    candidate = root / rel_posix
+    target = candidate.resolve()
+    if target != candidate or candidate.is_symlink() or not target.is_relative_to(root):
+        raise HTTPException(400, "Choose a file directly inside the workspace, without links.")
+    if target == root and not allow_root:
+        raise HTTPException(400, "File path required")
+    return root, target, rel_posix
+
+
+def _run_git_sync(ws: str, args: list[str], timeout: float = 12.0) -> tuple[int, str, str]:
+    import os
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "--literal-pathspecs", "-c", "core.quotepath=false", *args],
+            cwd=ws,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except FileNotFoundError:
+        return 127, "", "git not installed"
+    except subprocess.TimeoutExpired:
+        return 124, "", "git command timed out"
+    except UnicodeDecodeError:
+        return 1, "", "Git output contains unsupported file names or text."
+
+
+async def _git_prefix(ws: str) -> str:
+    import asyncio
+    code, prefix, _ = await asyncio.to_thread(_run_git_sync, ws, ["rev-parse", "--show-prefix"])
+    if code:
+        raise HTTPException(409, "Cannot determine the current Git folder.")
+    return prefix.rstrip("\r\n")
+
+
+class GitStageRequest(BaseModel):
+    paths: List[str] = Field(default_factory=list)
+    all: bool = False
+    unstage: bool = False
+
+
+class GitRevertRequest(BaseModel):
+    path: str
+    confirm: bool = False
+
+
+class GitCommitRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    stage_all: bool = False
+
+
+class WorkspaceFileSaveRequest(BaseModel):
+    path: str
+    content: str = Field(max_length=1_000_000)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+def _editor_revision(target: Path, raw: bytes) -> str:
+    # Bind a read to this project and path, even if another project has identical bytes.
+    return hashlib.sha256(os.fsencode(target) + b"\0" + raw).hexdigest()
+
+
+@router.get("/git/changes")
+async def workspace_git_changes(
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Return structured list of changed, staged, and untracked files with diff stats."""
+    import asyncio as _asyncio
+
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        return {"is_repo": False, "files": [], "error": "No active workspace configured"}
+
+    code, _, _ = await _asyncio.to_thread(_run_git_sync, ws, ["rev-parse", "--is-inside-work-tree"])
+    if code != 0:
+        return {"is_repo": False, "files": []}
+
+    prefix, status_res, branch_res, num_work, num_staged = await _asyncio.gather(
+        _git_prefix(ws),
+        _asyncio.to_thread(_run_git_sync, ws, ["status", "--porcelain=v1", "-z", "--no-renames", "-uall", "--", "."]),
+        _asyncio.to_thread(_run_git_sync, ws, ["rev-parse", "--abbrev-ref", "HEAD"]),
+        _asyncio.to_thread(_run_git_sync, ws, ["diff", "--relative", "--no-renames", "--numstat", "-z", "--", "."]),
+        _asyncio.to_thread(_run_git_sync, ws, ["diff", "--relative", "--no-renames", "--cached", "--numstat", "-z", "--", "."]),
+    )
+    if status_res[0]:
+        raise HTTPException(409, "Cannot read changes in this folder.")
+
+    stats: dict[str, list[int]] = {}
+    for _, out, _ in (num_work, num_staged):
+        for line in out.split("\0"):
+            parts = line.split("\t", 2)
+            if len(parts) < 3:
+                continue
+            add_s, del_s, fpath = parts
+            entry = stats.setdefault(fpath, [0, 0])
+            if add_s.isdigit():
+                entry[0] += int(add_s)
+            if del_s.isdigit():
+                entry[1] += int(del_s)
+
+    files = []
+    for line in status_res[1].split("\0"):
+        if len(line) < 4 or not line[3:].startswith(prefix):
+            continue
+        idx_st = line[0]
+        wt_st = line[1]
+        raw_path = line[3 + len(prefix):]
+        old_path = None
+        untracked = idx_st == "?" and wt_st == "?"
+        staged = idx_st not in (" ", "?")
+        unstaged = wt_st not in (" ", "?")
+        adds, dels = stats.get(raw_path, [0, 0])
+        files.append({
+            "path": raw_path,
+            "old_path": old_path,
+            "index_status": idx_st.strip(),
+            "worktree_status": wt_st.strip(),
+            "staged": staged,
+            "unstaged": unstaged,
+            "untracked": untracked,
+            "additions": adds,
+            "deletions": dels,
+        })
+
+    return {
+        "is_repo": True,
+        "branch": branch_res[1].strip() or "main",
+        "files": files,
+        "total": len(files),
+    }
+
+
+@router.get("/git/diff")
+async def workspace_git_diff(
+    path: str = Query(..., description="Workspace-relative file path"),
+    staged: bool = False,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Return unified git diff for a tracked or untracked workspace file."""
+    import asyncio as _asyncio
+
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+    _, target, rel_posix = _resolve_workspace_path(ws, path)
+
+    args = ["diff", "--relative", "--no-ext-diff"]
+    if staged:
+        args.append("--cached")
+    args.extend(["--", rel_posix])
+    rc, stdout, stderr = await _asyncio.to_thread(_run_git_sync, ws, args)
+    if rc != 0:
+        raise HTTPException(400, stderr.strip() or "Could not compute diff")
+
+    if stdout.strip():
+        truncated = len(stdout) > 250_000
+        return {
+            "path": rel_posix,
+            "staged": staged,
+            "untracked": False,
+            "binary": "Binary files " in stdout[:400],
+            "truncated": truncated,
+            "diff": stdout[:250_000],
+        }
+
+    # If unstaged diff is empty, check if file is untracked and synthesize unified diff.
+    if not staged and target.is_file():
+        tr_rc, _, _ = await _asyncio.to_thread(_run_git_sync, ws, ["ls-files", "--error-unmatch", "--", rel_posix])
+        if tr_rc != 0:
+            raw = await _asyncio.to_thread(lambda: target.read_bytes()[:200_001])
+            if b"\x00" in raw:
+                return {"path": rel_posix, "staged": False, "untracked": True, "binary": True, "truncated": False, "diff": ""}
+            truncated = len(raw) > 200_000
+            text = raw[:200_000].decode("utf-8", errors="replace")
+            lines = text.splitlines()
+            body = "\n".join(f"+{ln}" for ln in lines)
+            synthetic = f"--- /dev/null\n+++ b/{rel_posix}\n@@ -0,0 +1,{len(lines)} @@\n{body}\n"
+            return {
+                "path": rel_posix,
+                "staged": False,
+                "untracked": True,
+                "binary": False,
+                "truncated": truncated,
+                "diff": synthetic,
+            }
+
+    return {"path": rel_posix, "staged": staged, "untracked": False, "binary": False, "truncated": False, "diff": ""}
+
+
+@router.post("/git/stage")
+async def workspace_git_stage(
+    body: GitStageRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Stage or unstage selected files (or all changes) inside the active workspace."""
+    import asyncio as _asyncio
+
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+
+    cleaned: list[str] = []
+    for p in body.paths:
+        _, _, rel = _resolve_workspace_path(ws, p)
+        cleaned.append(rel)
+
+    if body.unstage:
+        if not body.all and not cleaned:
+            raise HTTPException(400, "Provide paths or set all=true")
+        args = ["reset", "--", *(["."] if body.all else cleaned)]
+    else:
+        if body.all:
+            args = ["add", "-A", "--", "."]
+        elif cleaned:
+            args = ["add", "--", *cleaned]
+        else:
+            raise HTTPException(400, "Provide paths or set all=true")
+
+    rc, stdout, stderr = await _asyncio.to_thread(_run_git_sync, ws, args)
+    if rc != 0:
+        raise HTTPException(400, stderr.strip() or stdout.strip() or "Git stage failed")
+    return {"ok": True, "staged": not body.unstage}
+
+
+@router.post("/git/revert")
+async def workspace_git_revert(
+    body: GitRevertRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Revert a single modified file back to HEAD or remove a single untracked file."""
+    import asyncio as _asyncio
+
+    if not body.confirm:
+        raise HTTPException(400, "Confirmation is required to revert changes.")
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+    _, target, rel_posix = _resolve_workspace_path(ws, body.path)
+
+    if target.is_dir():
+        raise HTTPException(400, "Select a single file.")
+    prefix = await _git_prefix(ws)
+    in_head, _, _ = await _asyncio.to_thread(_run_git_sync, ws, ["cat-file", "-e", f"HEAD:{prefix}{rel_posix}"])
+    if in_head == 0:
+        rc, stdout, stderr = await _asyncio.to_thread(_run_git_sync, ws, ["checkout", "HEAD", "--", rel_posix])
+        if rc != 0:
+            raise HTTPException(400, stderr.strip() or stdout.strip() or "Could not revert file")
+        return {"ok": True, "path": rel_posix, "action": "reverted"}
+
+    tracked, _, _ = await _asyncio.to_thread(_run_git_sync, ws, ["ls-files", "--error-unmatch", "--", rel_posix])
+    if tracked == 0:
+        raise HTTPException(409, "Unstage this new file before discarding it.")
+
+    st_rc, st_out, _ = await _asyncio.to_thread(_run_git_sync, ws, ["status", "--porcelain=v1", "--", rel_posix])
+    if st_rc == 0 and any(ln.startswith("?? ") for ln in st_out.splitlines()):
+        if target.is_file():
+            await _asyncio.to_thread(target.unlink)
+            return {"ok": True, "path": rel_posix, "action": "deleted_untracked"}
+        raise HTTPException(400, "Only single untracked files can be discarded here.")
+    raise HTTPException(404, "File has no revertible changes.")
+
+
+@router.post("/git/commit")
+async def workspace_git_commit(
+    body: GitCommitRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Commit staged (or all) workspace changes with the given commit message."""
+    import asyncio as _asyncio
+
+    msg = body.message.strip()
+    if not msg:
+        raise HTTPException(400, "Commit message cannot be empty.")
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+
+    prefix = await _git_prefix(ws)
+    if prefix:
+        # A plain commit includes the entire index. Never absorb a sibling's staged work.
+        code, staged, _ = await _asyncio.to_thread(
+            _run_git_sync, ws, ["diff", "--cached", "--no-relative", "--no-renames", "--name-only", "-z"]
+        )
+        if code or any(path and not path.startswith(prefix) for path in staged.split("\0")):
+            raise HTTPException(409, "Other files are staged outside this folder. Review them at the repository root first.")
+    if body.stage_all:
+        add_rc, _, add_err = await _asyncio.to_thread(_run_git_sync, ws, ["add", "-A", "--", "."])
+        if add_rc != 0:
+            raise HTTPException(400, add_err.strip() or "git add failed")
+
+    args = ["commit", "-m", msg]
+    if prefix and body.stage_all:
+        args.extend(["--only", "--", "."])
+    rc, stdout, stderr = await _asyncio.to_thread(_run_git_sync, ws, args, 20.0)
+    if rc != 0:
+        raise HTTPException(400, (stderr or stdout).strip() or "git commit failed")
+    _, rev, _ = await _asyncio.to_thread(_run_git_sync, ws, ["rev-parse", "--short", "HEAD"])
+    return {"ok": True, "commit_hash": rev.strip(), "stdout": stdout.strip(), "stderr": stderr.strip()}
+
+
+_EXPLORER_SKIP = frozenset({
+    ".git", "node_modules", "__pycache__", ".venv", "venv", ".next", ".nuxt",
+    "dist", "build", "target", ".pytest_cache", ".mypy_cache", ".turbo", ".cache",
+})
+
+
+@router.get("/files/tree")
+async def workspace_files_tree(
+    path: str = Query(default="", description="Optional relative subfolder"),
+    show_hidden: bool = False,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """List one directory level of the active workspace for the inline file explorer."""
+    import asyncio as _asyncio
+
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+    root, folder, rel_posix = _resolve_workspace_path(ws, path, allow_root=True)
+    if not folder.is_dir():
+        raise HTTPException(404, "Folder not found")
+
+    def scan() -> list[dict]:
+        items: list[dict] = []
+        for entry in folder.iterdir():
+            name = entry.name
+            if not show_hidden and (name in _EXPLORER_SKIP or (name.startswith(".") and name not in {".env.example", ".gitignore", ".github"})):
+                continue
+            if entry.is_symlink():
+                try:
+                    if not entry.resolve().is_relative_to(root):
+                        continue
+                except OSError:
+                    continue
+            try:
+                is_dir = entry.is_dir()
+                size = 0 if is_dir else int(entry.stat().st_size)
+            except OSError:
+                continue
+            rel = entry.relative_to(root).as_posix()
+            items.append({"name": name, "path": rel, "is_dir": is_dir, "size_bytes": size})
+        items.sort(key=lambda x: (not x["is_dir"], x["name"].casefold()))
+        return items[:400]
+
+    entries = await _asyncio.to_thread(scan)
+    return {"path": rel_posix, "workspace_name": root.name, "entries": entries}
+
+
+@router.get("/files/content")
+async def workspace_file_read(
+    path: str = Query(..., description="Workspace-relative file path"),
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Read a single file from the active workspace for the inline viewer/editor."""
+    import asyncio as _asyncio
+
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+    _, target, rel_posix = _resolve_workspace_path(ws, path)
+    if not target.is_file():
+        raise HTTPException(404, "File not found")
+
+    def read_file_sync() -> dict:
+        st = target.stat()
+        size = int(st.st_size)
+        if size > 512_000:
+            return {
+                "path": rel_posix,
+                "size_bytes": size,
+                "binary": False,
+                "too_large": True,
+                "content": "",
+                "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+            }
+        raw = target.read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        if text is None or b"\x00" in raw:
+            return {
+                "path": rel_posix,
+                "size_bytes": size,
+                "binary": True,
+                "too_large": False,
+                "content": "",
+                "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+            }
+        return {
+            "path": rel_posix,
+            "size_bytes": size,
+            "binary": False,
+            "too_large": False,
+            "content": text,
+            "revision": _editor_revision(target, raw),
+            "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        }
+
+    return await _asyncio.to_thread(read_file_sync)
+
+
+@router.put("/files/content")
+async def workspace_file_save(
+    body: WorkspaceFileSaveRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Save edits to an existing file inside the active workspace."""
+    import asyncio as _asyncio
+
+    ws = await _active_workspace_path(db, user_id)
+    if not ws or not Path(ws).is_dir():
+        raise HTTPException(404, "No active workspace configured")
+    _, target, rel_posix = _resolve_workspace_path(ws, body.path)
+    if target.is_dir():
+        raise HTTPException(400, "Cannot overwrite a directory")
+
+    def check_revision() -> bytes:
+        if not target.is_file() or target.stat().st_nlink != 1 or target.stat().st_size > 512_000:
+            raise HTTPException(409, "File unavailable or replaced. Your draft has been kept.")
+        current = target.read_bytes()
+        if _editor_revision(target, current) != body.revision:
+            raise HTTPException(409, "File changed on disk. Copy your draft or reload the latest version.")
+        return current
+
+    def write_sync() -> dict:
+        with publish_lock:
+            current = check_revision()
+            content = body.content
+            if b"\r\n" in current and b"\n" not in current.replace(b"\r\n", b""):
+                content = content.replace("\r\n", "\n").replace("\n", "\r\n")
+            data = content.encode("utf-8")
+            if len(data) > 512_000 or b"\x00" in data:
+                raise HTTPException(400, "Save text files up to 512 KB in this editor.")
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+                temp = Path(f.name)
+            try:
+                temp.write_bytes(data)
+                shutil.copymode(target, temp)
+                check_revision()
+                os.replace(temp, target)
+            finally:
+                temp.unlink(missing_ok=True)
+        st = target.stat()
+        return {
+            "ok": True,
+            "path": rel_posix,
+            "revision": _editor_revision(target, data),
+            "size_bytes": int(st.st_size),
+            "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        }
+
+    return await _asyncio.to_thread(write_sync)
+
+
+@router.get("/preview/ports")
+async def workspace_preview_ports(
+    _user_id: int = Depends(get_current_user_id),
+    exclude_port: Optional[int] = Query(default=None),
+    request: Request = None,  # type: ignore[assignment]
+) -> dict:
+    """Detect local dev servers listening on common localhost ports, excluding Orchestrator itself."""
+    import asyncio as _asyncio
+    from urllib.parse import urlparse
+
+    excluded = {settings.api_port}
+    if isinstance(exclude_port, int) and 1 <= exclude_port <= 65535:
+        excluded.add(exclude_port)
+    if request is not None:
+        for hdr in ("origin", "referer"):
+            raw = request.headers.get(hdr)
+            if not raw:
+                continue
+            try:
+                parsed = urlparse(raw)
+                if parsed.port:
+                    excluded.add(parsed.port)
+            except ValueError:
+                pass
+    # Also exclude Orchestrator's own Vite dev frontend if running on 5173 while caller didn't send Origin.
+    if 5173 not in excluded:
+        async def _is_self_vite(port: int) -> bool:
+            try:
+                reader, writer = await _asyncio.wait_for(_asyncio.open_connection("127.0.0.1", port), timeout=0.18)
+                writer.write(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                await writer.drain()
+                chunk = await _asyncio.wait_for(reader.read(1600), timeout=0.25)
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+                text = chunk.decode("utf-8", errors="ignore").lower()
+                return "<title>orchestrator" in text or "ai orchestrator" in text
+            except Exception:
+                return False
+
+        if await _is_self_vite(5173):
+            excluded.add(5173)
+
+    candidates = [3000, 3001, 4173, 4200, 4321, 5173, 5174, 5175, 5176, 8000, 8080, 8888]
+
+    async def probe(port: int) -> Optional[int]:
+        if port in excluded:
+            return None
+        try:
+            _, writer = await _asyncio.wait_for(_asyncio.open_connection("127.0.0.1", port), timeout=0.18)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+            return port
+        except Exception:
+            return None
+
+    results = await _asyncio.gather(*(probe(p) for p in candidates))
+    ports = [p for p in results if p is not None and p not in excluded]
+    return {"ports": [{"port": p, "url": f"http://localhost:{p}"} for p in ports]}
 
 
 @router.post("/shared", response_model=SharedContextFileResponse, status_code=status.HTTP_201_CREATED)
@@ -958,6 +1597,28 @@ async def upload_context_file(
         uploaded_at=now,
         is_indexed=False
     )
+
+
+@router.get("/context/{file_id}/content")
+async def get_context_file_content(
+    file_id: int,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+):
+    """Serve an uploaded context file (e.g., pasted screenshot thumbnail) owned by the user."""
+    cursor = await db.execute(
+        "SELECT filename, stored_path, mime_type FROM context_files WHERE id = ? AND user_id = ?",
+        (file_id, user_id),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Context file not found")
+    uploads_root = settings.context_files_dir.resolve()
+    target = Path(row["stored_path"]).resolve()
+    if not target.is_relative_to(uploads_root) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Stored file unavailable")
+    mime = row["mime_type"] or mimetypes.guess_type(row["filename"])[0] or "application/octet-stream"
+    return FileResponse(path=str(target), media_type=mime, filename=row["filename"])
 
 
 @router.delete("/context/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

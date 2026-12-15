@@ -486,44 +486,53 @@ class PtySession:
     def kill(self) -> None:
         self._stopped.set()
         pid = self._pid
-        try:
-            if self._pty is not None:
-                # Sending Ctrl+C is friendlier first.
-                try:
-                    self._pty.write("\x03")
-                except Exception:
-                    pass
-                # Then close the PTY.
-                try:
-                    del self._pty
-                except Exception:
-                    pass
-        finally:
-            self._pty = None
-            if self._status not in ("exited", "failed"):
-                self._status = "killed"
-        # Closing the PTY drops the shell but grandchildren (npm/node spawned
-        # inside it) can survive — terminate the whole tree explicitly.
-        if pid:
-            try:
-                if sys.platform == "win32":
-                    import subprocess
+        pty_obj = self._pty
+        self._pty = None
+        if self._status not in ("exited", "failed"):
+            self._status = "killed"
 
-                    subprocess.run(
-                        ["taskkill", "/PID", str(pid), "/T", "/F"],
-                        capture_output=True,
-                        timeout=10,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                else:
-                    import signal
+        # Closing pywinpty's ConPTY handle (`del pty_obj`) and running Windows
+        # `taskkill /T /F` can each block up to ~3s waiting on the child shell.
+        # Perform both asynchronously on a daemon thread so DELETE /api/runtimes/{id}
+        # returns immediately (<10ms) while still tearing down the full process tree.
+        if pty_obj is not None or pid:
+            def _cleanup_pty(handle: Any, target_pid: Optional[int], rid: int) -> None:
+                if handle is not None:
+                    try:
+                        handle.write("\x03")
+                    except Exception:
+                        pass
+                    try:
+                        del handle
+                    except Exception:
+                        pass
+                if target_pid:
+                    try:
+                        if sys.platform == "win32":
+                            import subprocess
 
-                    # The child called setsid(), so its pgid == pid.
-                    os.killpg(pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-            except Exception as e:
-                logger.debug(f"pty[{self.runtime_id}] tree kill: {e}")
+                            subprocess.run(
+                                ["taskkill", "/PID", str(target_pid), "/T", "/F"],
+                                capture_output=True,
+                                timeout=10,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                            )
+                        else:
+                            import signal
+
+                            # The child called setsid(), so its pgid == pid.
+                            os.killpg(target_pid, signal.SIGTERM)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                    except Exception as e:
+                        logger.debug(f"pty[{rid}] tree kill: {e}")
+
+            threading.Thread(
+                target=_cleanup_pty,
+                args=(pty_obj, pid, self.runtime_id),
+                name=f"pty-kill-{self.runtime_id}",
+                daemon=True,
+            ).start()
 
     def is_alive(self) -> bool:
         if self._pty is None:

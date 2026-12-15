@@ -1,5 +1,7 @@
 import { AccountProfiles } from "./AccountProfiles";
-import { activateProject } from "../lib/appPollers";
+import { FolderPickerModal } from "./FolderPickerModal";
+import { activateProject, gitStatusPoller } from "../lib/appPollers";
+import { notifySessionsChanged } from "../lib/sessionsBus";
 import { useState, useEffect, useMemo } from "react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
@@ -323,13 +325,13 @@ function formatBytes(bytes: number): string {
 function GeneralPanel() {
   const { workspace, setWorkspace, prefs, setPrefs, setOnboarded } = useStore();
   const { theme, toggle } = useTheme();
-  const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
 
   // WS-2: workspace state for the inline editor
   const [editingPath, setEditingPath] = useState(workspace?.path || "");
   const [pathValid, setPathValid] = useState<boolean | null>(workspace?.path ? true : null);
   const [pathValidating, setPathValidating] = useState(false);
   const [pathError, setPathError] = useState<string | null>(null);
+  const [browseOpen, setBrowseOpen] = useState(false);
 
   const handleValidatePath = async (path: string) => {
     const trimmed = path.trim();
@@ -367,6 +369,8 @@ function GeneralPanel() {
       setEditingPath(project.path);
       setPathValid(true);
       setPathError(null);
+      notifySessionsChanged();
+      gitStatusPoller.refresh();
       toast.success("Project opened.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Cannot open project.");
@@ -375,8 +379,12 @@ function GeneralPanel() {
 
   const handlePickFolder = async () => {
     const pick = window.electronAPI?.selectWorkspaceFolder;
-    const path = pick ? await pick() : window.prompt("Local project folder path", editingPath);
-    if (path?.trim()) await saveFolder(path.trim());
+    if (pick) {
+      const path = await pick();
+      if (path?.trim()) await saveFolder(path.trim());
+      return;
+    }
+    setBrowseOpen(true);
   };
 
   const handleApplyPath = () => {
@@ -403,14 +411,12 @@ function GeneralPanel() {
                 </div>
               )}
             </div>
-            {isDesktop && (
-              <button
-                onClick={() => void handlePickFolder()}
-                className="shrink-0 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
-              >
-                Browse…
-              </button>
-            )}
+            <button
+              onClick={() => void handlePickFolder()}
+              className="shrink-0 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+            >
+              Browse…
+            </button>
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
@@ -523,6 +529,12 @@ function GeneralPanel() {
             "General settings saved.",
           )
         }
+      />
+      <FolderPickerModal
+        open={browseOpen}
+        initialPath={editingPath}
+        onSelect={(picked) => void saveFolder(picked)}
+        onClose={() => setBrowseOpen(false)}
       />
     </>
   );

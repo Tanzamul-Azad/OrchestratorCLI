@@ -33,26 +33,26 @@
     "resume":      "agy --continue"
   },
   "gemini": {
-    "run":         "gemini -p {prompt}",
-    "interactive": "gemini -i {prompt}",
+    "run":         "agy -p {prompt}",
+    "interactive": "agy -i {prompt}",
     "model":       "--model {model}",
-    "auto":        "--approval-mode auto_edit",
-    "yolo":        "--yolo",
-    "usage":       "/stats",
-    "login":       "gemini",
+    "auto":        "--mode accept-edits",
+    "yolo":        "--dangerously-skip-permissions",
+    "usage":       "",
+    "login":       "agy login",
     "stop":        "",
-    "resume":      ""
+    "resume":      "agy --continue"
   },
   "gemini-cli": {
-    "run":         "gemini -p {prompt}",
-    "interactive": "gemini -i {prompt}",
+    "run":         "agy -p {prompt}",
+    "interactive": "agy -i {prompt}",
     "model":       "--model {model}",
-    "auto":        "--approval-mode auto_edit",
-    "yolo":        "--yolo",
-    "usage":       "/stats",
-    "login":       "gemini",
+    "auto":        "--mode accept-edits",
+    "yolo":        "--dangerously-skip-permissions",
+    "usage":       "",
+    "login":       "agy login",
     "stop":        "",
-    "resume":      ""
+    "resume":      "agy --continue"
   },
   "codex": {
     "run":         "codex exec {prompt}",

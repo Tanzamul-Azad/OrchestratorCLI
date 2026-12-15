@@ -65,6 +65,7 @@ export function TopBar({
   onToggleSidebar,
   onDraft,
   canDraft,
+  onOpenChanges,
 }: {
   onDraft: (prompt: string) => void;
   canDraft: boolean;
@@ -73,6 +74,7 @@ export function TopBar({
   activeAgents: number;
   onOpenPalette: () => void;
   onToggleSidebar?: () => void;
+  onOpenChanges?: () => void;
 }) {
   const { theme, toggle } = useTheme();
   const { workspace } = useStore();
@@ -180,17 +182,21 @@ export function TopBar({
             )}
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
             <span className="max-w-40 truncate font-mono text-[11px]" title={branch}>{branch}</span>
-            <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${
+            <button
+              type="button"
+              disabled={!git?.is_repo || !onOpenChanges}
+              onClick={() => onOpenChanges?.()}
+              title={git?.is_repo ? "Inspect Git diffs, revert changes, or commit" : "Not a Git repository"}
+              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] transition ${
                 !git?.is_repo
                   ? "border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900"
                   : dirty
-                  ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  ? "cursor-pointer border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  : "cursor-pointer border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
               }`}
             >
               {!git?.is_repo ? "no repo" : dirty ? `${git.files_changed} changes` : "clean"}
-            </span>
+            </button>
           </div>
         </div>
 

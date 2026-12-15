@@ -10,6 +10,25 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## 16 December 2026 · Source integration checks
+
+On Windows 10, 138 backend tests and 10 frontend and game tests passed. The production frontend built successfully. In a disposable project, an unsaved draft survived switching files and tabs. An external edit then caused Save to show a conflict and keep both versions. Drafts are held in memory while the app stays open.
+
+Regression checks cover scoped Git operations in a subfolder, staged files outside the project, concurrent saves, silent edits to already modified files, unrelated changes, partial writes and disposable workspace links.
+
+### Live worker test
+
+We supplied a three-step plan to the team scheduler using a temporary database and a separate checkout calculator project. Codex and Antigravity edited separate Python files in parallel. Claude started its read-only review after both tasks finished, verified both random file references and reported the expected result of BDT 375. Four local calculations passed. Elapsed time from dispatch through review was 28.39 seconds, excluding sign-in checks and planning.
+
+| Worker | CLI tokens reported | Cached input included |
+| --- | ---: | ---: |
+| Codex | 45,852 | 41,487 |
+| Antigravity | 29,501 | 11,449 |
+| Claude | 18,020 | 11,845 |
+| Total | 93,373 | 64,781 |
+
+Providers count usage differently. These numbers cannot establish subscription deductions or savings. This run covered execution and handoff. Automatic plan generation and a packaged Windows upgrade require separate checks.
+
 ## Beta.15 Windows release
 
 The final x64 installer passed a fresh per-user install on Windows 10 alongside the existing stable edition. We checked the installed files against the build, rejected an unauthenticated API request and an invalid path, and opened a folder with spaces from a blank profile. A single click on Review setup reached the confirmation screen. Selecting only ChatGPT opened a project with only Codex enabled.

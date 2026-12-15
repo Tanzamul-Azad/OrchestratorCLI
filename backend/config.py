@@ -97,8 +97,8 @@ class Settings(BaseSettings):
     temp_dir: Path = Path("./storage/runtime/tmp")
     max_upload_size: int = 10 * 1024 * 1024  # 10MB
     allowed_file_types: List[str] = [
-        ".txt", ".md", ".py", ".js", ".ts", ".json", ".yaml", ".yml",
-        ".html", ".css", ".xml", ".csv", ".pdf", ".docx", ".png", ".jpg", ".jpeg"
+        ".txt", ".md", ".py", ".js", ".ts", ".tsx", ".jsx", ".json", ".yaml", ".yml",
+        ".html", ".css", ".xml", ".csv", ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp", ".gif"
     ]
     
     # Security

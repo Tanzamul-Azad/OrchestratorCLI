@@ -35,39 +35,96 @@ def is_broad_ui_request(text: str) -> bool:
     return bool(_UI_REFRESH.fullmatch(_normalized(text)))
 
 
+_WRITE_OR_TEAM_INTENT = re.compile(
+    r"@|\b(?:edit|change|delete|remove|modify|implement|deploy|install|commit|push|run|execute|"
+    r"create|replace|add|fix|update|refactor|build|write|make|style|redesign|polish|refresh|"
+    r"migrate|parallel|team|delegate|assign|plan|draft|compare|benchmark|spawn|open terminal)\b|"
+    r"যোগ করো|মুছে ফেল|বদলে দাও|বদলাও|চালাও|ঠিক করো|বানাও|বানিয়ে দাও|তৈরি করো|লিখো|"
+    r"\b(?:add koro|fix koro|edit koro|update koro|change koro|delete koro|run koro|banao|banaw|baniye dao|banai dao|kore dao|thik koro|likho)\b",
+    re.I,
+)
+
+_FILE_PATH_REF = re.compile(
+    r"(?:^|[\s`'\"(])(?:[\w.-]+[\\/])*[\w.-]+\.(?:tsx?|jsx?|py|json|md|css|scss|html|yml|yaml|toml|sql|sh|go|rs|java|kt|swift|rb|php|vue|svelte|env|txt|cfg|ini)\b",
+    re.I,
+)
+
+_PROJECT_SCOPE = re.compile(
+    r"\b(?:project|workspace|repo|repository|codebase|portfolio|app|application|site|website|"
+    r"files?|folders?|directory|directories|structure|stack|tech stack|architecture|branch|git|"
+    r"diff|changes|commits?|section|component|page|route|endpoint|module|package|readme|error|errors|bug|bugs|issue|issues|failing)\b|"
+    r"প্রজেক্ট|ফাইল|ফোল্ডার|পোর্টফোলিও|অ্যাপ|সাইট|কোড|সেকশন|শাখা|পরিবর্তন",
+    re.I,
+)
+
+_INSPECTION_CUE = re.compile(
+    r"\b(?:inspect|check|list|review|audit|summarize|summarise|explain|describe|status|currently|"
+    r"where is|where are|where's|what's in|what is in|what does|what is|what are|which file|"
+    r"show me|tell me|find|overview|summary|obostha|kothay|kivabe|kemon|ki ase|ki ache|ki niye|"
+    r"ki lekha|lekha ase|lekha ache|ki kore|dekhe bolo|check kore bolo|dekhao|dekho|poro|bujhao|bujhai dao|bolo)\b|"
+    r"দেখে বল|অবস্থা|কোথায়|কোথায়|খুঁজে বল|ফাইলগুলো দেখ|কী নিয়ে|কি নিয়ে|কী আছে|কি আছে|কী লেখা|কি লেখা|বোঝাও|বলো|দেখ",
+    re.I,
+)
+
+_DEICTIC_PROJECT_QUESTION = re.compile(
+    r"^(?:"
+    r"(?:what(?:'s| is| are| does)? (?:this|it|here|in here|going on|happening|all this)(?: about| for| do| doing| built with| made of| using)?)"
+    r"|(?:explain|describe|summarize|summarise|overview|tell me about|show me) (?:this|it|here|the project|this project|my project|this repo|the repo|this codebase|the codebase|everything here)\b.*"
+    r"|(?:how does (?:this|it) work\b.*)"
+    r"|(?:where (?:is|are) .+|which file .+|find .+)"
+    r"|(?:ki niye eta|eta ki niye|eta ki|eta ki kaj kore|eta kivabe kaj kore|etay ki ase|etay ki ache|"
+    r"ekhane ki ase|ekhane ki ache|ei project ki niye|amar project ki niye|eta kemon|kothay .+|kon file e .+)"
+    r"|(?:এটা ক[ীি](?: নিয়ে| নিয়ে| কাজ করে|ভাবে কাজ করে)?|ক[ীি] নিয়ে এটা|ক[ীি] নিয়ে এটা|"
+    r"এখানে ক[ীি] আছে|এই প্রজেক্ট ক[ীি] নিয়ে|কোথায় .+|কোথায় .+|কোন ফাইলে .+)"
+    r")$",
+    re.I,
+)
+
+
 def is_workspace_inspection(text: str) -> bool:
-    """Keep project-status and file discovery requests on a read-only worker path."""
+    """Keep project-status and file discovery requests on a fast read-only path."""
     value = _normalized(text)
-    if len(value) > 600 or re.search(
-        r"\b(?:edit|change|delete|modify|implement|deploy|install|commit|push|run|execute|create|replace|add|fix|update)\b|"
-        r"যোগ করো|মুছে ফেল|বদলে দাও|চালাও|ঠিক করো|add koro|fix koro", value,
-    ):
+    if not value or len(value) > 600 or _WRITE_OR_TEAM_INTENT.search(value):
         return False
-    scope = re.search(r"\b(?:project|workspace|repo|repository|codebase|portfolio|files?|folders?)\b|প্রজেক্ট|ফাইল|ফোল্ডার|পোর্টফোলিও", value)
-    inspection = re.search(
-        r"\b(?:inspect|check|list|review|summarize|status|currently|where is|what.s in|what is in|obostha)\b"
-        r"|দেখে বল|অবস্থা|কোথায়|খুঁজে বল|ফাইলগুলো দেখ", value,
-    )
-    return bool(scope and inspection)
+    has_scope = bool(_PROJECT_SCOPE.search(value) or _FILE_PATH_REF.search(value))
+    return bool(has_scope and (_INSPECTION_CUE.search(value) or ("?" in text and _FILE_PATH_REF.search(value))))
+
+
+def is_project_question(text: str) -> bool:
+    """Recognize read-only questions about the open project (English, Bangla, Banglish)."""
+    value = _normalized(text)
+    if not value or len(value) > 600 or "\n" in text or "http://" in value or "https://" in value:
+        return False
+    if _WRITE_OR_TEAM_INTENT.search(value):
+        return False
+    if is_workspace_inspection(value):
+        return True
+    if len(value) <= 220 and _DEICTIC_PROJECT_QUESTION.fullmatch(value):
+        return True
+    # Short Bangla/Banglish questions referencing "eta / ekhane / amar / ei" + question mark or cue.
+    if len(value) <= 180 and re.search(r"\b(?:eta|etay|ekhane|ei|amar|amader|this|here)\b|এটা|এখানে|এই|আমার", value, re.I):
+        if "?" in text or re.search(r"\b(?:ki|kothay|kivabe|keno|kemon|obostha|explain|describe|summary|what|where|how|why|which)\b|কী|কি|কোথায়|কোথায়|কীভাবে|কিভাবে|কেন|কেমন|অবস্থা", value, re.I):
+            return True
+    return False
 
 
 def is_quick_question(text: str) -> bool:
-    """Keep ambiguous workspace instructions on the planner path."""
+    """Keep ambiguous workspace instructions on the project/planner path."""
     value = _normalized(text)
     if len(value) > 350 or "\n" in text or "@" in value:
         return False
     if re.search(
-        r"\b(project|repo|repository|workspace|git|codebase|file|folder|branch|diff|terminal|"
+        r"\b(project|repo|repository|workspace|git|codebase|portfolio|file|folder|branch|diff|terminal|"
         r"run|execute|implement|install|check|fix|build|test|change|create|edit|deploy|update|"
-        r"commit|push|agent|latest|current|search|look up|this|my|our|here|these)\b|"
-        r"প্রজেক্ট|ফাইল|করো|করবা|চালাও|খুঁজে|আমার|আমাদের|এখানে|এটা|https?://",
+        r"commit|push|agent|latest|current|search|look up|this|my|our|here|these|eta|etay|ekhane|amar|amader)\b|"
+        r"প্রজেক্ট|পোর্টফোলিও|ফাইল|করো|করবা|চালাও|খুঁজে|আমার|আমাদের|এখানে|এটা|https?://",
         value,
     ):
         return False
     return bool(re.match(
         r"^(what (is|are|does)|what's|who (is|are)|why (is|are|do|does)|how (does|do i|many|much)|"
         r"explain|define|translate|summarize|tell me about|reply with|কি হলো|কীভাবে|কিভাবে) ", value,
-    ) or value.endswith((" কী", " কি", " কী বলে")) or re.fullmatch(r"[\d\s+*/().%-]+", value))
+    ) or value.endswith((" কী", " কি", " কী বলে", " ki", " kivabe kaj kore", " mane ki")) or re.fullmatch(r"[\d\s+*/().%-]+", value))
 
 
 def resolve_follow_up(context: SharedContext) -> str | None:

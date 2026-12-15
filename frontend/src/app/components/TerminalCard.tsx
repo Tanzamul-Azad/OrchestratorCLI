@@ -95,8 +95,8 @@ function fallbackCommandForTask(cli: CliRuntime, isPowerShell: boolean, mode: Ru
         : `claude -p ${task} ${mode === "yolo" ? "--dangerously-skip-permissions" : "--permission-mode acceptEdits"}\r`;
     case "gemini":
       return mode === "interactive"
-        ? `gemini -i ${task}\r`
-        : `gemini -p ${task} ${mode === "yolo" ? "--yolo" : "--approval-mode auto_edit"}\r`;
+        ? `agy -i ${task}\r`
+        : `agy -p ${task} ${mode === "yolo" ? "--dangerously-skip-permissions" : "--mode accept-edits"}\r`;
     case "codex":
       return mode === "interactive"
         ? `codex ${task}\r`

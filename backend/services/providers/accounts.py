@@ -7,6 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 import re
+import time
 
 import aiosqlite
 
@@ -15,6 +16,8 @@ from backend.config import settings
 VARIABLES = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 active: dict[str, str] = {}
 identities: dict[tuple[str, str], str] = {}
+_verified_at: dict[tuple[str, str], float] = {}
+_VERIFY_CACHE_TTL_S = 45.0
 busy: dict[str, int] = {}
 switch_lock = asyncio.Lock()
 
@@ -105,12 +108,24 @@ async def probe(slug, profile):
 
 
 async def verify(slug, profile):
+    key = (slug, profile)
     try:
         account = await probe(slug, profile)
     except (asyncio.TimeoutError, ValueError, OSError, subprocess.TimeoutExpired, AttributeError, TypeError):
         account = None
     if account:
-        identities[(slug,profile)] = account
+        identities[key] = account
+        _verified_at[key] = time.monotonic()
     else:
-        identities.pop((slug,profile), None)
+        identities.pop(key, None)
+        _verified_at.pop(key, None)
     return account
+
+
+async def verify_cached(slug, profile):
+    key = (slug, profile)
+    cached = identities.get(key)
+    checked = _verified_at.get(key, 0.0)
+    if cached and (time.monotonic() - checked) < _VERIFY_CACHE_TTL_S:
+        return cached
+    return await verify(slug, profile)

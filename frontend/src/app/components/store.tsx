@@ -69,8 +69,8 @@ export const DEFAULT_PROVIDERS: Provider[] = [
     authMethods: ["account", "api_key"],
     accountProvider: "Anthropic",
     accountPlan: "Claude Pro",
-    model: "claude-sonnet-4-6",
-    models: ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
+    model: "claude-sonnet-5-5",
+    models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"],
     dailyCap: 20,
   },
   {
@@ -432,6 +432,7 @@ type CliRegistryApiResponse = {
 
 const PROVIDER_BY_CLI_SLUG: Record<string, string> = {
   "claude-code": "claude",
+  "antigravity-cli": "gemini",
   "gemini-cli": "gemini",
   "codex-cli": "codex",
   "deepseek": "deepseek",
@@ -938,7 +939,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [performSettingsSync, performOrchestratorSync]);
 
   useEffect(() => {
-    if (!backendHydrated) return;
+    if (!backendHydrated || !state.onboarded) return;
     if (!state.prefs.autoSync) {
       if (backendSyncTimer.current) window.clearTimeout(backendSyncTimer.current);
       if (settingsRetryTimer.current) window.clearTimeout(settingsRetryTimer.current);
@@ -958,7 +959,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [backendHydrated, state.onboarded, state.workspace, state.providers, state.prefs]);
 
   useEffect(() => {
-    if (!backendHydrated) return;
+    if (!backendHydrated || !state.onboarded) return;
     if (!state.prefs.autoSync) {
       if (orchestratorSyncTimer.current) window.clearTimeout(orchestratorSyncTimer.current);
       if (orchestratorRetryTimer.current) window.clearTimeout(orchestratorRetryTimer.current);
@@ -975,7 +976,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (orchestratorSyncTimer.current) window.clearTimeout(orchestratorSyncTimer.current);
       if (orchestratorRetryTimer.current) window.clearTimeout(orchestratorRetryTimer.current);
     };
-  }, [backendHydrated, state.orchestrator, state.prefs.autoSync]);
+  }, [backendHydrated, state.onboarded, state.orchestrator, state.prefs.autoSync]);
 
   // Stable action identities + memoized context value: without this every
   // StoreProvider render re-renders all useStore consumers.

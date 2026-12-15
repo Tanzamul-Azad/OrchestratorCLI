@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
+import { FileCode2, GitCompareArrows, Globe, Terminal as TerminalIcon } from "lucide-react";
 import { Loader } from "./components/Loader";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar, type View } from "./components/TopBar";
@@ -21,11 +22,12 @@ import { toast } from "sonner";
 import { ThemeProvider } from "./components/theme";
 import { StoreProvider, useStore } from "./components/store";
 import { CommandPalette } from "./components/CommandPalette";
-import { GlobalChatBar, type ChatMode } from "./components/GlobalChatBar";
+import { GlobalChatBar, type ChatMode, type UploadedAttachmentMeta } from "./components/GlobalChatBar";
 import { type CliRuntime } from "./components/TerminalCard";
 import { type CtxFile } from "./components/ContextDropzone";
 import { apiFetch, healthCheckUrl, isAbortError, readSseJsonStream } from "./lib/api";
-import { activateProject, loadProjects, type Project } from "./lib/appPollers";
+import { activateProject, gitStatusPoller, loadProjects, type Project } from "./lib/appPollers";
+import { useSharedPoller } from "./lib/sharedPoller";
 import { usePolling } from "./lib/usePolling";
 import { parseApiError } from "./lib/apiErrors";
 import {
@@ -53,6 +55,17 @@ const Onboarding = lazy(() =>
 const TerminalFullscreen = lazy(() =>
   import("./components/TerminalFullscreen").then((m) => ({ default: m.TerminalFullscreen })),
 );
+const GitChangesPanel = lazy(() =>
+  import("./components/GitChangesPanel").then((m) => ({ default: m.GitChangesPanel })),
+);
+const FileBrowserPanel = lazy(() =>
+  import("./components/FileBrowserPanel").then((m) => ({ default: m.FileBrowserPanel })),
+);
+const PreviewPanel = lazy(() =>
+  import("./components/PreviewPanel").then((m) => ({ default: m.PreviewPanel })),
+);
+
+type WorkspaceTab = "terminals" | "changes" | "files" | "preview";
 
 const PROVIDER_LOOK: Record<string, { glyph: string; color: string; accent: string }> = {
   claude:   { glyph: "C", color: "text-amber-500",   accent: "#f59e0b" },
@@ -119,7 +132,7 @@ function Shell() {
   }, [prefProviders]);
 
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<View>("chat");
+  const [view, setView] = useState<View>("split");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [clis, setClis] = useState<CliRuntime[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
@@ -136,6 +149,7 @@ function Shell() {
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [ctxFiles, setCtxFiles] = useState<CtxFile[]>([]);
   const [contextFilePaths, setContextFilePaths] = useState<string[]>([]);
+  const [attachedMeta, setAttachedMeta] = useState<Record<string, UploadedAttachmentMeta>>({});
   const [brains, setBrains] = useState<BrainInfo[]>([]);
   const sendKey = activeSessionId == null ? "draft-" + workspace?.path : "chat-" + activeSessionId;
   const chatSending = Boolean(sending[sendKey]);
@@ -144,7 +158,11 @@ function Shell() {
   const historyRequestRef = useRef(0);
   const processesRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const [highlightAgentId, setHighlightAgentId] = useState<string | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("terminals");
+  const [editorRequest, setEditorRequest] = useState<{ path: string; workspace?: string } | null>(null);
+  const { snap: gitSnap } = useSharedPoller(gitStatusPoller);
 
   const enabledAgentIds = useMemo(
     () => new Set(clis.map((c) => c.id.toLowerCase())),
@@ -213,12 +231,13 @@ function Shell() {
           { signal, timeoutMs: 3500 },
         );
         if (!response.ok) return;
-        const rows = (await response.json()) as (Pick<Division, "status" | "error" | "output" | "model" | "attempts" | "wait_reason" | "wait_until" | "reported_tokens" | "budget"> & {
+        const rows = (await response.json()) as (Pick<Division, "status" | "error" | "output" | "live_output" | "pending_question" | "model" | "attempts" | "wait_reason" | "wait_until" | "reported_tokens" | "budget"> & {
           execution_id: string;
           agent: string;
         })[];
         if (signal.aborted) return;
         const byId = new Map(rows.map((row) => [row.execution_id, row]));
+        let newlySettled = false;
         setMsgs((messages) => {
           let changed = false;
           const next = messages.map((message) => {
@@ -227,15 +246,18 @@ function Shell() {
               const run = byId.get(division.execution_id ?? "");
               if (!run || (
                 division.status === run.status && division.output === run.output &&
+                division.live_output === run.live_output &&
+                JSON.stringify(division.pending_question ?? null) === JSON.stringify(run.pending_question ?? null) &&
                 division.error === run.error && division.model === run.model &&
                 division.active_agent === run.agent && division.wait_until === run.wait_until &&
                 division.reported_tokens === run.reported_tokens && division.budget === run.budget &&
                 division.wait_reason === run.wait_reason &&
                 JSON.stringify(division.attempts) === JSON.stringify(run.attempts)
               )) return division;
+              if (division.status !== "done" && run.status === "done") newlySettled = true;
               changedDivisions = true;
               return {
-                ...division, status: run.status, output: run.output, error: run.error, model: run.model,
+                ...division, status: run.status, output: run.output, live_output: run.live_output, pending_question: run.pending_question, error: run.error, model: run.model,
                 active_agent: run.agent, budget: run.budget, reported_tokens: run.reported_tokens, attempts: run.attempts, wait_until: run.wait_until, wait_reason: run.wait_reason,
               };
             });
@@ -245,6 +267,7 @@ function Shell() {
           });
           return changed ? next : messages;
         });
+        if (newlySettled) gitStatusPoller.refresh();
       } catch {
         // The backend keeps running jobs while this status request is unavailable.
       }
@@ -300,6 +323,8 @@ function Shell() {
           account: meta?.account,
           auth_source: meta?.auth_source,
           cli_usage: meta?.cli_usage, rejected_planners: meta?.rejected_planners,
+          resumed: meta?.resumed,
+          attachments: meta?.attachments,
         };
       });
       setMsgs(mapped);
@@ -318,6 +343,7 @@ function Shell() {
     setMsgs([]);
     setChatInput("");
     setContextFilePaths([]);
+    setAttachedMeta({});
     setSelectedSkills([]);
     setChatLoading(loadHistory);
     if (loadHistory && sid != null) void loadMessagesForSession(sid);
@@ -398,7 +424,17 @@ function Shell() {
 
     if (view === "settings") setView("split");
     const ts = new Date().toTimeString().slice(0, 5);
-    const userMsg: Msg = { id: `u${Date.now()}`, role: "user", content: v, ts };
+    const sentContextFiles = contextFilePaths.length ? [...contextFilePaths] : undefined;
+    const optimisticAttachments = sentContextFiles
+      ?.map((fp) => attachedMeta[fp])
+      .filter((a): a is UploadedAttachmentMeta => Boolean(a));
+    const userMsg: Msg = {
+      id: `u${Date.now()}`,
+      role: "user",
+      content: v,
+      ts,
+      attachments: optimisticAttachments?.length ? optimisticAttachments : undefined,
+    };
     const sessionAtSend = selectedChatRef.current;
     const selectionVersion = selectionVersionRef.current;
     const isVisible = () => selectionVersionRef.current === selectionVersion;
@@ -406,12 +442,20 @@ function Shell() {
     let busyKey = sendKey;
     const started = Date.now();
 
+    const controller = new AbortController();
+    abortControllersRef.current.set(busyKey, controller);
+
     function acceptReplySession(sid: number) {
       replySessionId = sid;
       const nextKey = "chat-" + sid;
       if (busyKey !== nextKey) {
         const previous = busyKey;
         busyKey = nextKey;
+        const activeCtrl = abortControllersRef.current.get(previous);
+        if (activeCtrl) {
+          abortControllersRef.current.set(nextKey, activeCtrl);
+          abortControllersRef.current.delete(previous);
+        }
         setSending(current => {
           const next = {...current, [nextKey]: started};
           delete next[previous];
@@ -425,6 +469,10 @@ function Shell() {
     }
     setMsgs((m) => [...m, userMsg]);
     setChatInput("");
+    if (sentContextFiles) {
+      setContextFilePaths([]);
+      setAttachedMeta({});
+    }
     setSending(current => ({...current, [sendKey]: started}));
 
     const [manualProvider, manualModel] = modelChoice.split("|");
@@ -435,8 +483,6 @@ function Shell() {
     if (manualProvider && selectedTarget !== "auto" && selectedTarget !== "all") {
       workerModels[selectedTarget] = effortModel || "";
     }
-
-    const controller = new AbortController();
 
     try {
       const res = await apiFetch("/orchestrator/chat", {
@@ -457,7 +503,7 @@ function Shell() {
           mode: selectedTarget === "auto" ? chatMode : "auto",
           skill_paths: selectedSkills,
           stream: true,
-          context_files: contextFilePaths.length ? contextFilePaths : undefined,
+          context_files: sentContextFiles,
           worker_models: workerModels,
           critical_models: orchestrator.criticalModels,
         }),
@@ -513,14 +559,17 @@ function Shell() {
             ));
           } else if (event.type === "token" && typeof event.content === "string") {
             streamedText += event.content;
-            const content = streamedText;
-            if (isVisible()) setMsgs((m) =>
-              m.map((row) =>
-                row.id === streamMsgId
-                  ? { ...row, content, pending: false }
-                  : row,
-              ),
-            );
+            // Avoid wiping already-streamed answer_delta preview back to the first 80-char chunk.
+            if (!preview || streamedText.length >= preview.length) {
+              const content = streamedText;
+              if (isVisible()) setMsgs((m) =>
+                m.map((row) =>
+                  row.id === streamMsgId
+                    ? { ...row, content, pending: false }
+                    : row,
+                ),
+              );
+            }
           } else if (event.type === "error" && typeof event.message === "string") {
             streamError = event.message;
           } else if (event.type === "done") {
@@ -564,6 +613,7 @@ function Shell() {
             auth_source?: Msg["auth_source"];
             cli_usage?: Msg["cli_usage"];
             rejected_planners?: Msg["rejected_planners"];
+            resumed?: boolean;
           };
           const divisions = (meta.divisions || []) as Division[];
           setMsgs((m) =>
@@ -589,6 +639,7 @@ function Shell() {
                     account: meta.account,
                     auth_source: meta.auth_source,
                     cli_usage: meta.cli_usage, rejected_planners: meta.rejected_planners,
+                    resumed: meta.resumed,
                   }
                 : row,
             ),
@@ -663,6 +714,9 @@ function Shell() {
       ]);
       setChatInput(trimmed);
     } finally {
+      if (abortControllersRef.current.get(busyKey) === controller) {
+        abortControllersRef.current.delete(busyKey);
+      }
       setSending(current => {
         const next = {...current};
         delete next[busyKey];
@@ -673,6 +727,80 @@ function Shell() {
       }
     }
   };
+
+  const handleCancelChat = useCallback(() => {
+    const controller = abortControllersRef.current.get(sendKey);
+    if (controller) {
+      controller.abort();
+      abortControllersRef.current.delete(sendKey);
+      toast.info("Stopped current request.");
+    }
+  }, [sendKey]);
+
+  const handleAnswerRun = useCallback(async (executionId: string, answer: string) => {
+    try {
+      const res = await apiFetch(
+        `/orchestrator/runs/${encodeURIComponent(executionId)}/answer`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer }),
+          timeoutMs: 8000,
+        },
+      );
+      if (!res.ok) {
+        const detail = await parseApiError(res);
+        toast.error(detail);
+        return;
+      }
+      setMsgs((messages) =>
+        messages.map((message) => {
+          if (!message.divisions?.some((d) => d.execution_id === executionId)) return message;
+          return {
+            ...message,
+            divisions: message.divisions.map((d) =>
+              d.execution_id === executionId
+                ? { ...d, status: "queued", pending_question: null, wait_reason: null }
+                : d,
+            ),
+          };
+        }),
+      );
+      toast.success("Answer sent — resuming agent.");
+    } catch {
+      toast.error("Could not send answer to worker.");
+    }
+  }, []);
+
+  const handleCancelRun = useCallback(async (executionId: string) => {
+    try {
+      const res = await apiFetch(
+        `/orchestrator/runs/${encodeURIComponent(executionId)}/cancel`,
+        { method: "POST", timeoutMs: 8000 },
+      );
+      if (!res.ok) {
+        const detail = await parseApiError(res);
+        toast.error(detail);
+        return;
+      }
+      toast.info("Stopped worker task.");
+      setMsgs((messages) =>
+        messages.map((message) => {
+          if (!message.divisions?.some((d) => d.execution_id === executionId)) return message;
+          return {
+            ...message,
+            divisions: message.divisions.map((d) =>
+              d.execution_id === executionId
+                ? { ...d, status: "failed", error: "Cancelled by user.", wait_reason: null }
+                : d,
+            ),
+          };
+        }),
+      );
+    } catch {
+      toast.error("Could not stop worker task.");
+    }
+  }, []);
 
   const handleReviewOutputs = useCallback(
     async (agentSlugs?: string[]) => {
@@ -733,13 +861,34 @@ function Shell() {
   const handleOpenProcesses = useCallback((divisions?: Division[]) => {
     const first = divisions?.[0]?.short;
     if (first) setHighlightAgentId(first.toLowerCase());
+    setWorkspaceTab("terminals");
     setView("split");
   }, []);
 
   const handleFocusAgent = useCallback((slug: string) => {
     setHighlightAgentId(slug.toLowerCase());
+    setWorkspaceTab("terminals");
     if (view !== "split") setView("split");
   }, [view]);
+
+  const handleOpenChanges = useCallback(() => {
+    setWorkspaceTab("changes");
+    if (view !== "split") setView("split");
+  }, [view]);
+
+  const handleOpenFile = useCallback((relPath: string) => {
+    setEditorRequest({ path: relPath, workspace: project?.path });
+    setWorkspaceTab("files");
+    if (view !== "split") setView("split");
+  }, [view, project?.path]);
+
+  const handleAskAboutFile = useCallback((relPath: string) => {
+    setChatInput((prev) => {
+      const prefix = prev.trim() ? `${prev.trim()} ` : "";
+      return `${prefix}Regarding ${relPath}: `;
+    });
+    requestAnimationFrame(() => chatInputRef.current?.focus());
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -924,7 +1073,14 @@ function Shell() {
     return (
       <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
         <Suspense fallback={null}>
-          <Onboarding onDone={() => setOnboarded(true)} />
+          <Onboarding
+            onDone={() => {
+              setOnboarded(true);
+              setView("split");
+              notifySessionsChanged();
+              gitStatusPoller.refresh();
+            }}
+          />
         </Suspense>
       </div>
     );
@@ -946,27 +1102,53 @@ function Shell() {
         activeAgents={clis.map((c) => ({ id: c.id, name: c.name }))}
         workspaceName={workspace?.name}
         onFocusAgent={handleFocusAgent}
+        onCancelRun={(executionId) => void handleCancelRun(executionId)}
+        onAnswerRun={handleAnswerRun}
+        onOpenFile={handleOpenFile}
       />
       <GlobalChatBar
         projectId={project?.id}
         value={chatInput}
         onChange={setChatInput}
         onSubmit={() => void send(chatInput)}
+        onCancel={chatSending ? handleCancelChat : undefined}
         onVoice={(t) => void send(t)}
         onPartial={setChatInput}
         sessionId={activeSessionId}
+        onEnsureSession={async () => {
+          if (selectedChatRef.current != null) return selectedChatRef.current;
+          if (!project) return null;
+          const sid = await createSession("New chat", project.id);
+          if (sid != null) {
+            selectedChatRef.current = sid;
+            setActiveSessionId(sid);
+            saveLastSessionId(sid);
+            notifySessionsChanged();
+          }
+          return sid;
+        }}
         disabled={chatLoading || chatSending}
         allowDraftWhileBusy={!chatLoading}
         attachedFiles={contextFilePaths}
-        onAttached={(paths) => {
-          if (selectedChatRef.current === activeSessionId) {
-            setContextFilePaths((prev) => Array.from(new Set([...prev, ...paths])));
+        onAttached={(paths, meta) => {
+          setContextFilePaths((prev) => Array.from(new Set([...prev, ...paths])));
+          if (meta?.length) {
+            setAttachedMeta((prev) => {
+              const next = { ...prev };
+              for (const m of meta) next[m.filename] = m;
+              return next;
+            });
           }
           void loadSharedContext();
         }}
-        onRemoveAttachment={(fp) =>
-          setContextFilePaths((prev) => prev.filter((p) => p !== fp))
-        }
+        onRemoveAttachment={(fp) => {
+          setContextFilePaths((prev) => prev.filter((p) => p !== fp));
+          setAttachedMeta((prev) => {
+            const next = { ...prev };
+            delete next[fp];
+            return next;
+          });
+        }}
         agents={clis.map((c) => ({ id: c.id, name: c.name }))}
         selectedTarget={selectedTarget}
         onSelectTarget={setSelectedTarget}
@@ -1033,6 +1215,7 @@ function Shell() {
             }}
             onOpenPalette={() => setPaletteOpen(true)}
             onToggleSidebar={() => setSidebarOpen((o) => !o)}
+            onOpenChanges={handleOpenChanges}
           />
 
           <TaskActivity monitor={view==="processes"} busy={Object.keys(sending).length>0 || workingAgents.size>0}
@@ -1063,21 +1246,86 @@ function Shell() {
                       />
                     </Suspense>
                     ) : (
-                    <AgentPanelsPane
-                      workingAgents={workingAgents}
-                      clis={agentsWithModels}
-                      parallelism={orchestrator.parallelism}
-                      activeSessionId={activeSessionId}
-                      focusedAgentId={highlightAgentId}
-                      onSelectAgent={(id) => setHighlightAgentId(id)}
-                      onRuntime={handleRuntimeUpdate}
-                      onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
-                      reviewing={reviewing}
-                      files={ctxFiles}
-                      setFiles={setCtxFiles}
-                      onResyncShared={() => void loadSharedContext()}
-                      onOpenSettings={() => setView("settings")}
-                    />
+                    <div className="flex h-full min-h-0 flex-col">
+                      <div className="flex shrink-0 items-center gap-1 border-b border-zinc-200 bg-zinc-50/80 px-2.5 py-1.5 dark:border-zinc-800 dark:bg-[#0E1014]">
+                        {(
+                          [
+                            ["terminals", "Terminals", TerminalIcon, activeAgents > 0 ? String(activeAgents) : null],
+                            ["changes", "Changes", GitCompareArrows, gitSnap?.is_repo && (gitSnap.files_changed ?? 0) > 0 ? String(gitSnap.files_changed) : null],
+                            ["files", "Files", FileCode2, null],
+                            ["preview", "Preview", Globe, null],
+                          ] as const
+                        ).map(([id, label, Icon, badge]) => {
+                          const active = workspaceTab === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setWorkspaceTab(id)}
+                              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] transition ${
+                                active
+                                  ? "bg-white font-medium text-zinc-900 shadow-xs ring-1 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700"
+                                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100"
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5" />
+                              <span>{label}</span>
+                              {badge && (
+                                <span className={`rounded px-1 font-mono text-[9.5px] tabular-nums ${
+                                  id === "changes"
+                                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                    : "bg-zinc-200/80 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200"
+                                }`}>
+                                  {badge}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        {/* Keep Terminals mounted so open PTY WebSockets survive tab switches. */}
+                        <div className={workspaceTab === "terminals" ? "h-full" : "hidden"}>
+                          <AgentPanelsPane
+                            workingAgents={workingAgents}
+                            clis={agentsWithModels}
+                            parallelism={orchestrator.parallelism}
+                            activeSessionId={activeSessionId}
+                            focusedAgentId={highlightAgentId}
+                            onSelectAgent={(id) => setHighlightAgentId(id)}
+                            onRuntime={handleRuntimeUpdate}
+                            onReviewOutputs={(slugs) => void handleReviewOutputs(slugs)}
+                            reviewing={reviewing}
+                            files={ctxFiles}
+                            setFiles={setCtxFiles}
+                            onResyncShared={() => void loadSharedContext()}
+                            onOpenSettings={() => setView("settings")}
+                          />
+                        </div>
+                        {workspaceTab === "changes" && (
+                          <Suspense fallback={<ViewFallback />}>
+                            <GitChangesPanel workspacePath={project?.path} onOpenFile={handleOpenFile} />
+                          </Suspense>
+                        )}
+                        {workspaceTab === "files" && (
+                          <Suspense fallback={<ViewFallback />}>
+                            <FileBrowserPanel
+                              key={project?.path}
+                              workspacePath={project?.path}
+                              request={editorRequest?.workspace === project?.path ? editorRequest : null}
+                              onRequestHandled={setEditorRequest}
+                              onAskAboutFile={handleAskAboutFile}
+                            />
+                          </Suspense>
+                        )}
+                        {workspaceTab === "preview" && (
+                          <Suspense fallback={<ViewFallback />}>
+                            <PreviewPanel />
+                          </Suspense>
+                        )}
+                      </div>
+                    </div>
                     )}
                   </div>
                 </div>

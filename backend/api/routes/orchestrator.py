@@ -39,7 +39,7 @@ from backend.services.orchestrator.core import get_orchestrator_engine
 from backend.services.orchestrator.context import SharedContext
 from backend.services.orchestrator.intent import is_repo_link_request, resolve_follow_up
 from backend.services.orchestrator.capacity import Capacity, schedule_capacity_refresh, worker_capacities
-from backend.services.orchestrator.workflow import enqueue_plan, session_runs
+from backend.services.orchestrator.workflow import answer_run, cancel_run, enqueue_plan, session_runs
 from backend.services.orchestrator.benchmarks import canonical_agent_slug
 from backend.services.orchestrator.dispatch import (
     build_panel_dispatch_command,
@@ -95,13 +95,16 @@ async def _load_session_history(
     return [{"role": str(r["role"]), "content": str(r["content"])} for r in reversed(rows)]
 
 
+_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
+
+
 async def _resolve_context_files(
     db: aiosqlite.Connection, user_id: int, session_id: int,
     file_ids: Optional[List[str]],
-) -> List[str]:
-    """Read selected text from shared workspace or this conversation's uploads."""
+) -> tuple[List[str], List[Dict[str, Any]]]:
+    """Read selected text and image attachments from shared workspace or session uploads."""
     if not file_ids:
-        return []
+        return [], []
     workspace = await session_workspace(db, user_id, session_id)
     root = Path(workspace).resolve() if workspace else None
     shared = (root / "shared").resolve() if root else None
@@ -113,26 +116,36 @@ async def _resolve_context_files(
         with path.open(encoding="utf-8") as handle:
             return handle.read(8000)
 
-    resolved = []
+    resolved_text: List[str] = []
+    resolved_images: List[Dict[str, Any]] = []
     for fid in list(dict.fromkeys(file_ids))[:10]:
+        file_db_id: Optional[int] = None
         candidate = (shared / fid).resolve() if shared else None
         if not candidate or not candidate.is_relative_to(shared) or not candidate.is_file():
             async with db.execute(
-                """SELECT stored_path FROM context_files
+                """SELECT id, stored_path FROM context_files
                    WHERE user_id = ? AND session_id = ? AND filename = ?
                    ORDER BY id DESC LIMIT 1""",
                 (user_id, session_id, fid),
             ) as cursor:
                 row = await cursor.fetchone()
+            file_db_id = int(row["id"]) if row else None
             candidate = Path(row["stored_path"]).resolve() if row else None
             if not candidate or not candidate.is_relative_to(uploads) or not candidate.is_file():
                 continue
+        if candidate.suffix.lower() in _IMAGE_EXTENSIONS:
+            resolved_images.append({
+                "filename": fid,
+                "path": str(candidate),
+                "context_file_id": file_db_id,
+            })
+            continue
         try:
             content = await asyncio.to_thread(read_text, candidate)
         except (OSError, UnicodeDecodeError):
             continue
-        resolved.append(f"Attachment {fid}\n{content}")
-    return resolved
+        resolved_text.append(f"Attachment {fid}\n{content}")
+    return resolved_text, resolved_images
 
 
 async def _fetch_orchestrator_config_row(
@@ -799,13 +812,24 @@ async def _prepare_chat_context(
             THEN ? ELSE title END WHERE id=? AND user_id=?""",
         (now, " ".join(request.message.split())[:90], session_id, user_id),
     )
+    ctx_files, ctx_images = await _resolve_context_files(db, user_id, int(session_id), request.context_files)
+    user_meta = (
+        json.dumps({
+            "attachments": [
+                {"filename": img["filename"], "is_image": True, "context_file_id": img["context_file_id"]}
+                for img in ctx_images
+            ]
+        })
+        if ctx_images
+        else None
+    )
     await db.execute(
         """
         INSERT INTO messages (
-            session_id, role, content, content_type, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
+            session_id, role, content, content_type, metadata, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (session_id, "user", request.message, "text", now, now),
+        (session_id, "user", request.message, "text", user_meta, now, now),
     )
     await db.commit()
 
@@ -839,12 +863,13 @@ async def _prepare_chat_context(
         if runs:
             results = "\n\n".join(f"{run['agent']}: {run['output'][:3500]}" for run in runs if run["output"])
             ctx.append_history("assistant", "Recorded worker outputs for this workspace:\n" + results)
-    ctx_files = await _resolve_context_files(db, user_id, int(session_id), request.context_files)
     if ctx_files:
         ctx.append_history(
             "system",
             "Attached context files:\n" + "\n---\n".join(ctx_files),
         )
+    if ctx_images:
+        ctx.task_state["image_paths"] = [img["path"] for img in ctx_images]
     if request.skill_paths:
         from backend.services.tools.workspace_skills import read_workspace_skills
         try:
@@ -858,7 +883,8 @@ async def _prepare_chat_context(
         ))
     ctx.append_history("user", request.message)
     ctx.task_state["parallelism"] = request.parallelism
-    ctx.task_state["attachments"] = bool(request.context_files or request.skill_paths)
+    ctx.task_state["text_attachments"] = bool(ctx_files or request.skill_paths)
+    ctx.task_state["attachments"] = bool(ctx_files or ctx_images or request.skill_paths)
     ctx.task_state["worker_models"] = request.worker_models or {}
     ctx.task_state["worker_efforts"] = request.worker_efforts or {}
     ctx.task_state["critical_models"] = request.critical_models or {}
@@ -1078,7 +1104,7 @@ class AccountDecision(BaseModel):
 @router.get("/activity")
 async def task_activity(db=Depends(get_db), user_id: int = Depends(get_current_user_id)):
     async with db.execute(
-        """SELECT q.id, q.session_id, s.title, w.name as project, q.agent_slug as agent, q.status,
+        """SELECT q.id, q.division_id as execution_id, q.session_id, s.title, w.name as project, q.agent_slug as agent, q.status,
                   json_extract(q.payload,'$.budget_hold') AS hold,
                   json_extract(q.payload,'$.wait_reason') as reason,
                   json_extract(q.payload,'$.division.task_id') as task,
@@ -1283,6 +1309,37 @@ async def list_session_runs(
 ) -> List[Dict[str, Any]]:
     await verify_session_owned_by_user(session_id, user_id, db)
     return await session_runs(db, session_id, limit=100)
+
+
+class RunAnswerRequest(BaseModel):
+    answer: str
+
+
+@router.post("/runs/{execution_id}/answer")
+async def answer_workflow_run(
+    execution_id: str,
+    body: RunAnswerRequest,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
+    result = await answer_run(db, user_id, execution_id, body.answer)
+    if not result["found"]:
+        raise HTTPException(status_code=404, detail="Workflow run not found.")
+    if not result["resumed"]:
+        raise HTTPException(status_code=409, detail=result.get("error") or "Run could not be resumed.")
+    return result
+
+
+@router.post("/runs/{execution_id}/cancel")
+async def cancel_workflow_run(
+    execution_id: str,
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
+    result = await cancel_run(db, user_id, execution_id)
+    if not result["found"]:
+        raise HTTPException(status_code=404, detail="Workflow run not found.")
+    return result
 
 
 @router.post("/build-dispatch")

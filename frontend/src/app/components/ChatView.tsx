@@ -1,5 +1,6 @@
 import { RunLedger } from "./RunLedger";
 import { OrchestratorLogo } from "./OrchestratorLogo";
+import { apiPath } from "../lib/api";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { memo, useEffect, useRef, useState } from "react";
@@ -13,6 +14,7 @@ import {
   GitBranch,
   Layers,
   ListChecks,
+  Square,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -58,7 +60,7 @@ export type Division = {
     actions?: { command_count: number; read_commands: number; failed_commands: number; patch_count: number; checks: {command: string; exit_code: number | null}[] };
     prompt_chars?: number | null;
     routed_from?: string | null;
-    file_check?: { changed_owned: string[]; other_metadata_changes: number };
+    file_check?: { changed_owned: string[]; other_metadata_changes?: number };
     status: "running" | "done" | "failed" | "quota";
     model?: string;
     effort?: string;
@@ -71,6 +73,12 @@ export type Division = {
   isolated?: boolean;
   execution_id?: string;
   output?: string | null;
+  live_output?: string | null;
+  pending_question?: {
+    question: string;
+    options?: string[];
+    summary?: string;
+  } | null;
   error?: string | null;
   model?: string | null;
   parallel_group?: number;
@@ -94,7 +102,7 @@ export type Msg = {
   effort?: string | null;
   rejected_planners?: { provider_id: string; reported_tokens?: number | null; cli_usage?: CliUsage | null }[];
   auto_decision?: {
-    strategy: "single" | "team";
+    strategy: "ask" | "single" | "team";
     method: "local" | "planner";
     reason: string;
     assignments: number;
@@ -104,6 +112,8 @@ export type Msg = {
   plan_quality_reason?: string;
   repo_url?: string;
   pending?: boolean;
+  resumed?: boolean;
+  attachments?: { filename: string; is_image?: boolean; context_file_id?: number | null }[];
   account?: string | null;
   auth_source?: string | null;
   cli_usage?: CliUsage | null;
@@ -158,16 +168,159 @@ function StatusPill({ s }: { s: Division["status"] }) {
   );
 }
 
+const FILE_CODE_RE = /^(?:(?!\.{1,2}\/|\.git\/)[\w.-]+\/)+(?:[\w.-]+\.[a-zA-Z0-9]{1,8})$|^(?:Dockerfile|[\w.-]+\.(?:py|[cm]?[jt]sx?|html|css|md|json|toml|ya?ml|txt|rs|go|mod|java|vue|svelte|cpp|c))$/i;
+
+function MarkdownBody({
+  text,
+  onOpenFile,
+}: {
+  text: string;
+  onOpenFile?: (relPath: string) => void;
+}) {
+  return (
+    <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-zinc-500/10 [&_code]:px-1 [&_code]:text-[0.92em] [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-zinc-100 [&_pre_code]:bg-transparent [&_blockquote]:border-l-2 [&_blockquote]:border-violet-400 [&_blockquote]:pl-3 [&_td]:border [&_td]:border-zinc-500/25 [&_td]:p-2 [&_th]:border [&_th]:border-zinc-500/25 [&_th]:p-2">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) =>
+            href && /^https?:\/\//i.test(href) ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-violet-700 underline dark:text-violet-300"
+              >
+                {children}
+              </a>
+            ) : (
+              <span>{children}</span>
+            ),
+          img: ({ alt }) => <span>{alt}</span>,
+          table: ({ children }) => (
+            <div className="overflow-auto">
+              <table>{children}</table>
+            </div>
+          ),
+          code: ({ className, children, ...rest }) => {
+            const raw = String(children ?? "").trim();
+            const isInline = !className && !raw.includes("\n");
+            if (isInline && onOpenFile && FILE_CODE_RE.test(raw)) {
+              return (
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(raw)}
+                  title={`Open ${raw} in inline editor`}
+                  className="inline rounded bg-violet-500/10 px-1 font-mono text-[0.92em] text-violet-700 underline decoration-violet-400/50 underline-offset-2 hover:bg-violet-500/20 dark:text-violet-300"
+                >
+                  {raw}
+                </button>
+              );
+            }
+            return (
+              <code className={className} {...rest}>
+                {children}
+              </code>
+            );
+          },
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  );
+}
+
+function QuestionPromptCard({
+  question,
+  options = [],
+  summary,
+  onSubmit,
+}: {
+  question: string;
+  options?: string[];
+  summary?: string;
+  onSubmit: (answer: string) => Promise<void>;
+}) {
+  const [reply, setReply] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const sendAnswer = async (text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned || sending) return;
+    setSending(true);
+    try {
+      await onSubmit(cleaned);
+      setReply("");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-lg border border-violet-500/35 bg-violet-50/70 p-3 text-xs dark:border-violet-500/30 dark:bg-violet-950/30">
+      <div className="font-semibold text-violet-900 dark:text-violet-200">{question}</div>
+      {summary && summary !== question && (
+        <p className="mt-1 leading-relaxed text-zinc-600 dark:text-zinc-300">{summary}</p>
+      )}
+      {options.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {options.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              disabled={sending}
+              onClick={() => void sendAnswer(opt)}
+              className="rounded-md border border-violet-500/30 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-violet-900 transition hover:bg-violet-100 disabled:opacity-50 dark:bg-zinc-900 dark:text-violet-200 dark:hover:bg-violet-900/50"
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendAnswer(reply);
+        }}
+        className="mt-2.5 flex items-center gap-1.5"
+      >
+        <input
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+          disabled={sending}
+          placeholder="Or type your answer to continue…"
+          className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        />
+        <button
+          type="submit"
+          disabled={!reply.trim() || sending}
+          className="rounded-md bg-violet-700 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-violet-600 disabled:opacity-40"
+        >
+          {sending ? "Resuming…" : "Continue"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function DivisionsPanel({
   divs,
   enabledAgentIds,
   onFocusAgent,
+  onCancelRun,
+  onOpenFile,
+  defaultOpen = true,
+  hidePrimaryOutput = false,
 }: {
   divs: Division[];
   enabledAgentIds?: Set<string>;
   onFocusAgent?: (slug: string) => void;
+  onCancelRun?: (executionId: string) => void;
+  onOpenFile?: (relPath: string) => void;
+  defaultOpen?: boolean;
+  hidePrimaryOutput?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/80 dark:border-zinc-800 dark:bg-[#111318]">
       <button
@@ -217,6 +370,12 @@ function DivisionsPanel({
             return (
               <div
                 key={d.execution_id ?? d.task_id ?? i}
+                onClick={(event) => {
+                  if (disabled || !onFocusAgent) return;
+                  const target = event.target as HTMLElement | null;
+                  if (target?.closest("button, a, summary, details")) return;
+                  onFocusAgent(slug);
+                }}
                 className={`flex items-start gap-2.5 rounded-md border px-2.5 py-2 transition ${
                   disabled
                     ? "border-zinc-200/60 bg-zinc-100/50 opacity-50 dark:border-zinc-800/50 dark:bg-zinc-900/30"
@@ -295,7 +454,9 @@ function DivisionsPanel({
                             <p>{attempt.actions.command_count} commands · {attempt.actions.read_commands} simple reads · {attempt.actions.patch_count} file patches · {attempt.actions.failed_commands} command failures</p>
                             {attempt.actions.checks.map((check, i) => <p key={i} className="font-mono">{check.command} · exit {check.exit_code ?? "unknown"}</p>)}
                           </div>}
-                          {attempt.file_check && <p>Changed files · {attempt.file_check.changed_owned.join(", ") || "None detected"} · {attempt.file_check.other_metadata_changes} other metadata changes</p>}
+                          {attempt.file_check && <p>Verified edits · {attempt.file_check.changed_owned.join(", ") || "No matching edits verified"}
+                            {!!attempt.file_check.other_metadata_changes && ` · ${attempt.file_check.other_metadata_changes} other changes detected`}
+                          </p>}
                           {attempt.status !== "running" && attempt.activity?.length ? (
                             <p className="mt-0.5 text-zinc-500">{attempt.activity.map((event) => event.label).join(" → ")}</p>
                           ) : null}
@@ -308,19 +469,40 @@ function DivisionsPanel({
                       {d.error}
                     </p>
                   )}
-                  {d.output && (
-                    <details className="mt-2 text-[11.5px]" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
+                  {d.status === "running" && d.live_output && !hidePrimaryOutput && (
+                    <div className="mt-2 rounded-md border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-[12.5px] leading-relaxed text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-200">
+                      <MarkdownBody text={d.live_output} onOpenFile={onOpenFile} />
+                    </div>
+                  )}
+                  {d.output && !hidePrimaryOutput && (
+                    <details className="mt-2 text-[12px]" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
                       <summary className="cursor-pointer text-zinc-600 dark:text-zinc-300">
                         {d.task_id === "leader-review" ? (d.status === "done" ? "Final answer" : "Review blocked") : "Output"}{d.model ? " · " + d.model : ""}
                         {d.reported_tokens ? " · " + d.reported_tokens.toLocaleString() + " CLI tokens" : ""}
                       </summary>
-                      <div className="mt-1 max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-zinc-700 dark:text-zinc-300">
-                        {d.output}
+                      <div className="mt-2 max-h-[28rem] overflow-y-auto break-words text-[13px] leading-6 text-zinc-800 dark:text-zinc-200">
+                        <MarkdownBody text={d.output} onOpenFile={onOpenFile} />
                       </div>
                     </details>
                   )}
                 </div>
-                {d.execution_id && <StatusPill s={d.status} />}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {d.execution_id && onCancelRun && (d.status === "running" || d.status === "queued" || d.status === "waiting") && (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCancelRun(d.execution_id!);
+                      }}
+                      title="Stop this worker task"
+                      className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                      Stop
+                    </button>
+                  )}
+                  {d.execution_id && <StatusPill s={d.status} />}
+                </div>
               </div>
             );
           })}
@@ -383,6 +565,9 @@ export function ChatView({
   activeAgents = [],
   workspaceName,
   onFocusAgent,
+  onCancelRun,
+  onAnswerRun,
+  onOpenFile,
 }: {
   msgs: Msg[];
   loading?: boolean;
@@ -394,6 +579,9 @@ export function ChatView({
   activeAgents?: { id: string; name: string }[];
   workspaceName?: string;
   onFocusAgent?: (slug: string) => void;
+  onCancelRun?: (executionId: string) => void;
+  onAnswerRun?: (executionId: string, answer: string) => Promise<void>;
+  onOpenFile?: (relPath: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
@@ -453,6 +641,9 @@ export function ChatView({
                 reviewing={reviewing}
                 enabledAgentIds={enabledAgentIds}
                 onFocusAgent={onFocusAgent}
+                onCancelRun={onCancelRun}
+                onAnswerRun={onAnswerRun}
+                onOpenFile={onOpenFile}
               />
             ))}
           </div>
@@ -469,6 +660,9 @@ const MessageBubble = memo(function MessageBubble({
   reviewing,
   enabledAgentIds,
   onFocusAgent,
+  onCancelRun,
+  onAnswerRun,
+  onOpenFile,
 }: {
   m: Msg;
   onOpenProcesses: (divisions?: Division[]) => void;
@@ -476,17 +670,66 @@ const MessageBubble = memo(function MessageBubble({
   reviewing?: boolean;
   enabledAgentIds?: Set<string>;
   onFocusAgent?: (slug: string) => void;
+  onCancelRun?: (executionId: string) => void;
+  onAnswerRun?: (executionId: string, answer: string) => Promise<void>;
+  onOpenFile?: (relPath: string) => void;
 }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!m.pending) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [m.pending, m.id]);
+
   if (m.role === "user") {
+    const imgAttachments = (m.attachments ?? []).filter((a) => a.is_image && a.context_file_id);
     return (
       <div className="flex justify-end">
         <div className="max-w-[88%] rounded-xl border border-zinc-200 bg-zinc-900 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900">
+          {imgAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {imgAttachments.map((att) => (
+                <a
+                  key={att.context_file_id}
+                  href={apiPath(`/workspace/context/${att.context_file_id}/content`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block overflow-hidden rounded-lg border border-white/20 dark:border-zinc-300"
+                >
+                  <img
+                    src={apiPath(`/workspace/context/${att.context_file_id}/content`)}
+                    alt={att.filename}
+                    className="max-h-36 max-w-[220px] object-cover"
+                  />
+                </a>
+              ))}
+            </div>
+          )}
           <div className="whitespace-pre-wrap">{m.content}</div>
           <div className="mt-1 text-right font-mono text-[9.5px] opacity-60">{m.ts}</div>
         </div>
       </div>
     );
   }
+
+  // Promote single-worker or final leader-review Markdown output directly into the chat flow
+  // so talking to Orchestrator feels fluid and conversational instead of trapped in nested boxes.
+  const primaryDivision =
+    m.divisions && m.divisions.length === 1 && m.divisions[0].execution_id
+      ? m.divisions[0]
+      : m.divisions?.find((d) => d.task_id === "leader-review" && d.execution_id && (d.output || d.live_output)) ?? null;
+  const promotedText = primaryDivision
+    ? primaryDivision.output || (primaryDivision.status === "running" ? primaryDivision.live_output : null)
+    : null;
+  const hidePrimaryInPanel = Boolean(
+    primaryDivision && m.divisions?.length === 1 && promotedText,
+  );
 
   return (
     <div className="min-w-0 py-2 [overflow-wrap:anywhere]">
@@ -495,8 +738,8 @@ const MessageBubble = memo(function MessageBubble({
           <span className="text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">
             {m.mode==="plan" ? "Plan · No changes" : m.divisions?.length && m.provider_id ? "Team lead" : "Orchestrator"}
           </span>
-          {m.pending && <span className="inline-flex items-center gap-1.5 text-[11px] text-indigo-600 dark:text-indigo-300">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> Working
+          {m.pending && <span className="inline-flex items-center gap-1.5 text-[11px] tabular-nums text-indigo-600 dark:text-indigo-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> Working{elapsedSec > 0 ? ` · ${elapsedSec}s` : ""}
           </span>}
           {m.provider_id && (
             <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
@@ -507,11 +750,19 @@ const MessageBubble = memo(function MessageBubble({
               {m.reported_tokens ? " · " + m.reported_tokens.toLocaleString() + " CLI tokens" : ""}
             </span>
           )}
+          {m.resumed && (
+            <span
+              title="Resumed native CLI session with full prior context"
+              className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300"
+            >
+              Session resumed
+            </span>
+          )}
           {m.model === "local-reply" && <span className="text-[10px] text-zinc-500">Local reply</span>}
           {m.model === "direct-mention" && <span className="text-[10px] text-zinc-500">Direct assignment</span>}
           {m.auto_decision && (
             <span className="text-[11px] font-medium text-violet-700 dark:text-violet-300">
-              Auto · {m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
+              Auto · {m.auto_decision.strategy === "ask" ? "Direct read" : m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
             </span>
           )}
           {!m.auto_decision && m.model === "local-dispatch" && <span className="text-[10px] text-zinc-500">Workspace routing</span>}
@@ -526,14 +777,37 @@ const MessageBubble = memo(function MessageBubble({
       </div>
 
       <div role={m.pending ? "status" : undefined} className="mt-2 text-[14px] leading-6 text-zinc-800 dark:text-zinc-200">
-        {m.pending ? <span className="whitespace-pre-wrap">{m.content}</span> : <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-zinc-500/10 [&_code]:px-1 [&_code]:text-[0.92em] [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-zinc-100 [&_pre_code]:bg-transparent [&_blockquote]:border-l-2 [&_blockquote]:border-violet-400 [&_blockquote]:pl-3 [&_td]:border [&_td]:border-zinc-500/25 [&_td]:p-2 [&_th]:border [&_th]:border-zinc-500/25 [&_th]:p-2">
-          <Markdown remarkPlugins={[remarkGfm]} components={{
-            a:({href,children})=>href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-violet-700 underline dark:text-violet-300">{children}</a> : <span>{children}</span>,
-            img:({alt})=><span>{alt}</span>,
-            table:({children})=><div className="overflow-auto"><table>{children}</table></div>,
-          }}>{m.content}</Markdown>
-        </div>}
+        {m.pending ? (
+          <span className="whitespace-pre-wrap">{m.content}</span>
+        ) : (
+          <MarkdownBody text={m.content} onOpenFile={onOpenFile} />
+        )}
       </div>
+      {promotedText && primaryDivision && (
+        <div className="mt-3 border-l-2 border-violet-500/40 pl-3.5 text-[14px] leading-6 text-zinc-800 dark:text-zinc-200">
+          <div className="mb-1 flex items-center gap-2 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            <span>{WORKER_NAMES[primaryDivision.active_agent ?? primaryDivision.short.toLowerCase()] ?? primaryDivision.agent}</span>
+            {primaryDivision.model && primaryDivision.model !== "CLI default" && <span>· {primaryDivision.model}</span>}
+            {primaryDivision.status === "running" && (
+              <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> Streaming
+              </span>
+            )}
+          </div>
+          <MarkdownBody text={promotedText} onOpenFile={onOpenFile} />
+        </div>
+      )}
+      {onAnswerRun && (m.divisions ?? []).map((d) =>
+        d.execution_id && d.pending_question ? (
+          <QuestionPromptCard
+            key={`q-${d.execution_id}`}
+            question={d.pending_question.question}
+            options={d.pending_question.options}
+            summary={d.pending_question.summary}
+            onSubmit={(answer) => onAnswerRun(d.execution_id!, answer)}
+          />
+        ) : null,
+      )}
       {m.auto_decision && (
         <details className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
           <summary className="cursor-pointer">Why this route?</summary>
@@ -562,6 +836,10 @@ const MessageBubble = memo(function MessageBubble({
             divs={m.divisions}
             enabledAgentIds={enabledAgentIds}
             onFocusAgent={onFocusAgent}
+            onCancelRun={onCancelRun}
+            onOpenFile={onOpenFile}
+            defaultOpen={!hidePrimaryInPanel}
+            hidePrimaryOutput={hidePrimaryInPanel}
           />
           </>
         )}

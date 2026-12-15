@@ -23,6 +23,7 @@ from ..providers.cli_llm import ProviderLimitError
 from ..providers import accounts
 from . import switching
 from .capacity import observe_worker_capacity, record_limit
+from .native_sessions import clear_native_session, get_native_session, save_native_session
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,12 @@ _rr_index: Dict[int, int] = {}
 # In-memory cache for provider health statuses (A-MED-01)
 _provider_health_cache: Dict[str, ProviderHealthStatus] = {}
 _response_times: Dict[str, float] = {}
+# Measured Windows median cold-start priors (ms) before live samples arrive.
+_DEFAULT_LATENCY_MS: Dict[str, float] = {
+    "claude-cli": 3200.0,
+    "codex-cli": 6800.0,
+    "gemini-cli": 10200.0,
+}
 
 
 @dataclass
@@ -116,7 +123,10 @@ class ProviderRouter:
             ordered_available = sorted(available, key=lambda c: (is_warn(c), c.cost_per_1k_tokens, c.priority))
         elif strategy in ("fastest", "fast"):
             latencies = {
-                c.provider_id: _response_times.get(c.provider_id, float(c.priority * 300))
+                c.provider_id: _response_times.get(
+                    c.provider_id,
+                    _DEFAULT_LATENCY_MS.get(c.provider_id, float(c.priority * 300)),
+                )
                 for c in available
             }
             ordered_available = sorted(available, key=lambda c: (is_warn(c), latencies.get(c.provider_id, 9999), c.priority))
@@ -160,6 +170,11 @@ class ProviderRouter:
         effort: Optional[str] = None,
         on_answer_delta: Callable[[str], None] | None = None,
         on_activity: Callable[[str], None] | None = None,
+        tier: Optional[str] = None,
+        image_paths: Optional[List[str]] = None,
+        persist_session: bool = False,
+        session_mode: str = "ask",
+        resume_prompt: Optional[str] = None,
     ) -> Tuple[CompletionResult, RoutingDecision]:
         ordered = self.order_configs(
             configs,
@@ -225,6 +240,39 @@ class ProviderRouter:
                     started = time.monotonic()
                     if on_activity:
                         on_activity(f"Contacting {cfg.display_name}")
+                    active_profile = (choice or {}).get("profile") or accounts.profile_for(slug)
+                    native_resume_id = (
+                        await get_native_session(
+                            db,
+                            session_id=session_id,
+                            provider_slug=slug,
+                            profile=active_profile,
+                            workspace_path=read_workspace,
+                            mode_kind=session_mode,
+                        )
+                        if persist_session and cfg.extra.get("cli_subscription") and read_workspace
+                        else None
+                    )
+                    req_meta: Dict[str, Any] = {
+                        "quick": quick,
+                        "tier": tier,
+                        "local_tools": local_tools,
+                        "read_workspace": read_workspace,
+                        "effort": (
+                            effort if preferred_provider_id in (None, cfg.provider_id)
+                            and cfg.extra.get("cli_subscription") else None
+                        ),
+                        "on_activity": on_activity,
+                        "on_answer_delta": on_answer_delta if quick else None,
+                    }
+                    if image_paths:
+                        req_meta["image_paths"] = list(image_paths)
+                    if persist_session and cfg.extra.get("cli_subscription") and read_workspace:
+                        req_meta["persist_session"] = True
+                        if native_resume_id:
+                            req_meta["resume_session_id"] = native_resume_id
+                            if resume_prompt:
+                                req_meta["resume_prompt"] = resume_prompt
                     completion = impl.complete(
                         cfg,
                         CompletionRequest(
@@ -236,16 +284,33 @@ class ProviderRouter:
                             ) or cfg.default_model,
                             temperature=temperature,
                             max_tokens=max_tokens,
-                            metadata={"quick": quick, "local_tools": local_tools,
-                                      "read_workspace": read_workspace, "effort": (
-                                effort if preferred_provider_id in (None, cfg.provider_id)
-                                and cfg.extra.get("cli_subscription") else None
-                            ), "on_activity": on_activity, "on_answer_delta": on_answer_delta if quick else None},
+                            metadata=req_meta,
                         ),
                     )
                     quick_timeout = (90 if len(ordered) == 1 else 48) if read_workspace else (28 if len(ordered) == 1 else 17)
                     with accounts.for_request(slug, choice):
                         result = await asyncio.wait_for(completion, timeout=quick_timeout) if quick else await completion
+                    if persist_session and cfg.extra.get("cli_subscription") and read_workspace and db is not None:
+                        new_native_id = (result.raw or {}).get("native_session_id")
+                        if new_native_id:
+                            await save_native_session(
+                                db,
+                                session_id=session_id,
+                                provider_slug=slug,
+                                profile=active_profile,
+                                workspace_path=read_workspace,
+                                mode_kind=session_mode,
+                                native_session_id=new_native_id,
+                            )
+                        elif (result.raw or {}).get("resume_fell_back"):
+                            await clear_native_session(
+                                db,
+                                session_id=session_id,
+                                provider_slug=slug,
+                                profile=active_profile,
+                                workspace_path=read_workspace,
+                                mode_kind=session_mode,
+                            )
                     elapsed = (time.monotonic() - started) * 1000
                     old_time = _response_times.get(cfg.provider_id, elapsed)
                     _response_times[cfg.provider_id] = old_time * 0.7 + elapsed * 0.3

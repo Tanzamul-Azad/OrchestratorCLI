@@ -204,8 +204,21 @@ async def run_cli(
     return proc.returncode, *(_strip_ansi(data.decode("utf-8", errors="replace")).strip() for data in (stdout, stderr))
 
 
+_CODEX_SANDBOX_CACHE: Dict[tuple[str, str, bool], float] = {}
+_CODEX_SANDBOX_TTL_S = 300.0
+
+
 async def check_codex_windows_workspace(exe: str, cwd: str, *, read_only: bool) -> None:
     """Check a local command under the same sandbox before spending worker quota."""
+    cache_key: Optional[tuple[str, str, bool]] = None
+    try:
+        if Path(cwd).is_dir():
+            cache_key = (exe, str(Path(cwd).resolve()), read_only)
+            verified_at = _CODEX_SANDBOX_CACHE.get(cache_key)
+            if verified_at and (time.monotonic() - verified_at) < _CODEX_SANDBOX_TTL_S:
+                return
+    except OSError:
+        cache_key = None
     mode = "read-only" if read_only else "workspace-write"
     shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
     command = [exe, "sandbox", "-c", f'sandbox_mode="{mode}"', "--",
@@ -221,6 +234,8 @@ async def check_codex_windows_workspace(exe: str, cwd: str, *, read_only: bool) 
             "Codex could not open this project in its Windows sandbox. Try a project folder owned by "
             "your Windows user or repair Codex setup. This worker did not send a model request."
         )
+    if cache_key is not None:
+        _CODEX_SANDBOX_CACHE[cache_key] = time.monotonic()
 
 
 def _simple_local_read(cmd: str) -> bool:
@@ -320,8 +335,35 @@ def _activity_from_cli(binary: str, line: bytes) -> str | None:
         message = event.get("message")
         parts = message.get("content") if isinstance(message, dict) else None
         if isinstance(parts, list):
-            if any(isinstance(part, dict) and part.get("type") == "tool_use" for part in parts):
-                return "Agent requested a tool"
+            tool_labels = {
+                "Read": "Reading a project file",
+                "Glob": "Listing project files",
+                "LS": "Listing project files",
+                "Grep": "Searching project files",
+                "Edit": "Editing a project file",
+                "MultiEdit": "Editing project files",
+                "Write": "Writing a project file",
+                "Bash": "Running a workspace command",
+                "WebSearch": "Searching the web",
+                "WebFetch": "Fetching a web page",
+            }
+            for part in parts:
+                if isinstance(part, dict) and part.get("type") == "tool_use":
+                    tool_name = str(part.get("name") or "")
+                    base_label = tool_labels.get(tool_name, "Agent requested a tool")
+                    inp = part.get("input") if isinstance(part.get("input"), dict) else {}
+                    raw_path = inp.get("file_path") or inp.get("path") or ""
+                    if tool_name in ("Read", "Edit", "MultiEdit", "Write") and isinstance(raw_path, str) and raw_path.strip():
+                        leaf = Path(raw_path.replace("\\", "/")).name
+                        if (
+                            leaf
+                            and "." in leaf
+                            and len(leaf) <= 48
+                            and not re.search(r"(?i)secret|env|key|token|cred|pass|pem", raw_path)
+                        ):
+                            verb = {"Read": "Reading", "Write": "Writing"}.get(tool_name, "Editing")
+                            return f"{verb} {leaf}"
+                    return base_label
             if any(isinstance(part, dict) and part.get("type") == "tool_result" for part in parts):
                 return "Tool result received"
         if kind == "result" and event.get("subtype") == "success" and not event.get("is_error"):
@@ -337,7 +379,33 @@ def _activity_from_cli(binary: str, line: bytes) -> str | None:
             if step_type == "agent_response" and state in ("ACTIVE", "DONE"):
                 return "Agent is responding" if state == "ACTIVE" else "Agent posted an update"
             if step_type in ("run_command", "tool_use", "tool_call", "tool") and state in ("ACTIVE", "DONE"):
-                return "Running a workspace tool" if state == "ACTIVE" else "Workspace tool returned"
+                if state == "DONE":
+                    return "Workspace tool returned"
+                tname = str(step.get("tool_name") or (step.get("tool_info") or {}).get("name") or "").lower()
+                params = (step.get("tool_info") or {}).get("parameters")
+                params = params if isinstance(params, dict) else {}
+                raw_path = (
+                    params.get("Path") or params.get("path") or params.get("TargetFile")
+                    or params.get("file_path") or params.get("AbsolutePath") or ""
+                )
+                leaf = Path(raw_path.replace("\\", "/")).name if isinstance(raw_path, str) and raw_path.strip() else ""
+                safe_leaf = (
+                    leaf
+                    if leaf and "." in leaf and len(leaf) <= 48
+                    and not re.search(r"(?i)secret|env|key|token|cred|pass|pem", raw_path)
+                    else ""
+                )
+                if tname in ("read_file", "view_file", "view_file_outline", "view_code_item"):
+                    return f"Reading {safe_leaf}" if safe_leaf else "Reading a project file"
+                if tname in ("write_file", "write_to_file"):
+                    return f"Writing {safe_leaf}" if safe_leaf else "Writing a project file"
+                if tname in ("edit_file", "replace_file_content", "multi_replace_file_content"):
+                    return f"Editing {safe_leaf}" if safe_leaf else "Editing a project file"
+                if tname in ("grep_search", "find_by_name", "list_dir"):
+                    return "Searching project files"
+                if tname in ("run_command", "bash", "shell"):
+                    return "Running a workspace command"
+                return "Running a workspace tool"
         result = event.get("result")
         if event.get("event") == "result" and isinstance(result, dict) and result.get("status") == "SUCCESS" and result.get("response"):
             return "Agent response received"
@@ -357,9 +425,61 @@ def _answer_delta(binary: str, line: bytes) -> str:
             step = event["step_update"]
             if step["step_type"] == "agent_response" and isinstance(step.get("text_delta"), str):
                 return step["text_delta"]
+        if binary == "codex" and event.get("type") == "item.completed":
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+                return text if isinstance(text, str) else ""
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
     return ""
+
+
+def _extract_native_session_id(binary: str, stdout: str) -> Optional[str]:
+    """Extract the CLI's native session/thread/conversation identifier for --resume continuity."""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if binary == "claude":
+            sid = event.get("session_id")
+            if isinstance(sid, str) and sid.strip():
+                return sid.strip()
+        elif binary == "codex":
+            if event.get("type") == "thread.started":
+                tid = event.get("thread_id")
+                if isinstance(tid, str) and tid.strip():
+                    return tid.strip()
+        elif binary == "agy":
+            for candidate in (
+                event.get("conversation_id"),
+                event.get("session_id"),
+                (event.get("result") or {}).get("conversation_id") if isinstance(event.get("result"), dict) else None,
+                (event.get("result") or {}).get("session_id") if isinstance(event.get("result"), dict) else None,
+            ):
+                if isinstance(candidate, str) and candidate.strip():
+                    return candidate.strip()
+    return None
+
+
+_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
+
+
+def _valid_image_paths(image_paths: Sequence[str] | None) -> List[str]:
+    out: List[str] = []
+    for raw in image_paths or ():
+        try:
+            p = Path(raw).resolve()
+            if p.is_file() and p.suffix.lower() in _IMAGE_EXTS:
+                s = str(p)
+                if s not in out:
+                    out.append(s)
+        except OSError:
+            continue
+    return out[:6]
 
 
 def _agy_stream_response(events: list[dict]) -> str:
@@ -382,6 +502,8 @@ def _agy_stream_response(events: list[dict]) -> str:
         delta = step.get("text_delta")
         if isinstance(delta, str):
             parts.append(delta)
+        elif not parts and isinstance(step.get("text"), str):
+            parts.append(step["text"])
         done = step.get("state") == "DONE"
     return "".join(parts) if done else ""
 
@@ -557,36 +679,83 @@ class CLISubscriptionProvider(LLMProvider):
             and any(candidate.lower().startswith(prefix) for prefix in self._model_prefixes)
         ):
             return candidate
-        if not candidate and request.metadata.get("quick"):
-            if self.binary == "agy":
-                for fast_model in ("gemini-4-hydrogen-low", "flash-lite", "flash"):
+        if not candidate:
+            quick = bool(request.metadata.get("quick"))
+            tier = request.metadata.get("tier")
+            read_workspace = bool(request.metadata.get("read_workspace"))
+            if self.binary == "claude" and (quick or tier == "plan"):
+                probed = getattr(self, "_auth_cache", None) is not None
+                if quick and not read_workspace and probed:
+                    if fast := next((slug for slug in self.default_models if "haiku" in slug), None):
+                        return fast
+                if probed:
+                    if smart := next((slug for slug in self.default_models if "sonnet" in slug), None):
+                        return smart
+                return "sonnet"
+            if self.binary == "agy" and (quick or tier == "plan"):
+                candidates = (
+                    ("claude-sonnet-5-5-medium", "gemini-4-hydrogen-low", "flash-lite", "flash")
+                    if (read_workspace or tier == "plan")
+                    else ("gemini-4-hydrogen-low", "flash-lite", "flash")
+                )
+                for fast_model in candidates:
                     if model := next((slug for slug in self.default_models if fast_model in slug), None):
                         return model
-            if self.binary == "claude":
-                return next((slug for slug in self.default_models if "haiku" in slug), None)
         return None
 
     def _build_argv(
-        self, exe: str, model: Optional[str], *, worker: bool = False, effort: Optional[str] = None, read_only: bool = False
+        self,
+        exe: str,
+        model: Optional[str],
+        *,
+        worker: bool = False,
+        effort: Optional[str] = None,
+        read_only: bool = False,
+        persist_session: bool = False,
+        resume_session_id: Optional[str] = None,
+        image_paths: Sequence[str] = (),
     ) -> List[str]:
+        valid_images = _valid_image_paths(image_paths)
         if self.binary == "claude":
             argv = [
-                exe, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+                exe, "-p", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "acceptEdits" if worker and not read_only else "plan",
             ]
+            if not persist_session and not resume_session_id:
+                argv.append("--no-session-persistence")
+            if resume_session_id:
+                argv.extend(["--resume", resume_session_id])
             if not worker:
-                argv.extend(["--tools", "", "--strict-mcp-config"])
+                argv.extend(["--tools", "Read" if valid_images else "", "--strict-mcp-config"])
+            for img_dir in dict.fromkeys(str(Path(p).parent) for p in valid_images):
+                argv.extend(["--add-dir", img_dir])
         elif self.binary == "agy":
             argv = [
                 exe, "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
                 "--settings", '{"useG1Credits":false,"modelProvider":""}',
                 "--mode", "accept-edits" if worker and not read_only else "plan",
             ]
+            if resume_session_id:
+                argv.extend(["--resume", resume_session_id])
+            for img_dir in dict.fromkeys(str(Path(p).parent) for p in valid_images):
+                argv.extend(["--add-dir", img_dir])
         else:
-            argv = [
-                exe, "-a", "never", "-c", 'model_provider="openai"', "exec", "--json", "--ephemeral", "--skip-git-repo-check",
-                "-s", "workspace-write" if worker and not read_only else "read-only",
-            ]
+            sandbox_mode = "workspace-write" if worker and not read_only else "read-only"
+            if resume_session_id:
+                argv = [
+                    exe, "-a", "never", "-c", 'model_provider="openai"',
+                    "-c", f'sandbox_mode="{sandbox_mode}"',
+                    "exec", "resume", "--json", "--skip-git-repo-check",
+                ]
+            else:
+                argv = [
+                    exe, "-a", "never", "-c", 'model_provider="openai"', "exec", "--json",
+                    "--skip-git-repo-check", "-s", sandbox_mode,
+                ]
+                if not persist_session:
+                    argv.append("--ephemeral")
+            for img in valid_images:
+                argv.extend(["-i", img])
         if model:
             argv.extend(["--model", model])
         if effort:
@@ -598,6 +767,8 @@ class CLISubscriptionProvider(LLMProvider):
             else:
                 argv.extend(["--effort", effort])
         if self.binary == "codex":
+            if resume_session_id:
+                argv.append(resume_session_id)
             argv.append("-")
         return argv
 
@@ -618,7 +789,7 @@ class CLISubscriptionProvider(LLMProvider):
     async def _probe_account(self, exe: str, force: bool) -> ProviderHealth:
         cached = getattr(self, "_auth_cache", None)
         now = time.monotonic()
-        if not force and cached and cached[0] == (exe, accounts.profile_for(self.binary)) and now - cached[1] < (60 if cached[2].status == ProviderHealthStatus.HEALTHY else 8):
+        if not force and cached and cached[0] == (exe, accounts.profile_for(self.binary)) and now - cached[1] < (180 if cached[2].status == ProviderHealthStatus.HEALTHY else 8):
             return cached[2]
 
         args = {
@@ -637,6 +808,11 @@ class CLISubscriptionProvider(LLMProvider):
                     "claude.ai", "oauth", "subscription",
                 }
                 if signed_in:
+                    ident = accounts.identity(auth.get("email"))
+                    if ident:
+                        prof_key = ("claude", accounts.profile_for("claude"))
+                        accounts.identities[prof_key] = ident
+                        accounts._verified_at[prof_key] = time.monotonic()
                     try:
                         version_rc, version, version_err = await run_cli([exe, "--version"], self.binary, timeout=4)
                         if version_rc == 0:
@@ -726,9 +902,11 @@ class CLISubscriptionProvider(LLMProvider):
         async with accounts.switch_lock:
             profile = accounts.profile_for(slug)
             accounts.busy[slug] = accounts.busy.get(slug, 0) + 1
-        identity_task = asyncio.create_task(accounts.verify(slug, profile))
+        choice = accounts.request_choice(slug)
+        identity_task = asyncio.create_task(
+            accounts.verify(slug, profile) if choice else accounts.verify_cached(slug, profile)
+        )
         try:
-            choice = accounts.request_choice(slug)
             if choice and await identity_task != choice["account"]:
                 raise RuntimeError("The approved login changed. Check your account before continuing.")
             with accounts.for_request(slug, choice or {"profile": profile}):
@@ -757,6 +935,10 @@ class CLISubscriptionProvider(LLMProvider):
         on_activity: Callable[[str], None] | None = None,
         on_answer_delta: Callable[[str], None] | None = None,
         local_tools: bool = False,
+        image_paths: Sequence[str] | None = None,
+        persist_session: bool = False,
+        resume_session_id: Optional[str] = None,
+        resume_prompt: Optional[str] = None,
     ) -> CompletionResult:
         exe = self.resolve_binary()
         if not exe:
@@ -771,9 +953,39 @@ class CLISubscriptionProvider(LLMProvider):
                 if on_activity:
                     on_activity("Checking Codex access to the project folder")
                 await check_codex_windows_workspace(exe, cwd, read_only=read_only)
-        cli_input = prompt
-        if self.binary == "agy":
-            cli_input = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+        valid_images = _valid_image_paths(image_paths)
+
+        def _with_image_footer(base_text: str) -> str:
+            if not valid_images or self.binary == "codex":
+                return base_text
+            listed = "\n".join(f"- {p}" for p in valid_images)
+            return (
+                base_text
+                + "\n\n### ATTACHED IMAGES\n"
+                + "The user attached local image(s). Inspect them directly with your Read/image tool before answering:\n"
+                + listed
+            )
+
+        def _prepare_argv_and_input(active_resume: Optional[str]) -> tuple[List[str], str, str]:
+            active_prompt = _with_image_footer(resume_prompt if (active_resume and resume_prompt) else prompt)
+            cli_in = active_prompt
+            if self.binary == "agy":
+                cli_in = json.dumps({"event": "user", "message": {"content": active_prompt}}, ensure_ascii=False) + "\n"
+            args = self._build_argv(
+                exe, model, worker=worker, effort=effort, read_only=read_only,
+                persist_session=persist_session, resume_session_id=active_resume,
+                image_paths=valid_images,
+            )
+            if self.binary == "claude" and worker and local_tools and read_only:
+                args.extend(["--tools", "Read,Glob,Grep", "--strict-mcp-config"])
+            if self.binary == "codex" and local_tools:
+                # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
+                args[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
+                             "-c", 'web_search="disabled"']
+            if on_answer_delta and self.binary == "claude":
+                args.append("--include-partial-messages")
+            return args, cli_in, active_prompt
 
         def on_stdout(line: bytes) -> None:
             if on_answer_delta and (delta := _answer_delta(self.binary, line)):
@@ -783,29 +995,34 @@ class CLISubscriptionProvider(LLMProvider):
                 on_activity(activity)
 
         if on_activity:
-            on_activity("Starting the provider CLI")
-        argv = self._build_argv(exe, model, worker=worker, effort=effort, read_only=read_only)
-        if self.binary == "claude" and worker and local_tools and read_only:
-            argv.extend(["--tools", "Read,Glob,Grep", "--strict-mcp-config"])
-        if self.binary == "codex" and local_tools:
-            # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
-            argv[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
-                         "-c", 'web_search="disabled"']
-        if on_answer_delta and self.binary == "claude":
-            argv.append("--include-partial-messages")
-        try:
-            rc, stdout, stderr = await run_cli(
-                argv, self.binary, prompt=cli_input, cwd=cwd,
-                timeout=900 if worker else self.timeout_seconds,
-                on_stdout=on_stdout if on_activity or on_answer_delta else None,
-            )
-        except asyncio.TimeoutError:
-            raise RuntimeError(f"{self.display_name} timed out.") from None
+            on_activity("Resuming native session" if resume_session_id else "Starting the provider CLI")
 
-        if rc != 0 or self.binary == "claude":
-            limit = _limit_error(self.binary, stdout, stderr, failed_exit=rc != 0)
-            if limit:
-                raise limit
+        active_resume = resume_session_id
+        resume_fell_back = False
+        while True:
+            argv, cli_input, used_prompt = _prepare_argv_and_input(active_resume)
+            try:
+                rc, stdout, stderr = await run_cli(
+                    argv, self.binary, prompt=cli_input, cwd=cwd,
+                    timeout=900 if worker else self.timeout_seconds,
+                    on_stdout=on_stdout if on_activity or on_answer_delta else None,
+                )
+            except asyncio.TimeoutError:
+                raise RuntimeError(f"{self.display_name} timed out.") from None
+
+            if rc != 0 or self.binary == "claude":
+                limit = _limit_error(self.binary, stdout, stderr, failed_exit=rc != 0)
+                if limit:
+                    raise limit
+            if rc != 0 and active_resume:
+                logger.info("Native session resume failed for %s; falling back to fresh session", self.binary)
+                active_resume = None
+                resume_fell_back = True
+                if on_activity:
+                    on_activity("Starting fresh provider session")
+                continue
+            break
+
         if rc != 0:
             raise RuntimeError(f"{self.display_name}: {_summarize_cli_error(self.binary, stdout, stderr, rc)}")
         try:
@@ -824,20 +1041,24 @@ class CLISubscriptionProvider(LLMProvider):
             # before publishing edits, and can then retry a discarded isolated copy.
             content = ""
 
+        native_sid = _extract_native_session_id(self.binary, stdout) or active_resume
         return CompletionResult(
             content=content.strip(),
             model=reported_model or model or "CLI default",
             provider_id=self.provider_id,
-            tokens_used=tokens or max(1, (len(prompt) + len(content)) // 4),
+            tokens_used=tokens or max(1, (len(used_prompt) + len(content)) // 4),
             cost_estimate=0.0,
             finish_reason="stop",
             raw={
                 "cli_binary": self.binary,
-                "actions": _codex_actions(stdout, cwd, prompt) if worker and cwd and self.binary == "codex" else None,
+                "actions": _codex_actions(stdout, cwd, used_prompt) if worker and cwd and self.binary == "codex" else None,
                 "effort": effort,
                 "reported_tokens": tokens or None,
                 "cli_usage": usage,
                 "auth_source": auth_source,
+                "native_session_id": native_sid,
+                "resumed": bool(active_resume),
+                "resume_fell_back": resume_fell_back,
                 "capacity_events": self._claude_capacity_events(stdout) if self.binary == "claude" else [],
             },
         )
@@ -851,14 +1072,27 @@ class CLISubscriptionProvider(LLMProvider):
 
     async def complete(self, config: ProviderConfig, request: CompletionRequest) -> CompletionResult:
         effort = request.metadata.get("effort")
-        if self.binary == "codex" and not effort and request.metadata.get("quick"):
+        is_fast_tier = bool(request.metadata.get("quick") or request.metadata.get("tier") == "plan")
+        if self.binary in ("codex", "claude") and not effort and is_fast_tier:
             effort = "low"
         workspace = request.metadata.get("read_workspace")
-        options = dict(
+        image_paths = request.metadata.get("image_paths") or ()
+        persist_session = bool(request.metadata.get("persist_session"))
+        resume_session_id = request.metadata.get("resume_session_id")
+        resume_prompt = request.metadata.get("resume_prompt")
+        options: Dict[str, object] = dict(
             effort=effort, local_tools=bool(workspace or request.metadata.get("local_tools")),
             on_activity=request.metadata.get("on_activity"),
             on_answer_delta=request.metadata.get("on_answer_delta"),
         )
+        if image_paths:
+            options["image_paths"] = image_paths
+        if persist_session:
+            options["persist_session"] = True
+        if resume_session_id:
+            options["resume_session_id"] = resume_session_id
+            if resume_prompt:
+                options["resume_prompt"] = resume_prompt
         prompt = _format_messages_for_cli(request)
         model = self._resolve_model_override(config, request)
         if workspace:
@@ -872,12 +1106,28 @@ class CLISubscriptionProvider(LLMProvider):
     async def run_task(
         self, prompt: str, workspace: str, model: Optional[str] = None, effort: Optional[str] = None,
         *, read_only: bool = False, on_activity: Callable[[str], None] | None = None, local_tools: bool = False,
+        on_answer_delta: Callable[[str], None] | None = None,
+        image_paths: Sequence[str] | None = None,
+        persist_session: bool = False,
+        resume_session_id: Optional[str] = None,
+        resume_prompt: Optional[str] = None,
     ) -> CompletionResult:
         if model and not self._resolve_model_override(ProviderConfig(self.provider_id, self.display_name), CompletionRequest(messages=[], model=model)):
             raise RuntimeError(f"Invalid model selection for {self.display_name}.")
+        extra: Dict[str, object] = {}
+        if on_answer_delta is not None:
+            extra["on_answer_delta"] = on_answer_delta
+        if image_paths:
+            extra["image_paths"] = image_paths
+        if persist_session:
+            extra["persist_session"] = True
+        if resume_session_id:
+            extra["resume_session_id"] = resume_session_id
+            if resume_prompt:
+                extra["resume_prompt"] = resume_prompt
         return await self._complete_prompt(
             prompt, model, workspace, worker=True, effort=effort, read_only=read_only, on_activity=on_activity,
-            local_tools=local_tools,
+            local_tools=local_tools, **extra,
         )
 
 

@@ -9,7 +9,7 @@ type Ticket = {
   session: number; kind: "chat" | "worker";
   options: {profile: string; label: string; account: string}[];
 };
-type Job = {id:number;hold?:{used?:number;next?:number;cap:number;proposed:number;repeat?:boolean};session_id: number; agent: string; project: string; task?: string; title: string; status: string; reason?: string};
+type Job = {id:number;execution_id?:string;hold?:{used?:number;next?:number;cap:number;proposed:number;repeat?:boolean};session_id: number; agent: string; project: string; task?: string; title: string; status: string; reason?: string};
 type Activity = {jobs: Job[]; approvals: Ticket[]};
 type Profile = {slug: string; label: string; active: number; remaining?: number; account?: string; profile: string};
 type Receipt = {slug: string; profile: string; tokens: number | null; calls: number; account: string};
@@ -55,6 +55,16 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
     } catch {toast.error("Could not update this pause. Refresh and try again.");}
     finally {await refresh();setSaving("");}
   }
+  async function stopJob(job: Job) {
+    if (!job.execution_id || saving) return;
+    setSaving("stop-" + job.execution_id);
+    try {
+      const r = await apiFetch("/orchestrator/runs/" + encodeURIComponent(job.execution_id) + "/cancel", { method: "POST" });
+      if (!r.ok) throw Error();
+      toast.info("Stopped background task.");
+    } catch { toast.error("Could not stop background task."); }
+    finally { await refresh(); setSaving(""); }
+  }
   const running = data.jobs.filter(j=>j.status==="running").length;
   if (!monitor && !data.approvals.length && !data.jobs.length) return null;
   return <div className="max-h-[38vh] shrink-0 overflow-y-auto border-b border-zinc-200 text-xs dark:border-white/10">
@@ -90,6 +100,11 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
         <span className="font-medium text-violet-700 dark:text-violet-300">{names[j.agent]}</span>
         <span className="min-w-0 grow truncate">{j.project} / {j.title} · {j.task || "Assignment"}</span>
         <span>{j.reason || j.status}</span>
+        {j.execution_id && <button type="button" disabled={!!saving || offline}
+          onClick={()=>void stopJob(j)}
+          className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300">
+          Stop
+        </button>}
       </div>)}
     </div>}
   </div>;

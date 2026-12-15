@@ -426,29 +426,49 @@ async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -
     if not exe:
         return result
 
-    if not fresh:
-        try:
-            version_rc, version, stderr = await run_cli([exe, "--version"], spec["binary"], timeout=12.0)
-            if version_rc == 0 and (version or stderr):
-                result["version"] = (version or stderr).splitlines()[0][:80]
-        except (OSError, asyncio.TimeoutError):
-            pass
-
     from backend.services.orchestrator.workflow import WORKERS
     from backend.services.providers.base import ProviderConfig, ProviderHealthStatus
 
+    async def _probe_version() -> Optional[str]:
+        if fresh:
+            return None
+        try:
+            version_rc, version, stderr = await run_cli([exe, "--version"], spec["binary"], timeout=8.0)
+            if version_rc == 0 and (version or stderr):
+                return (version or stderr).splitlines()[0][:80]
+        except (OSError, asyncio.TimeoutError):
+            pass
+        return None
+
     if cli_id in WORKERS:
         provider = WORKERS[cli_id]
-        health = await provider.health_check(
-            ProviderConfig(provider.provider_id, provider.display_name), force=fresh,
+        profile = result["profile"]
+
+        async def _check_health():
+            return await provider.health_check(
+                ProviderConfig(provider.provider_id, provider.display_name), force=fresh,
+            )
+
+        async def _check_identity():
+            # Claude's health_check already populates accounts.identities from `claude auth status`.
+            if cli_id == "claude" and not fresh:
+                return None
+            return await (accounts.verify(cli_id, profile) if fresh else accounts.verify_cached(cli_id, profile))
+
+        version_val, health, identity_val = await asyncio.gather(
+            _probe_version(),
+            _check_health(),
+            _check_identity(),
         )
+        result["version"] = version_val
         result["logged_in"] = health.status == ProviderHealthStatus.HEALTHY
         result["auth_method"] = "account" if result["logged_in"] else None
         if result["logged_in"]:
-            result["account"] = await accounts.verify(cli_id, result["profile"])
+            result["account"] = identity_val or await accounts.verify_cached(cli_id, profile)
         result["auth_detail"] = health.message or "Account check unavailable."
         return result
 
+    result["version"] = await _probe_version()
     if cli_id == "copilot":
         if (home / ".copilot").is_dir() or (home / ".config" / "gh" / "hosts.yml").is_file():
             result["logged_in"] = True

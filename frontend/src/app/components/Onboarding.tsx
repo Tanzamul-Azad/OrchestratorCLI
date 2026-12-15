@@ -25,6 +25,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useStore } from "./store";
 import { useTheme } from "./theme";
 import { OrchestratorLogo } from "./OrchestratorLogo";
+import { FolderPickerModal } from "./FolderPickerModal";
 import { apiFetch, isAbortError, readSseJsonStream, wsPath } from "../lib/api";
 import { parseApiError } from "../lib/apiErrors";
 
@@ -210,6 +211,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [authError, setAuthError] = useState("");
   const [included, setIncluded] = useState<string[]>([]);
+  const userTouchedSelection = useRef(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const [profiles, setProfiles] = useState<SavedProfile[]>([]);
   const [changingProfile, setChangingProfile] = useState(false);
   const selected = cliItems.filter((item) => item.logged_in && included.includes(item.id)).map((item) => item.id);
@@ -254,14 +257,14 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     } catch {}
   }, []);
 
-  // Load current backend active workspace as a smart default so beginners don't hunt for paths
+  // Pre-fill previously configured project workspace, but never pre-fill Orchestrator's own source repo.
   useEffect(() => {
     if (folderPath) return;
     let ignore = false;
     void apiFetch("/workspace/git")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.workspace_path && !ignore) {
+        if (data?.workspace_path && !data?.is_app_dir && !ignore) {
           setFolderPath(data.workspace_path);
           setFolderValid({
             checked: true,
@@ -288,6 +291,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         setCliItems(list);
         setProfiles(data.profiles ?? []);
         setInstallError("");
+        // Auto-select every CLI already signed in on this PC unless the user manually edited selection.
+        if (!userTouchedSelection.current) {
+          const loggedInIds = list.filter((item) => item.logged_in).map((item) => item.id);
+          if (loggedInIds.length > 0) {
+            setIncluded((prev) => Array.from(new Set([...prev, ...loggedInIds])));
+          }
+        }
       }
       return list;
     } catch {
@@ -352,14 +362,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       }
       return;
     }
-    const entered = window.prompt("Paste the full path to your project folder:", folderPath);
-    if (entered?.trim()) {
-      setFolderPath(entered.trim());
-      void validateFolder(entered.trim());
-    }
+    setBrowseOpen(true);
   };
 
   const toggleSelect = (id: string) => {
+    userTouchedSelection.current = true;
     setIncluded((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
@@ -610,12 +617,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     }
   };
 
-  useEffect(() => {
-    if (step !== 0 || accountSetupBusy) return;
-    const onFocus = () => void fetchCliAuthStatus(true);
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [step, accountSetupBusy, fetchCliAuthStatus]);
+  // Note: Active sign-in terminal already polls & refreshes on window focus (lines 525-534).
+  // Avoid triggering a heavy ?fresh=true probe on every unrelated window alt-tab.
 
   return (
     <div className="flex h-full w-full flex-col overflow-y-auto bg-[#f8f7fc] px-4 py-7 dark:bg-[#101119] sm:px-8">
@@ -846,7 +849,16 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 </span>
                               </div>
                               <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                                {item.logged_in ? (item.account || "Already signed in on this PC · email unavailable") : item.installed ? "Ready for browser sign-in" : item.id === "gemini" ? "Requires the Google installer" : "Installs the local helper, then opens sign-in"}
+                                {item.logged_in
+                                  ? item.account ||
+                                    (item.id === "codex"
+                                      ? "Signed in via ChatGPT subscription"
+                                      : "Signed in on this PC")
+                                  : item.installed
+                                  ? "Ready for browser sign-in"
+                                  : item.id === "gemini"
+                                  ? "Requires the Google installer"
+                                  : "Installs the local helper, then opens sign-in"}
                               </div>
                             </div>
                           </label>
@@ -1077,6 +1089,15 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           )}
         </div>
       </div>
+      <FolderPickerModal
+        open={browseOpen}
+        initialPath={folderPath}
+        onSelect={(picked) => {
+          setFolderPath(picked);
+          void validateFolder(picked);
+        }}
+        onClose={() => setBrowseOpen(false)}
+      />
     </div>
   );
 }

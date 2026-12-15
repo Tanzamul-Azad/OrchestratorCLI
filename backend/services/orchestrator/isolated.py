@@ -4,10 +4,13 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 SOURCE = re.compile(r"(?:[\w-]+/)*[\w-]+\.(?:css|js|jsx|ts|tsx|html|md|py|rs|go|java|cpp|c|vue|svelte)$", re.I)
 MAX_SIZE = 1024 * 1024
+# Serialize the final check and replacement with saves from the inline editor.
+publish_lock = threading.Lock()
 
 
 def _reserved(name):
@@ -74,6 +77,10 @@ class StagedEdit:
             dest.write_bytes(self.originals[name])
 
     def publish(self):
+        with publish_lock:
+            return self._publish_checked()
+
+    def _publish_checked(self):
         for name, before in self.originals.items():
             if before is None:
                 continue

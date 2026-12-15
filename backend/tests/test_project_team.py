@@ -107,13 +107,17 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
             if len(dirs)==2:
                 release.set()
             await asyncio.wait_for(release.wait(),3)
-            return CompletionResult('{"status":"done","summary":"written"}',"model","codex-cli",raw={})
+            target = next(directory.iterdir())
+            report = json.dumps({"status":"done","summary": f"Updated [{target.name}]({target.as_uri()})"})
+            return CompletionResult(report,"model","codex-cli",raw={})
         with (patch.object(WORKERS["codex"],"run_task",side_effect=worker),
               patch.object(WORKERS["gemini"],"run_task",side_effect=worker)):
             self.assertTrue(await run_next(self.db,active))
             self.assertTrue(await run_next(self.db,active))
             await asyncio.gather(*active)
-        self.assertEqual([r["status"] for r in await session_runs(self.db,1)],["done","done"])
+        runs = await session_runs(self.db, 1)
+        self.assertEqual([r["status"] for r in runs],["done","done"])
+        self.assertEqual({r["output"] for r in runs}, {"Updated `a.js`", "Updated `b.js`"})
         self.assertTrue(all((self.root/name).read_text()=="after" for name in ["a.js","b.js"]))
         self.assertEqual(len(set(dirs)),2)
         self.assertFalse(any(d.exists() for d in dirs))
@@ -342,13 +346,22 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
                 plan = await engine.run(self.db, 1, ctx, preferred_provider_key="codex-cli")
                 self.assertEqual(plan.to_metadata_dict()["auto_decision"]["strategy"], strategy)
                 self.assertEqual(len(plan.divisions), count)
+            complete.assert_not_called()
+            from backend.services.orchestrator.router import RoutingDecision
+            complete.return_value = (
+                CompletionResult("Portfolio summary", "claude-sonnet-5-5", "claude-cli", tokens_used=95),
+                RoutingDecision("claude-cli", "claude-sonnet-5-5", "primary provider"),
+            )
             ctx.user_message = "Portfolio er current obostha check kore bolo?"
             plan = await engine.run(self.db, 1, ctx)
-            self.assertEqual(plan.model, "local-dispatch")
-            self.assertEqual(len(plan.divisions), 1)
-            self.assertTrue(plan.divisions[0].read_only)
-            self.assertIn("cite their relative paths", plan.divisions[0].task)
-            complete.assert_not_called()
+            self.assertEqual(plan.content, "Portfolio summary")
+            self.assertEqual(plan.divisions, [])
+            self.assertEqual(plan.metadata["mode"], "ask")
+            self.assertEqual(plan.metadata["auto_decision"]["strategy"], "ask")
+            complete.assert_awaited_once()
+            self.assertEqual(complete.await_args.kwargs["read_workspace"], str(self.root))
+            self.assertTrue(complete.await_args.kwargs["quick"])
+            self.assertTrue(complete.await_args.kwargs["local_tools"])
 
     async def test_single_read_no_planner_and_unchanged_team_contract(self):
         from backend.services.orchestrator.core import OrchestratorEngine
