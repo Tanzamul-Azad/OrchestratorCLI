@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 0.9.2-beta.16 · 17 December 2026
 
+- Parallel copies use git worktrees in git projects. Each parallel edit task works in its own worktree outside your project, starting from your current files, uncommitted changes included. A task can now own up to 10 files instead of one.
+- Only changes to a task's own files are merged back, three ways, so your edits made meanwhile are kept. If you changed the same lines, nothing is applied and the task stops and says why. Changes to other files are discarded and listed in the task's report.
+- Orchestrator never commits, creates branches, touches your stash or writes your git index. Worktrees are removed after every run, including failed and cancelled ones, and on the next start after a crash. Folders without git keep using single-file copies.
 - Before the final check of a team run, Orchestrator runs your project's tests once itself (pytest, or `npm test` when the project defines it) and gives the result to the reviewer. Before, the read-only reviewer could not run the suite, so a correct run could end as "blocked". It is skipped when you ask for no commands.
 - Faster team runs with Parallel copies on: test tasks for files that an earlier task creates can now run side by side too. In a two-feature test, the run took 127 s instead of 210 s.
 - Quick answers stay on the fastest model. Response times are now tracked per kind of call, so a slow planning call no longer sends the next quick question to a slower provider.
