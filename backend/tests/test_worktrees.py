@@ -383,6 +383,7 @@ class WorkflowWorktreeTests(WorktreeCase):
     async def test_parallel_divisions_run_in_worktrees(self):
         meta = await self.queue(self.repo / "src", [["app.js", "lib/a.js"], ["util.js", "lib/b.js"]])
         self.assertTrue(all(d["isolated"] for d in meta["divisions"]))
+        self.assertEqual({d["isolation"] for d in meta["divisions"]}, {"worktree"})
         before = self.state()
         folders, release = {}, asyncio.Event()
 
