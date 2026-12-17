@@ -3,7 +3,7 @@ Orchestrator management API routes.
 Handles task dispatching and orchestrator configuration.
 """
 
-from typing import Dict, Any, List, Optional, AsyncIterator
+from typing import Dict, Any, List, Literal, Optional, AsyncIterator
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from datetime import datetime, timezone
@@ -1112,6 +1112,50 @@ async def budget_decision(job_id: int, body: BudgetDecision, db=Depends(get_db),
     return {"resuming": body.resume}
 
 
+class HandoffDecision(BaseModel):
+    action: Literal["handoff", "wait", "stop"]
+    agent: Optional[Literal["claude", "codex", "gemini"]] = None
+
+
+@router.post("/handoff/{job_id}")
+async def handoff_decision(job_id: int, body: HandoffDecision, db=Depends(get_db),
+                           user_id: int = Depends(get_current_user_id)):
+    """Continue a task paused at a quota limit: hand it off, wait for the reset, or stop."""
+    async with db.execute(
+        """SELECT q.payload FROM task_queue q JOIN sessions s ON q.session_id=s.id
+           WHERE q.id=? AND s.user_id=? AND q.status='queued' AND q.division_id LIKE 'workflow:%'""",
+        (job_id, user_id),
+    ) as cur:
+        row = await cur.fetchone()
+    hold = (json.loads(row[0]) if row else {}).get("handoff_hold")
+    if not hold:
+        raise HTTPException(409, "This pause is no longer active.")
+    status = "queued"
+    if body.action == "handoff":
+        agent = body.agent or hold["to"]
+        if agent not in (hold.get("options") or [hold["to"]]):
+            raise HTTPException(422, "Choose one of the offered agents.")
+        changes = {"handoff_to": agent, "wait_for": None, "wait_until": None}
+    elif body.action == "wait":
+        if not hold.get("reset_at"):
+            raise HTTPException(409, "The reset time is unknown. Hand off or stop instead.")
+        changes = {"wait_for": hold["from"], "handoff_to": None, "wait_until": hold["reset_at"]}
+    else:
+        from backend.utils import utc_now
+        status = "failed"
+        changes = {"error": "Stopped at the quota limit.", "finished_at": utc_now().isoformat()}
+    changes.update(handoff_hold=None, wait_reason=None if body.action != "wait" else "Waiting for the quota reset.")
+    cursor = await db.execute(
+        """UPDATE task_queue SET status=?,payload=json_patch(payload,?)
+           WHERE id=? AND status='queued' AND json_extract(payload,'$.handoff_hold.from') IS NOT NULL""",
+        (status, json.dumps(changes), job_id),
+    )
+    await db.commit()
+    if cursor.rowcount != 1:
+        raise HTTPException(409, "This pause was already handled.")
+    return {"action": body.action}
+
+
 class AccountDecision(BaseModel):
     profile: str | None
 
@@ -1121,17 +1165,20 @@ async def task_activity(db=Depends(get_db), user_id: int = Depends(get_current_u
     async with db.execute(
         """SELECT q.id, q.division_id as execution_id, q.session_id, s.title, w.name as project, q.agent_slug as agent, q.status,
                   json_extract(q.payload,'$.budget_hold') AS hold,
+                  json_extract(q.payload,'$.handoff_hold') AS handoff,
                   json_extract(q.payload,'$.wait_reason') as reason,
                   json_extract(q.payload,'$.division.task_id') as task,
                   json_extract(q.payload,'$.started_at') as started_at
            FROM task_queue q JOIN sessions s ON q.session_id=s.id LEFT JOIN workspaces w ON s.workspace_id=w.id
            WHERE s.user_id=? AND q.status IN ('running','queued') AND q.division_id LIKE 'workflow:%'
-           ORDER BY (json_extract(q.payload,'$.budget_hold') IS NOT NULL) DESC, q.status DESC, q.id LIMIT 50""", (user_id,),
+           ORDER BY (json_extract(q.payload,'$.budget_hold') IS NOT NULL
+                     OR json_extract(q.payload,'$.handoff_hold') IS NOT NULL) DESC, q.status DESC, q.id LIMIT 50""", (user_id,),
     ) as cursor:
         jobs = [dict(row) for row in await cursor.fetchall()]
         for job in jobs:
-            if job["hold"]:
-                job["hold"] = json.loads(job["hold"])
+            for key in ("hold", "handoff"):
+                if job[key]:
+                    job[key] = json.loads(job[key])
     return {"jobs": jobs, "approvals": await switching.pending(db, user_id)}
 
 

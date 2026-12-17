@@ -9,7 +9,8 @@ type Ticket = {
   session: number; kind: "chat" | "worker";
   options: {profile: string; label: string; account: string}[];
 };
-type Job = {id:number;execution_id?:string;hold?:{used?:number;next?:number;cap:number;proposed:number;repeat?:boolean};session_id: number; agent: string; project: string; task?: string; title: string; status: string; reason?: string};
+type Handoff = {from:string; to:string; options:string[]; tokens:number; changed_files:number; reset_at:number|null};
+type Job = {id:number;execution_id?:string;hold?:{used?:number;next?:number;cap:number;proposed:number;repeat?:boolean};handoff?:Handoff;session_id: number; agent: string; project: string; task?: string; title: string; status: string; reason?: string};
 type Activity = {jobs: Job[]; approvals: Ticket[]};
 type Profile = {slug: string; label: string; active: number; remaining?: number; account?: string; profile: string};
 type Receipt = {slug: string; profile: string; tokens: number | null; calls: number; account: string};
@@ -55,6 +56,19 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
     } catch {toast.error("Could not update this pause. Refresh and try again.");}
     finally {await refresh();setSaving("");}
   }
+  async function decideHandoff(job:Job, action:"handoff"|"wait"|"stop", agent?:string){
+    if (saving) return;
+    setSaving("handoff-"+job.id);
+    try {
+      const r=await apiFetch("/orchestrator/handoff/"+job.id,{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,agent}),
+      });
+      const result=await r.json().catch(()=>({}));
+      if(!r.ok) throw Error(typeof result.detail==="string"?result.detail:"");
+      toast.success(action==="handoff"?"Handing off to "+(names[agent ?? ""] ?? "the next agent")+".":action==="wait"?"Waiting for the quota reset.":"Stopped this task.");
+    } catch (e) {toast.error(e instanceof Error && e.message ? e.message : "Could not update this pause. Refresh and try again.");}
+    finally {await refresh();setSaving("");}
+  }
   async function stopJob(job: Job) {
     if (!job.execution_id || saving) return;
     setSaving("stop-" + job.execution_id);
@@ -77,6 +91,25 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
           {j.hold.proposed>j.hold.cap?"Raise to "+j.hold.proposed.toLocaleString()+" for this run":"Resume this run"}
         </button>
         <button disabled={!!saving||offline} className="rounded-md border border-zinc-400 px-3 py-2" onClick={()=>void decideBudget(j,false)}>Stop pending work</button>
+      </div>
+    </section>)}
+    {data.jobs.map(j=>j.handoff && <section key={"handoff-"+j.id} aria-label="Quota handoff" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
+      <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {names[j.handoff.from]} reached its limit</h3>
+      <p className="mt-1 break-words">{j.project} / {j.title} · {j.task}</p>
+      <p className="mt-1 leading-5 text-zinc-600 dark:text-zinc-300">
+        Another agent needs about {j.handoff.tokens.toLocaleString()} tokens to catch up
+        {j.handoff.changed_files ? ", including "+j.handoff.changed_files+(j.handoff.changed_files===1?" changed file":" changed files") : ""}.
+        {j.handoff.reset_at ? " "+names[j.handoff.from]+" resets at "+new Date(j.handoff.reset_at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+"." : " The reset time is unknown."}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {j.handoff.options.map(agent=><button type="button" key={agent} disabled={!!saving||offline}
+          className="flex items-center gap-1 rounded-md bg-violet-700 px-3 py-2 font-medium text-white hover:bg-violet-600 disabled:opacity-60"
+          onClick={()=>void decideHandoff(j,"handoff",agent)}>Hand off to {names[agent]} <ArrowRight size={14}/></button>)}
+        {j.handoff.reset_at && <button type="button" disabled={!!saving||offline} className="rounded-md border border-zinc-400/60 px-3 py-2"
+          onClick={()=>void decideHandoff(j,"wait")}>Wait for {names[j.handoff.from]}</button>}
+        <button type="button" disabled={!!saving||offline} className="rounded-md border border-zinc-400/60 px-3 py-2"
+          onClick={()=>void decideHandoff(j,"stop")}>Stop task</button>
+        {saving==="handoff-"+j.id && <LoaderCircle className="animate-spin self-center" size={14}/>}
       </div>
     </section>)}
     {data.approvals.map(t=><section key={t.id} aria-label="Account approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">

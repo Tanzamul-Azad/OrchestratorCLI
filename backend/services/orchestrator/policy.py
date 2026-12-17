@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Role = Literal["planner", "requirements", "architecture", "design", "implementation",
                "debugging", "routine", "testing", "review"]
+Agent = Literal["codex", "gemini", "claude"]
 
 
 class Route(BaseModel):
@@ -26,6 +27,11 @@ class Policy(BaseModel):
     isolated: bool = False
     inline_small_files: bool = False
     share_new_sources: bool = False
+    # Who takes over a task when a provider's quota runs out, best first.
+    handoff: dict[Agent, list[Agent]] = Field(default_factory=dict)
+    # Ask before a handoff whose catch-up needs more tokens than this.
+    # 0 always asks; -1 never asks.
+    handoff_ask_above: int = Field(default=30000, ge=-1, le=10000000, strict=True)
 
 
 async def load_policy(db, user, project):

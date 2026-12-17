@@ -18,7 +18,7 @@ import aiosqlite
 from backend.utils import utc_now
 
 from ..providers import accounts
-from . import switching, isolated, economy
+from . import switching, isolated, economy, failover
 from .intent import local_tools_only
 from .native_sessions import (
     catch_up, clear_native_session, get_native_session, previous_worker_message_id, save_native_session,
@@ -156,6 +156,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
             "worker_efforts": context.task_state.get("worker_efforts", {}),
             "image_paths": list(context.task_state.get("image_paths") or []),
             "auto_failover": context.task_state.get("auto_failover", True),
+            "handoff": failover.settings_from(policy),
         }
         rows.append((session_id, key, slug, json.dumps(payload)))
     metadata["budget"] = policy.budget if policy else 0
@@ -199,7 +200,7 @@ async def session_runs(db, session_id, workspace=None, *, completed_only=False, 
         runs.append({
             "execution_id": row["division_id"],
             "agent": row["agent_slug"],
-            "status": "waiting" if row["status"] == "queued" and (payload.get("wait_until") or payload.get("budget_hold") or payload.get("approval") or payload.get("pending_question")) else row["status"],
+            "status": "waiting" if row["status"] == "queued" and (payload.get("wait_until") or payload.get("budget_hold") or payload.get("handoff_hold") or payload.get("approval") or payload.get("pending_question")) else row["status"],
             "message_id": payload["message_id"],
             "output": payload.get("output"),
             "live_output": _format_live_stream(_LIVE_OUTPUT.get(row["division_id"], "")) if row["status"] == "running" else None,
@@ -303,6 +304,15 @@ async def _assignment(job, parents, batch, capacities, active=None):
             avoid.update(attempt["agent"] for attempt in parent["data"].get("attempts", []))
     if data.get("approved"):
         return (current if current in capacities and current not in avoid else None), None
+    pinned = data.get("handoff_to") or data.get("wait_for")
+    if pinned:
+        # The user chose who continues after a quota limit.
+        cap = capacities.get(pinned)
+        if pinned not in WORKERS or cap is None or pinned in avoid:
+            return None, None
+        if fits(cap, division.get("effort", "medium"), division.get("priority", "normal")):
+            return pinned, None
+        return None, (cap.retry_at if cap.retry_at and cap.retry_at > time.time() else None)
     retries = {attempt["agent"] for attempt in attempts if attempt.get("retry_read_only") or attempt.get("retry_isolated")}
     options = [slug for slug in capacities if slug in WORKERS and slug not in avoid]
     if not data.get("auto_failover", True):
@@ -310,6 +320,11 @@ async def _assignment(job, parents, batch, capacities, active=None):
     attempted = {attempt["agent"] for attempt in attempts if attempt.get("status") != "needs_input"}
     resuming_clarification = bool(attempts and attempts[-1].get("status") == "needs_input" and data.get("user_answers"))
     ranked = rank_team(options, division, capacities)
+    limited = next((a["agent"] for a in reversed(attempts) if a.get("status") == "quota"), None)
+    if limited:
+        # After a quota limit, follow the project's takeover map.
+        order = failover.order_for(data.get("handoff"), limited)
+        ranked.sort(key=lambda slug: order.index(slug) if slug in order else len(order))
     if resuming_clarification and current in ranked:
         ranked.insert(0, ranked.pop(ranked.index(current)))
     reserved_reviewers = {
@@ -353,6 +368,18 @@ async def _assignment(job, parents, batch, capacities, active=None):
         ready.append(slug)
         break
     return (ready[0] if ready else None), min(waiting, default=None)
+
+
+async def _takeover_candidates(db, job, slug, attempts):
+    """Agents that could take over now, in the project's takeover order."""
+    capacities = await worker_capacities(db, job["user_id"])
+    division = job["data"]["division"]
+    tried = {attempt["agent"] for attempt in attempts}
+    return [
+        agent for agent in failover.order_for(job["data"].get("handoff"), slug)
+        if agent in WORKERS and agent in capacities and agent not in tried
+        and fits(capacities[agent], division.get("effort", "medium"), division.get("priority", "normal"))
+    ]
 
 
 async def _workspace_checkpoint(workspace):
@@ -962,11 +989,22 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
                 {a.get("profile") for a in attempts if a["agent"] == slug}, profile,
             )
         can_retry = approval is not None or (data.get("auto_failover", True) and len(attempts) < 3)
+        hold = None
+        if approval is None and can_retry:
+            hold = failover.decide(data.get("handoff"), slug, attempt, retry_at,
+                                   await _takeover_candidates(db, job, slug, [*attempts, attempt]))
+        if hold:
+            await _update(
+                db, job, "running", "queued", attempts=[*attempts, attempt], error=None, finished_at=None,
+                approval=None, approved=None, handoff_hold=hold, handoff_to=None, wait_for=None,
+                wait_reason=failover.describe(hold), retry_at=retry_at,
+            )
+            return
         await _update(
             db, job, "running", "queued" if can_retry else "failed",
             attempts=[*attempts, attempt], error=None if can_retry else str(exc),
             finished_at=None if can_retry else utc_now().isoformat(),
-            approval=approval, approved=None,
+            approval=approval, approved=None, handoff_to=None, wait_for=None,
             wait_reason="Waiting for account approval." if approval else "Choosing another eligible worker." if can_retry else None,
             retry_at=retry_at,
         )
@@ -1021,6 +1059,7 @@ async def run_next(db, active=None):
            WHERE q.division_id LIKE 'workflow:%' AND q.status = 'queued'
              AND json_extract(q.payload, '$.approval.id') IS NULL
              AND json_extract(q.payload, '$.pending_question.question') IS NULL
+             AND json_extract(q.payload, '$.handoff_hold.from') IS NULL
              AND COALESCE(json_extract(q.payload, '$.wait_until'), 0) <= ?
            ORDER BY q.id""",
         (int(time.time()),),
@@ -1057,7 +1096,8 @@ async def run_next(db, active=None):
         if any(row["data"].get("budget_hold") for row in batch):
             continue
         if any(parent["status"] != "done" for parent in parents):
-            if not any(row["status"] == "running" or row["data"].get("approval") or row["data"].get("pending_question") or (row["data"].get("wait_until") or 0) > time.time() for row in batch):
+            if not any(row["status"] == "running" or row["data"].get("approval") or row["data"].get("pending_question")
+                       or row["data"].get("handoff_hold") or (row["data"].get("wait_until") or 0) > time.time() for row in batch):
                 unresolved.append(job)
             continue
 

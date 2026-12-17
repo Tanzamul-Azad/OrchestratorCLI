@@ -10,7 +10,11 @@ const roles = {
   implementation: "Implementation", debugging: "Debugging", routine: "Small tasks", testing: "Tests", review: "Final review",
 };
 type Choice = {agent:string; model:string; effort:string};
-type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; instructions:string};
+type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; instructions:string;
+  handoff?:Record<string,string[]>; handoff_ask_above?:number};
+const agentNames: Record<string,string> = {claude:"Claude", codex:"Codex", gemini:"Antigravity"};
+const defaultTakeover: Record<string,string[]> = {claude:["codex","gemini"], codex:["claude","gemini"], gemini:["claude","codex"]};
+const askChoices: [number,string][] = [[-1,"Never: hand off automatically"],[15000,"When catching up needs over 15k tokens"],[30000,"When catching up needs over 30k tokens"],[60000,"When catching up needs over 60k tokens"],[0,"Always ask"]];
 const field = "min-w-0 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-[#141419] dark:text-zinc-100";
 const tabs = ["Roles", "Memory", "Limits"] as const;
 
@@ -148,6 +152,7 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
               </span>
             </label>
             <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>
+            <TakeoverSettings form={form} setForm={setForm}/>
           </>}
         </div>
         <footer className="flex items-center justify-end gap-4 border-t border-zinc-500/20 px-6 py-4">
@@ -158,4 +163,39 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
       </div>}
     </dialog>,document.body)}
   </>;
+}
+
+function TakeoverSettings({form,setForm}:{form:Setup; setForm:(next:Setup)=>void}) {
+  const ask = form.handoff_ask_above ?? 30000;
+  const choices = askChoices.some(([value])=>value===ask) ? askChoices : [...askChoices,[ask,"When catching up needs over "+ask.toLocaleString()+" tokens"] as [number,string]];
+  function order(agent:string) {
+    const custom = (form.handoff?.[agent] ?? []).filter(a=>a!==agent && agentNames[a]);
+    return [...new Set([...custom, ...defaultTakeover[agent]])];
+  }
+  function setFirst(agent:string, first:string) {
+    const rest = defaultTakeover[agent].filter(a=>a!==first);
+    setForm({...form, handoff:{...(form.handoff ?? {}), [agent]:[first,...rest]}});
+  }
+  const compact = field.replace(" w-full", "") + " w-36";
+  return <section aria-labelledby="takeover-title" className="space-y-2 border-t border-zinc-500/20 pt-4">
+    <h3 id="takeover-title" className="font-medium">When a limit is reached</h3>
+    <p className="text-xs leading-relaxed">If an agent runs out of quota during a task, another login of the same CLI is offered first. Otherwise the next agent below takes over with the saved progress.</p>
+    {Object.keys(agentNames).map(agent=>{
+      const [first,second] = order(agent);
+      return <label key={agent} className="flex items-center gap-3 text-xs">
+        <span className="w-24 shrink-0 font-medium">{agentNames[agent]}</span>
+        <span aria-hidden className="text-zinc-500">→</span>
+        <select aria-label={"First takeover for "+agentNames[agent]} className={compact} value={first} onChange={e=>setFirst(agent,e.target.value)}>
+          {defaultTakeover[agent].map(a=><option key={a} value={a}>{agentNames[a]}</option>)}
+        </select>
+        <span className="truncate text-zinc-500 dark:text-zinc-400">then {agentNames[second]}</span>
+      </label>;
+    })}
+    <label className="block text-xs">Ask before handing off
+      <select className={field+" mt-1"} value={ask} onChange={e=>setForm({...form, handoff_ask_above:Number(e.target.value)})}>
+        {choices.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      </select>
+    </label>
+    <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Catching up means reading the interrupted work and the changed files again. When that costs more than this, the task pauses and you choose: hand off, wait for the reset, or stop.</p>
+  </section>;
 }
