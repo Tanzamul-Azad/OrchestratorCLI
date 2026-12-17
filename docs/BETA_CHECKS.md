@@ -14,23 +14,23 @@ The suite covers workflow planning, handoffs, permission checks, account selecti
 
 On Windows 10, these passed:
 
-- 190 backend tests, including a 52-prompt routing table in English, Bangla and Banglish
+- 220 backend tests, including a 52-prompt routing table in English, Bangla and Banglish
 - 5 frontend tests
 - the type checks and production builds of the app, the desktop shell and the download site
 
-The unsigned installer is 169,540,456 bytes.
+The unsigned installer is 169,559,006 bytes.
 
 SHA-256 for the unsigned 0.9.2-beta.16 installer
 
 ```text
-b079c622c6a28eaaa9f040552f8a1b4e5f51204c5eb050daa46476bdfb053dc9
+baa6a0cbff165533bcf27ad52f5a8dfa2b9383ff0d1c5285fd1fb6627d3c837b
 ```
 
 ### Packaged app
 
 The packaged app (`win-unpacked`) was started from a throwaway profile, with `PATH` limited to Windows system folders so it had to use its bundled Python. Nothing was installed. These passed:
 
-- The app started in 2.3–2.4 s, and its backend reported healthy with version 0.9.2-beta.16.
+- The app started in 2.5–2.6 s, and its backend reported healthy with version 0.9.2-beta.16.
 - The API refused a request without the session key.
 - A missing folder was rejected. A project and a chat were created.
 - A team setup was saved, including a custom takeover map and "always ask" before handing off.
@@ -66,20 +66,27 @@ A small Python project (a budget tracker CLI) was built from an empty git folder
 | Two features plus tests, as a team | Codex's default model was refused by the ChatGPT plan, and all dependent tasks failed | Next listed model used and remembered |
 | Same, second run | Final review "blocked: no evidence". The read-only reviewer could not run the suite | Orchestrator runs the tests (0.5 s) and the reviewer cites "23 passed" |
 | Same, with Parallel copies | Test tasks still ran one after another | 127 s instead of 210 s |
+| Same, in git worktrees | Cleanup removed the project's own `node_modules` through the dependency link | Links are recorded and removed first; cleanup stops if one remains |
+| Same, second worktree run | The planner gave the review of everyone's work to nobody, and the request failed | The review goes to whoever built the least of it |
+| Same, third worktree run | A read-only "run all tests" task could not start pytest in Codex's read-only sandbox, so the final check was skipped | Orchestrator runs the tests itself; such tasks are dropped |
+| Same, fourth worktree run | Each test task waited for both features | Each waits only for the feature it tests |
 | Quick question after a team run | Went to Codex (5.1 s, 16,612 tokens): one slow planner call made Claude look slow | Haiku again (2.0 s, 6,909 tokens) |
 | "Python e decorator ki? Short e bolo" | Planner call (5.4 s); after that fix, a Hindi answer | Quick lane, Banglish answer, 3.0 s |
 | Project question after a committed edit | Resumed session cited line numbers from before the edit | Re-reads changed files; correct lines |
 
 ### Against Claude Code and Codex used directly
 
-The same request ("add export.py and report.py with tests, don't change budget.py, run all tests and review") ran from the same commit in three copies of the project. Claude Code used the account's default model (Opus 5.5) with permission to run commands; Codex used gpt-6-astra, because this ChatGPT plan refuses the configured default.
+The same request ("add export.py and report.py with tests, don't change budget.py, run all tests and review") ran from the same commit in separate copies of the project. Claude Code used the account's default model (Opus 5.5) with permission to run commands; Codex used gpt-6-astra, because this ChatGPT plan refuses the configured default. A script then ran 11 behaviour checks on each result: CSV quoting and decimals, exact totals, other months left out, clear errors for bad months, empty input, and that export never overwrites the data file.
 
-| | Orchestrator, `@claude` | Orchestrator team, Parallel copies on | Orchestrator team, default | Claude Code direct | Codex direct |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Time | 44.5 s | 127 s | 210 s | 78 s | 112 s |
-| Tests passing at the end (11 before) | 21 | 23 | 21 | 32 | 35 |
-| budget.py unchanged | yes | yes | yes | yes | yes |
-| Tokens reported (most of them cached reads) | 276,154 | 621,558 over 3 accounts | 263,053 over 3 accounts | 381,208 | 128,323 |
+| | `@claude`, before | `@claude`, Balanced (default) | `@claude`, Best | Team, default | Claude Code direct | Codex direct |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Time | 44.5 s | 45.3 s | 67.5 s | 151 s | 78 s | 112 s |
+| Tests passing at the end (11 before) | 21 | 26 | 32 | 43 | 32 | 35 |
+| Behaviour checks passed | 10 of 11 | 11 of 11 | 11 of 11 | 11 of 11 | 11 of 11 | 11 of 11 |
+| budget.py unchanged | yes | yes | yes | yes | yes | yes |
+| Tokens reported (most of them cached reads) | 276,154 | 183,983 | 229,823 | 605,581 over 3 accounts | 381,208 | 128,323 |
+
+The answers come from the same CLIs, so the differences come from what Orchestrator asks for. Before, workers ran on Sonnet at low effort with a short brief, and the brief did not ask for invalid-input and data-safety tests, so one export overwrote the user's data file. Balanced keeps Sonnet only for small Claude tasks, keeps the CLI's own effort for edits, and asks every worker for clear errors, no data loss and edge-case tests. Best leaves the model and effort to the CLI, as in Claude Code direct, and matched its 32 tests in 67.5 s against 78 s. The team run used git worktrees by default: both features were built at the same time, and each test file started as soon as its own feature was done.
 
 Everyday requests, timed end to end. Each direct Claude Code and Codex call was a new session, as with `claude -p` and `codex exec`:
 
@@ -92,8 +99,9 @@ Everyday requests, timed end to end. Each direct Claude Code and Codex call was 
 What this shows:
 
 - For questions and small requests, Orchestrator is 4–40× faster and uses far fewer tokens, because it answers greetings locally, sends general questions to Haiku and resumes project sessions.
-- For one mid-sized change in one folder, one agent beats a team. `@claude` in Orchestrator took 44.5 s, because workers use Sonnet. Claude Code used directly took 78 s on the account's default Opus and wrote more tests (21 new against 10). A team took 127 s: it pays for planning and handoffs, and its value there is spreading the work over three subscriptions, plus a final check on a fresh test run.
-- Parallel copies make team runs much faster but stay off by default, because copies contain only declared files.
+- For one mid-sized change in one folder, one agent is quickest. `@claude` on Balanced matched every behaviour check in 45 s with fewer tokens than Claude Code direct; Best matched Claude Code's test count in less time.
+- A team run takes longer, because it pays for planning, handoffs and a final check on a fresh test run. It wrote the most tests and spread the work over three subscriptions.
+- In a git project, independent edits now run at the same time in worktrees by default. Folders without git run one edit at a time unless single-file copies are allowed.
 
 ## 16 December 2026 · Source integration checks
 

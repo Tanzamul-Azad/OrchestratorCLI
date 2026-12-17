@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 0.9.2-beta.16 · 17 December 2026
 
-- Parallel edits are now automatic in git projects: independent edits run at the same time in their own worktrees. Folders without git run one edit at a time unless you allow single-file copies. On the two-feature task the team finished in 133 s instead of 210 s, with 43 passing tests instead of 21.
+- Parallel edits are now automatic in git projects: independent edits run at the same time in their own worktrees. Folders without git run one edit at a time unless you allow single-file copies. On the two-feature task the team finished in 151 s instead of 210 s, with 43 passing tests instead of 21.
 - A test task waits only for the work it tests, and a planned task that only runs the test suite is dropped, because Orchestrator runs the tests before the final check. Such a read-only task failed under Codex's read-only sandbox and skipped the final check.
 - A plan whose independent review covers work by every connected worker now gives the review to whoever built the least of it, instead of failing the whole request.
 - Checklist lines next to a worker's final report no longer make the report unreadable.
