@@ -44,6 +44,32 @@ _WRITE_OR_TEAM_INTENT = re.compile(
     re.I,
 )
 
+# "How do I run this?" asks for an explanation. It does not ask Orchestrator to run anything.
+_HOW_TO_QUESTION = re.compile(
+    r"^(?:how (?:do|can|should|would) (?:i|we|you)|how to|kivabe|kibhabe|কীভাবে|কিভাবে)\b"
+    r"|\b(?:kivabe|kibhabe) \w+ (?:korbo|korbo\?|korte hoy|kori|korte pari)\b|(?:কীভাবে|কিভাবে) .+ (?:করবো|করব|করতে হয়)",
+    re.I,
+)
+_HOW_TO_ACTIONS = re.compile(r"\b(?:run|build|install|deploy|test|execute|start|setup|set up)\b|চালাব|চালাবো", re.I)
+_IMPERATIVE = re.compile(r"\b(?:koro|kore dao|dao|please|pls)\b|করো|করে দাও|দাও", re.I)
+
+
+def _how_to_question(text: str, value: str) -> bool:
+    return ("?" in text or bool(re.search(r"\b(?:korbo|korte hoy)$", value))) and bool(
+        _HOW_TO_QUESTION.search(value)) and not _IMPERATIVE.search(value)
+
+
+def _write_intent(text: str, value: str) -> bool:
+    """Write or team intent, except how-to questions about running or building."""
+    match = _WRITE_OR_TEAM_INTENT.search(value)
+    if not match:
+        return False
+    if _how_to_question(text, value):
+        rest = _WRITE_OR_TEAM_INTENT.sub(lambda m: "" if _HOW_TO_ACTIONS.fullmatch(m.group(0)) else m.group(0), value)
+        return bool(_WRITE_OR_TEAM_INTENT.search(rest))
+    return True
+
+
 _FILE_PATH_REF = re.compile(
     r"(?:^|[\s`'\"(])(?:[\w.-]+[\\/])*[\w.-]+\.(?:tsx?|jsx?|py|json|md|css|scss|html|yml|yaml|toml|sql|sh|go|rs|java|kt|swift|rb|php|vue|svelte|env|txt|cfg|ini)\b",
     re.I,
@@ -71,7 +97,7 @@ _DEICTIC_PROJECT_QUESTION = re.compile(
     r"(?:what(?:'s| is| are| does)? (?:this|it|here|in here|going on|happening|all this)(?: about| for| do| doing| built with| made of| using)?)"
     r"|(?:explain|describe|summarize|summarise|overview|tell me about|show me) (?:this|it|here|the project|this project|my project|this repo|the repo|this codebase|the codebase|everything here)\b.*"
     r"|(?:how does (?:this|it) work\b.*)"
-    r"|(?:where (?:is|are) .+|which file .+|find .+)"
+    r"|(?:where (?:is|are) .+|where (?:do|does|did|should) (?:we|i|you|it|this|the app|the project) .+|which file .+|find .+)"
     r"|(?:ki niye eta|eta ki niye|eta ki|eta ki kaj kore|eta kivabe kaj kore|etay ki ase|etay ki ache|"
     r"ekhane ki ase|ekhane ki ache|ei project ki niye|amar project ki niye|eta kemon|kothay .+|kon file e .+)"
     r"|(?:এটা ক[ীি](?: নিয়ে| নিয়ে| কাজ করে|ভাবে কাজ করে)?|ক[ীি] নিয়ে এটা|ক[ীি] নিয়ে এটা|"
@@ -84,7 +110,7 @@ _DEICTIC_PROJECT_QUESTION = re.compile(
 def is_workspace_inspection(text: str) -> bool:
     """Keep project-status and file discovery requests on a fast read-only path."""
     value = _normalized(text)
-    if not value or len(value) > 600 or _WRITE_OR_TEAM_INTENT.search(value):
+    if not value or len(value) > 600 or _write_intent(text, value):
         return False
     has_scope = bool(_PROJECT_SCOPE.search(value) or _FILE_PATH_REF.search(value))
     return bool(has_scope and (_INSPECTION_CUE.search(value) or ("?" in text and _FILE_PATH_REF.search(value))))
@@ -95,9 +121,9 @@ def is_project_question(text: str) -> bool:
     value = _normalized(text)
     if not value or len(value) > 600 or "\n" in text or "http://" in value or "https://" in value:
         return False
-    if _WRITE_OR_TEAM_INTENT.search(value):
+    if _write_intent(text, value):
         return False
-    if is_workspace_inspection(value):
+    if is_workspace_inspection(text):
         return True
     if len(value) <= 220 and _DEICTIC_PROJECT_QUESTION.fullmatch(value):
         return True
@@ -121,7 +147,10 @@ def is_quick_question(text: str) -> bool:
         value,
     ):
         return False
-    return bool(re.match(
+    # General yes/no and who/where questions, unless they name something in the project.
+    yes_no = (text.rstrip().endswith("?") and not _PROJECT_SCOPE.search(value) and not _FILE_PATH_REF.search(value)
+              and re.match(r"^(which (is|are|one)|is|are|can|could|does|do|should|will|would|where|when|who) ", value))
+    return bool(yes_no or re.match(
         r"^(what (is|are|does)|what's|who (is|are)|why (is|are|do|does)|how (does|do i|many|much)|"
         r"explain|define|translate|summarize|tell me about|reply with|কি হলো|কীভাবে|কিভাবে) ", value,
     ) or value.endswith((" কী", " কি", " কী বলে", " ki", " kivabe kaj kore", " mane ki")) or re.fullmatch(r"[\d\s+*/().%-]+", value))

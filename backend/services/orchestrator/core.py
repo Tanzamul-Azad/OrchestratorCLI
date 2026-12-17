@@ -31,6 +31,7 @@ from .decomposer import (
 )
 from .messages import OrchestratorPlan, TaskDivision
 from .native_sessions import catch_up, last_ask_reply_id
+from .answer_links import relative_file_links
 from .router import ProviderRouter
 
 logger = logging.getLogger(__name__)
@@ -599,8 +600,9 @@ class OrchestratorEngine:
                         "assignments": 0,
                         "providers": [result.provider_id.removesuffix("-cli")] if result.provider_id else [],
                     }
+                content = relative_file_links(result.content, ctx.workspace_path) if ask_project else result.content
                 return OrchestratorPlan(
-                    content=result.content, model=result.model, provider_id=result.provider_id,
+                    content=content, model=result.model, provider_id=result.provider_id,
                     tokens_used=result.tokens_used, cost_estimate=result.cost_estimate,
                     metadata=meta,
                 )

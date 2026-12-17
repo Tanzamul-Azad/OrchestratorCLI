@@ -1,0 +1,54 @@
+"""Auto sends each request to the right lane before any model runs (English, Bangla, Banglish)."""
+
+import unittest
+
+from backend.services.orchestrator.economy import narrow_read
+from backend.services.orchestrator.intent import is_broad_ui_request, is_project_question, is_quick_question
+
+
+def lane(task: str) -> str:
+    """Mirror of the early lane choice in `OrchestratorEngine.run`."""
+    if not narrow_read(task) and not is_broad_ui_request(task) and is_project_question(task):
+        return "ask"
+    if is_quick_question(task) and not narrow_read(task):
+        return "quick"
+    return "work"
+
+
+CASES = {
+    "quick": [
+        "What is a closure in JavaScript?", "Explain the CAP theorem in two sentences.", "How does HTTPS work?",
+        "What's the difference between TCP and UDP?", "Python e list comprehension ki?", "recursion mane ki",
+        "React hook ki?", "Docker kivabe kaj kore", "ক্লোজার কী", "2+2*5", "Define idempotent",
+        "Which is faster, a set or a list lookup in Python?", "Is Rust memory safe?",
+        "Should I use Redis or Memcached?", "Where do penguins live?",
+    ],
+    "ask": [
+        "What does this project do?", "Where is the login handled in this repo?", "ei project ta ki kore?",
+        "amar project e database connection kothay?", "এই প্রজেক্টে কী কী ফিচার আছে?", "Which file starts the backend?",
+        "How are tests organised in this codebase?", "eta kivabe run korbo?", "What does backend/main.py do?",
+        "ekhane auth kivabe kaj kore?", "Is there a bug in app.py?", "Where do we store user sessions?",
+        "How do I install the dependencies for this project?", "Will this work on Windows?",
+    ],
+    "work": [
+        "Fix the login bug in auth.py", "Add a dark mode toggle to the settings page", "login bug ta fix koro",
+        "README ta update kore dao", "Write unit tests for utils.py and run them", "ekta todo app banao",
+        "রিডমি ফাইলটা আপডেট করো", "Refactor the payment module", "Run the tests", "Deploy this to production",
+        "How do I fix this? Just fix it", "Run the tests and tell me how to fix failures", "eta run koro",
+        "Can you run the tests?", "Can you fix app.py?", "Is the build passing?", "Who wrote the auth module?",
+        "how do i deploy this and then update the readme?", "README ta kivabe update korbo? kore dao",
+        "What changed in the last commit?",
+    ],
+}
+
+
+class LaneTests(unittest.TestCase):
+    def test_each_request_takes_its_lane(self):
+        for expected, prompts in CASES.items():
+            for prompt in prompts:
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(lane(prompt), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

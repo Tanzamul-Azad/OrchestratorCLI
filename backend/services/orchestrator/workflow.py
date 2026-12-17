@@ -19,6 +19,7 @@ from backend.utils import utc_now
 
 from ..providers import accounts
 from . import switching, isolated, economy, failover
+from .answer_links import relative_file_links
 from .intent import local_tools_only
 from .native_sessions import (
     catch_up, clear_native_session, get_native_session, previous_worker_message_id, save_native_session,
@@ -992,6 +993,7 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
                 return
             done = outcome == "done"
             status = "done" if done else "failed"
+            output = relative_file_links(output, data.get("workspace")) if isinstance(output, str) else output
             changes.update(output=output, pending_question=None, error=None if done else "The agent reported that its task is blocked.")
     except ProviderLimitError as exc:
         workspace_status = await _workspace_checkpoint(data["workspace"])
