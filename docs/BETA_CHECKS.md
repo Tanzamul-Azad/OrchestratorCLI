@@ -74,12 +74,12 @@ A small Python project (a budget tracker CLI) was built from an empty git folder
 
 The same request ("add export.py and report.py with tests, don't change budget.py, run all tests and review") ran from the same commit in three copies of the project. Claude Code used the account's default model (Opus 5.5) with permission to run commands; Codex used gpt-6-astra, because this ChatGPT plan refuses the configured default.
 
-| | Orchestrator, Parallel copies on | Orchestrator, default | Claude Code direct | Codex direct |
-| --- | ---: | ---: | ---: | ---: |
-| Time | 127 s | 210 s | 78 s | 112 s |
-| Tests passing at the end (11 before) | 23 | 21 | 32 | 35 |
-| budget.py unchanged | yes | yes | yes | yes |
-| Tokens reported (most of them cached reads) | 621,558 over 3 accounts | 263,053 over 3 accounts | 381,208 | 128,323 |
+| | Orchestrator, `@claude` | Orchestrator team, Parallel copies on | Orchestrator team, default | Claude Code direct | Codex direct |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Time | 44.5 s | 127 s | 210 s | 78 s | 112 s |
+| Tests passing at the end (11 before) | 21 | 23 | 21 | 32 | 35 |
+| budget.py unchanged | yes | yes | yes | yes | yes |
+| Tokens reported (most of them cached reads) | 276,154 | 621,558 over 3 accounts | 263,053 over 3 accounts | 381,208 | 128,323 |
 
 Everyday requests, timed end to end. Each direct Claude Code and Codex call was a new session, as with `claude -p` and `codex exec`:
 
@@ -92,7 +92,7 @@ Everyday requests, timed end to end. Each direct Claude Code and Codex call was 
 What this shows:
 
 - For questions and small requests, Orchestrator is 4–40× faster and uses far fewer tokens, because it answers greetings locally, sends general questions to Haiku and resumes project sessions.
-- For one mid-sized change in one folder, a single strong agent used directly is faster: 78 s against 127 s. A team pays for planning and handoffs, and its value there is spreading the work over three subscriptions, plus a final check on a fresh test run.
+- For one mid-sized change in one folder, one agent beats a team. `@claude` in Orchestrator took 44.5 s, because workers use Sonnet. Claude Code used directly took 78 s on the account's default Opus and wrote more tests (21 new against 10). A team took 127 s: it pays for planning and handoffs, and its value there is spreading the work over three subscriptions, plus a final check on a fresh test run.
 - Parallel copies make team runs much faster but stay off by default, because copies contain only declared files.
 
 ## 16 December 2026 · Source integration checks
