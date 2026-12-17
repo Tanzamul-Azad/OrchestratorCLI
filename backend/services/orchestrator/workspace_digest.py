@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .economy import _SENSITIVE
 from .isolated import _reserved
@@ -329,3 +329,38 @@ def build_workspace_digest(workspace_path: str | None, user_request: str = "") -
 
 def clear_digest_cache() -> None:
     _DIGEST_CACHE.clear()
+
+
+def changed_since(workspace: Optional[str], since: float, *, limit: int = 12, max_entries: int = 4000) -> List[str]:
+    """Relative paths of project files modified after `since` (epoch seconds), newest first.
+
+    Bounded walk with the digest's skip rules; hidden and sensitive names are left out.
+    """
+    if not workspace or since <= 0:
+        return []
+    root = Path(workspace)
+    found: List[Tuple[float, str]] = []
+    seen = 0
+    stack = [root]
+    while stack and seen < max_entries:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if not _is_safe_name(entry.name):
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    mtime = entry.stat(follow_symlinks=False).st_mtime
+                    if mtime > since:
+                        found.append((mtime, Path(entry.path).relative_to(root).as_posix()))
+            except (OSError, ValueError):
+                continue
+    found.sort(reverse=True)
+    return [name for _, name in found[:limit]]
+

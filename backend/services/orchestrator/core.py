@@ -30,7 +30,7 @@ from .decomposer import (
     parse_llm_plan,
 )
 from .messages import OrchestratorPlan, TaskDivision
-from .native_sessions import catch_up, last_ask_reply_id
+from .native_sessions import catch_up, last_ask_reply_id, last_ask_reply_time
 from .answer_links import relative_file_links
 from .router import ProviderRouter
 
@@ -386,7 +386,7 @@ class OrchestratorEngine:
         if task is None:
             return OrchestratorPlan(content="Which task or link would you like me to check?", model="local-reply")
         from .intent import is_project_question
-        from .workspace_digest import build_workspace_digest
+        from .workspace_digest import build_workspace_digest, changed_since
 
         has_workspace_dir = bool(ctx.workspace_path and Path(ctx.workspace_path).is_dir())
         image_paths: List[str] = list(ctx.task_state.get("image_paths") or [])
@@ -577,9 +577,16 @@ class OrchestratorEngine:
                         resume_prompts: Dict[str, str] = {}
                         for cfg in llm_configs:
                             seen = await last_ask_reply_id(db, ctx.session_id, cfg.provider_id)
+                            changed = await asyncio.to_thread(
+                                changed_since, ctx.workspace_path, await last_ask_reply_time(db, seen))
+                            stale = (
+                                "Files changed since your last answer in this session: " + ", ".join(changed)
+                                + ". Read them again before citing them or their line numbers.\n\n"
+                                if changed else ""
+                            )
                             resume_prompts[cfg.provider_id] = (
                                 await catch_up(db, session_id=ctx.session_id, after_id=seen)
-                            ) + base_resume
+                            ) + stale + base_resume
                         call_kwargs["resume_prompt"] = resume_prompts
                     result, decision = await self.router.complete_with_fallback(
                         llm_configs, messages, **call_kwargs,

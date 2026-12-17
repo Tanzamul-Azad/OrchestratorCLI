@@ -212,3 +212,22 @@ async def clear_native_session(
         await db.commit()
     except aiosqlite.Error:
         logger.debug("cli_native_sessions clear skipped", exc_info=True)
+
+
+async def last_ask_reply_time(db: Optional[aiosqlite.Connection], message_id: int) -> float:
+    """Epoch seconds when that reply was written, or 0."""
+    if db is None or not message_id:
+        return 0.0
+    try:
+        async with db.execute("SELECT created_at FROM messages WHERE id = ?", (int(message_id),)) as cur:
+            row = await cur.fetchone()
+        if not row or not row[0]:
+            return 0.0
+        from datetime import datetime, timezone
+        stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00").replace(" ", "T"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.timestamp()
+    except (aiosqlite.Error, ValueError):
+        return 0.0
+

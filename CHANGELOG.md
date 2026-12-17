@@ -16,6 +16,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - If your ChatGPT plan refuses Codex's default model, Orchestrator tries the next model Codex lists and remembers the one that works.
 - The token budget counts cached input at a tenth, as providers bill it. One small Claude edit re-reads about 25,000 cached tokens per turn, which used to trip the budget on its own.
 - Plans no longer run the final review twice when you ask for a review: the automatic final check covers it.
+- Fixed stale answers in Ask project. A resumed session could cite line numbers from before a file changed. It is now told which files changed since its last answer and re-reads them.
 - Banglish questions get Banglish answers. Before, a quick answer to "decorator ki? short e bolo" could come back in Hindi.
 - Banglish and Bangla edits that name a file ("budget.py te summary command add koro") start work directly, and Banglish general questions ("dataclass ki? short e bolo") get a quick answer.
 - Clearer, calmer interface: text meets WCAG AA contrast in both themes, every control shows a focus ring when you use the keyboard, and animation stops when Windows asks for reduced motion.
