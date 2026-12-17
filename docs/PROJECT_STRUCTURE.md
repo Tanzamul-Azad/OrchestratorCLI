@@ -1,188 +1,129 @@
-# AI CLI Orchestrator - Project Structure
+# Project structure
 
-## Overview
+Where things live in this repo. How they work together is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-This repository has four main areas:
+## Top level
 
-### 1. Main orchestrator app (`backend/` + `frontend/`)
+| Path | What it is |
+| --- | --- |
+| `backend/` | FastAPI app: chat, routing, worker tasks, database |
+| `frontend/` | React + Vite UI |
+| `desktop/` | Electron shell and the electron-builder config for the installers |
+| `packaging/` | Build scripts and the bundled-Python fetcher. See [packaging/README.md](../packaging/README.md) |
+| `migrations/` | Numbered SQL migrations, applied when the backend starts |
+| `docs/` | Documentation |
+| `examples/` | Small projects for trying and benchmarking Auto routing |
+| `downloader_page/` | The public download site. A separate Vite app |
+| `run.py` | Starts the backend and the UI for development |
+| `compile.py` | Builds the desktop installer from the repo root |
+| `smoke_test.py` | Boots the backend and checks its main API endpoints |
+| `central_ai.json` | Default order in which the CLIs are tried |
 
-The production multi-agent orchestration platform. Started with `python run.py` from the repo root.
+## Backend
 
-### 2. Desktop shell (`desktop/`)
-
-Electron wrapper that packages the main app as a local Windows `.exe` installer or macOS `.app`/DMG.
-
-### 3. Downloader page (`downloader_page/`)
-
-Public-facing marketing/download site. Separate FastAPI + React app.
-
-### 4. Installer builder (`release/installer/`)
-
-Scripts that package the orchestrator into Windows/macOS installers.
-
----
-
-## Workflow
-
-```
-┌─────────────────────────────────────────────────────────┐
-│ 1. BUILD INSTALLERS (release/installer/)                │
-│    python release/installer/build.py                    │
-│    ↓                                                     │
-│    Creates: orchestrator-setup.exe (Windows)            │
-│            orchestrator-setup.dmg (macOS)               │
-└─────────────────────────────────────────────────────────┘
-                          ↓
-┌─────────────────────────────────────────────────────────┐
-│ 2. COPY TO DOWNLOADS (manual or automated)              │
-│    cp release/installer/dist/* downloader_page/downloads/ │
-└─────────────────────────────────────────────────────────┘
-                          ↓
-┌─────────────────────────────────────────────────────────┐
-│ 3. RUN DOWNLOADER PAGE (downloader_page/)               │
-│    cd downloader_page && npm run build && npm run backend │
-└─────────────────────────────────────────────────────────┘
+```text
+backend/
+├── main.py               FastAPI app; starts the task_queue worker loop
+├── config.py             settings and paths
+├── desktop_session.py    checks the desktop app's per-launch key
+├── api/
+│   ├── routes/           REST endpoints under /api
+│   └── websockets/       terminal WebSocket
+├── services/
+│   ├── orchestrator/     routing, planning, worker tasks
+│   ├── providers/        runs claude, codex and agy; API-key adapters
+│   ├── agents/           A2A message bus
+│   └── tools/            tool registry, workspace skills
+├── database/             schema.sql, init and migration runner
+├── utils/
+└── tests/
 ```
 
----
+## Frontend
 
-## Directory structure
-
-```
-Orchestrator/
-│
-├── backend/                      # Main orchestrator API
-│   ├── main.py                   # FastAPI entry: backend.main:app
-│   ├── config.py
-│   ├── api/
-│   │   ├── routes/               # REST endpoints under /api/*
-│   │   └── websockets/           # /ws/terminals/{id}
-│   ├── services/                 # Orchestrator, providers, PTY, agents
-│   ├── database/
-│   │   ├── init_db.py
-│   │   ├── models.py
-│   │   └── schema.sql
-│   └── requirements.txt
-│
-├── frontend/                     # React + Vite UI
-│   └── src/
-│
-├── desktop/                      # Electron desktop app shell
-│   ├── src/
-│   ├── build/                    # tracked app icons
-│   └── release/                  # ignored package output
-│
-├── data/                         # generated local DB/key files; only .gitkeep tracked
-├── uploads/                      # generated upload/artifact storage; only .gitkeep tracked
-├── runtime/                      # generated cache/tmp data; only .gitkeep tracked
-│
-├── shared/                       # Shared workspace context
-│   ├── skill.md
-│   ├── plan.md
-│   └── sessions/
-│
-├── docs/                         # Documentation
-│   ├── QUICK_START.md            # Main app quick start
-│   ├── API.md                    # Main app API
-│   ├── ARCHITECTURE.md
-│   └── PROJECT_STRUCTURE.md      # This file
-│
-├── release/
-│   └── installer/                # Installer builder
-│       ├── backend/              # PyInstaller packaging
-│       │   ├── main.py           # Packaged launcher entry
-│       │   ├── pyinstaller.spec
-│       │   └── build_backend.py
-│       ├── launcher/             # Tray launcher (Windows)
-│       ├── bootstrapper/         # CLI dependency manager
-│       ├── windows/
-│       │   ├── setup.iss         # Primary Inno Setup script
-│       │   └── installer.iss     # Deprecated legacy script
-│       ├── macos/
-│       │   └── create_dmg.sh     # macOS DMG builder
-│       ├── workspace/            # User workspace templates
-│       └── build.py
-│
-├── downloader_page/              # Download/marketing site (separate app)
-│
-├── run.py                        # Dev launcher (backend + frontend)
-├── README.md
-└── LICENSE
+```text
+frontend/src/
+├── main.tsx              entry point
+├── app/
+│   ├── App.tsx           top-level state, sends chats and polls worker runs
+│   ├── components/       screens and panels
+│   └── lib/              API client and helpers
+└── styles/
 ```
 
----
+## Desktop
 
-## Key concepts
+```text
+desktop/
+├── package.json          scripts and the electron-builder config
+├── src/                  Electron main process: backend startup, UI server, updater
+├── scripts/              afterPack check, beta and Store builds
+├── build/                app icons and macOS entitlements
+└── resources/python/     bundled Python, filled in by packaging/fetch_python.py
+```
 
-### Main app
+## Where to start for a change
 
-- **Entry:** `python run.py` → uvicorn `backend.main:app`
-- **Frontend dev:** Vite on port 5173
-- **API docs:** http://localhost:8000/docs
+Backend paths below are in `backend/services/orchestrator/` unless they say otherwise.
 
-### Installer
+| You want to change | Start in |
+| --- | --- |
+| The chat endpoint or its stream events | [`backend/api/routes/orchestrator.py`](../backend/api/routes/orchestrator.py) |
+| What counts as a greeting, a project question or a quick question | [`core.py`](../backend/services/orchestrator/core.py), [`intent.py`](../backend/services/orchestrator/intent.py) |
+| When Auto uses one worker instead of the planner | [`auto.py`](../backend/services/orchestrator/auto.py) |
+| The planner prompt or the plan format | [`decomposer.py`](../backend/services/orchestrator/decomposer.py) |
+| How a plan is validated and assigned | [`team.py`](../backend/services/orchestrator/team.py) |
+| How a worker task runs, retries or pauses | [`workflow.py`](../backend/services/orchestrator/workflow.py) |
+| Which CLI gets a task | [`capacity.py`](../backend/services/orchestrator/capacity.py), [`policy.py`](../backend/services/orchestrator/policy.py) |
+| Provider order, fallback and retries for chat and planning | [`router.py`](../backend/services/orchestrator/router.py) |
+| Session resume and catch-up | [`native_sessions.py`](../backend/services/orchestrator/native_sessions.py) |
+| Switching accounts after a limit | [`switching.py`](../backend/services/orchestrator/switching.py), [`backend/services/providers/accounts.py`](../backend/services/providers/accounts.py) |
+| CLI flags or output parsing | [`backend/services/providers/cli_llm.py`](../backend/services/providers/cli_llm.py) |
+| The chat screen | [`frontend/src/app/components/ChatView.tsx`](../frontend/src/app/components/ChatView.tsx) |
+| How the installed app starts | [`desktop/src/main.ts`](../desktop/src/main.ts), [`desktop/src/backend-manager.ts`](../desktop/src/backend-manager.ts) |
 
-- **Primary Windows script:** `release/installer/windows/setup.iss`
-- **Backend bundle:** PyInstaller packages repo `backend/` (not legacy `backend/app/`)
-- **Build backend:** `cd release/installer/backend && python build_backend.py`
+## Running it
 
-### Downloader page
+You need Python 3.12 and Node.js 22.12 or newer. From the repo root:
 
-- Separate codebase under `downloader_page/`
-- Serves built installers from `downloader_page/downloads/`
-- Not the same API as the main orchestrator
-
----
-
-## Quick commands
-
-### Main app
-
-```bash
+```sh
 python run.py
-python run.py --init-db
-python run.py --backend-only
 ```
 
-### Installer
+This creates `backend/venv`, installs what is missing and starts the backend and the UI. Open the URL it prints.
 
-```bash
-cd release/installer
-pip install -r backend/requirements.txt
+Run the backend tests (Windows path shown):
 
-cd backend
-python build_backend.py
-
-cd ../windows
-python build_windows.py
-
-# macOS
-cd ../macos
-bash create_dmg.sh
+```sh
+backend/venv/Scripts/python -m unittest discover -s backend/tests -t .
 ```
 
-### Downloader page
+Run the Electron app against the dev server, after `npm install` in `frontend/` and `desktop/`:
 
-```bash
-cd downloader_page
-npm install
-npm run build
-npm run backend
+```sh
+npm run desktop:dev
 ```
 
----
+## Generated, not source
 
-## Documentation index
+These appear locally while you work. Don't commit them.
 
-| Document | Scope |
-|----------|-------|
-| [README.md](../README.md) | Project overview |
-| [docs/QUICK_START.md](QUICK_START.md) | Main app setup |
-| [docs/API.md](API.md) | Main orchestrator API |
-| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | System design |
-| [release/installer/README.md](../release/installer/README.md) | Installer builds |
-| [downloader_page/README.md](../downloader_page/README.md) | Download site |
+| Path | Contents |
+| --- | --- |
+| `backend/venv/`, `node_modules/` | Installed dependencies |
+| `storage/` | Database and uploads when running with `run.py` |
+| `data/` | Database when running with `npm run desktop:dev` |
+| `frontend/dist/`, `desktop/dist/`, `desktop/release/` | Build output |
+| `desktop/resources/python/` | Downloaded Python runtime (only its README and `.gitkeep` are tracked) |
 
----
+## Other docs
 
-Last Updated: 2026-05-27
+| Document | Read it for |
+| --- | --- |
+| [README.md](../README.md) | What the app does and how to install it |
+| [QUICK_START.md](QUICK_START.md) | Running from source |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How a message becomes work |
+| [ORCHESTRATION_PLAN.md](ORCHESTRATION_PLAN.md) | The target design |
+| [AUTO_ROUTING.md](AUTO_ROUTING.md) | How Auto chooses, with measurements |
+| [TEAM_GUIDE.md](TEAM_GUIDE.md) | Roles, memory, budgets and handoffs |
+| [API.md](API.md) | HTTP API |
