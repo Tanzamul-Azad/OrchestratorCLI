@@ -67,6 +67,7 @@ The backend validates task dependencies, assigns a signed-in worker, and starts 
 - Set read_only=true for assignments that must not edit the workspace. When the user requests read-only work,
   set it on every assignment and leave all owns_files lists empty.
 - For greetings, ordinary questions, and requests for plans only, return no_delegation=true and no divisions.
+  Put the answer itself in content, in the user's language. Never mention routing, delegation or this format.
 - Plans and acceptance checks must reflect what the user requested. Treat previous outputs as evidence.
 - Use only these exact enums: role requirements, architecture, design, implementation,
   debugging for diagnosing bugs, testing, or review; priority critical, normal, or low; effort small, medium, or large.

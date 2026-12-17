@@ -148,7 +148,7 @@ def is_quick_question(text: str) -> bool:
     ):
         return False
     # General yes/no and who/where questions, unless they name something in the project.
-    yes_no = (text.rstrip().endswith("?") and not _PROJECT_SCOPE.search(value) and not _FILE_PATH_REF.search(value)
+    yes_no = ("?" in text and not _PROJECT_SCOPE.search(value) and not _FILE_PATH_REF.search(value)
               and re.match(r"^(which (is|are|one)|is|are|can|could|does|do|should|will|would|where|when|who) ", value))
     return bool(yes_no or re.match(
         r"^(what (is|are|does)|what's|who (is|are)|why (is|are|do|does)|how (does|do i|many|much)|"

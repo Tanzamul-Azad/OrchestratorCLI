@@ -21,7 +21,7 @@ CASES = {
         "What's the difference between TCP and UDP?", "Python e list comprehension ki?", "recursion mane ki",
         "React hook ki?", "Docker kivabe kaj kore", "ক্লোজার কী", "2+2*5", "Define idempotent",
         "Which is faster, a set or a list lookup in Python?", "Is Rust memory safe?",
-        "Should I use Redis or Memcached?", "Where do penguins live?",
+        "Should I use Redis or Memcached?", "Where do penguins live?", "Is Rust memory safe? One sentence.",
     ],
     "ask": [
         "What does this project do?", "Where is the login handled in this repo?", "ei project ta ki kore?",
