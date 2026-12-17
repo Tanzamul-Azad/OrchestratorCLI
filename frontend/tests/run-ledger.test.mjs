@@ -75,3 +75,17 @@ test("A rejected planning chain counts each CLI receipt once, including older se
   assert.match(html, /Needs attention/);
   assert.ok(html.includes((36619).toLocaleString() + " reported tokens"));
 });
+
+test("budget counts cached reads at a tenth", async () => {
+  const { budgetSpend } = await server.ssrLoadModule("/src/app/components/RunLedger.tsx");
+  const usage = { input_tokens: 235264, cached_input_tokens: 200150, output_tokens: 2430, cache_creation_input_tokens: 35104 };
+  assert.equal(budgetSpend([{ tokens: 237694, usage }]), 57559);
+  assert.equal(budgetSpend([{ tokens: 1000 }, { tokens: null }]), 1000);
+  const html = renderToStaticMarkup(React.createElement(RunLedger, { message: {
+    divisions: [{ budget: 200000, estimate: 56661, status: "failed", short: "claude",
+      attempts: [{ agent: "claude", status: "failed", reported_tokens: 237694, cli_usage: usage }] }],
+  } }));
+  assert.match(html, /used 57,559/);
+  assert.match(html, /Cached input counts at a tenth/);
+  assert.doesNotMatch(html, /more than its token budget/);
+});

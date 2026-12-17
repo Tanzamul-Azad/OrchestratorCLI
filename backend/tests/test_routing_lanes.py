@@ -21,7 +21,7 @@ CASES = {
         "What's the difference between TCP and UDP?", "Python e list comprehension ki?", "recursion mane ki",
         "React hook ki?", "Docker kivabe kaj kore", "ক্লোজার কী", "2+2*5", "Define idempotent",
         "Which is faster, a set or a list lookup in Python?", "Is Rust memory safe?",
-        "Should I use Redis or Memcached?", "Where do penguins live?", "Is Rust memory safe? One sentence.",
+        "Should I use Redis or Memcached?", "Where do penguins live?", "Is Rust memory safe? One sentence.", "Python e dataclass ki? Short e bolo", "ডেকোরেটর কী? ছোট করে বলো",
     ],
     "ask": [
         "What does this project do?", "Where is the login handled in this repo?", "ei project ta ki kore?",
@@ -48,6 +48,25 @@ class LaneTests(unittest.TestCase):
             for prompt in prompts:
                 with self.subTest(prompt=prompt):
                     self.assertEqual(lane(prompt), expected)
+
+
+
+class LocalDispatchTests(unittest.TestCase):
+    """Edits that name one file skip the planner in English, Banglish and Bangla."""
+
+    def test_named_file_edits_dispatch_locally(self):
+        from backend.services.orchestrator.auto import bounded_scope
+        for text in ("Add a summary command to budget.py", "budget.py te ekta summary command add koro",
+                     "budget.py er month-total bug ta fix koro", "budget.py te একটা summary command যোগ করো"):
+            with self.subTest(text=text):
+                self.assertEqual(bounded_scope(text), ("single", ["budget.py"]))
+
+    def test_risky_or_unnamed_work_still_goes_to_the_planner(self):
+        from backend.services.orchestrator.auto import bounded_scope
+        for text in ("budget.py te ekta delete command add koro",
+                     "category filter er test gula run kore dekho, fail korle fix koro"):
+            with self.subTest(text=text):
+                self.assertIsNone(bounded_scope(text))
 
 
 if __name__ == "__main__":

@@ -207,5 +207,54 @@ class SharedContextTests(QueueCase):
         self.assertIn("Build the login API", first.split("ASSIGNED TASK")[1])
 
 
+
+class StoppedWriterTests(QueueCase):
+    """An edit worker that ends without an answer hands the task to another worker."""
+
+    async def test_empty_answer_moves_the_task_to_another_worker(self):
+        context = SharedContext(session_id=1, workspace_path=str(self.workspace))
+        context.task_state["policy"] = Policy()
+        await enqueue_plan(self.db, 1, 72, {"divisions": [
+            {"short": "gemini", "task_id": "build", "task": "Build budget.py and run its tests"},
+        ]}, context)
+        await self.db.commit()
+        gemini = AsyncMock(return_value=CompletionResult("", "gemini-test", "gemini-cli"))
+        claude, codex = self.done("claude"), self.done("codex")
+        for item in self.patches(codex, claude, gemini, status="?? budget.py"):
+            item.start()
+            self.addCleanup(item.stop)
+        self.assertTrue(await run_next(self.db))
+        run = (await session_runs(self.db, 1))[0]
+        self.assertEqual(run["status"], "queued")
+        self.assertEqual(run["attempts"][0]["status"], "stopped")
+        self.assertTrue(await run_next(self.db))
+        gemini.assert_awaited_once()
+        taker = claude if claude.await_count else codex
+        taker.assert_awaited_once()
+        prompt = taker.await_args.args[0]
+        self.assertIn("You replace the interrupted worker", prompt)
+        self.assertIn("?? budget.py", prompt)
+        self.assertEqual((await session_runs(self.db, 1))[0]["status"], "done")
+
+    async def test_repeated_empty_answers_stop_and_ask_before_more_spending(self):
+        context = SharedContext(session_id=1, workspace_path=str(self.workspace))
+        context.task_state["policy"] = Policy()
+        await enqueue_plan(self.db, 1, 73, {"divisions": [
+            {"short": "gemini", "task_id": "build", "task": "Build budget.py"},
+        ]}, context)
+        await self.db.commit()
+        workers = {name: AsyncMock(return_value=CompletionResult("", name, name + "-cli"))
+                   for name in ("codex", "claude", "gemini")}
+        for item in self.patches(workers["codex"], workers["claude"], workers["gemini"]):
+            item.start()
+            self.addCleanup(item.stop)
+        for _ in range(4):
+            await run_next(self.db)
+        run = (await session_runs(self.db, 1))[0]
+        # Two agents tried. A third run waits for the user's budget approval.
+        self.assertEqual([a["status"] for a in run["attempts"]], ["stopped", "stopped"])
+        self.assertEqual(run["status"], "waiting")
+        self.assertEqual(sum(w.await_count for w in workers.values()), 2)
+
 if __name__ == "__main__":
     unittest.main()

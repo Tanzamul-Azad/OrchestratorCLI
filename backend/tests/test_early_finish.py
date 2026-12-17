@@ -166,10 +166,30 @@ class AntigravityReadOnlyTests(unittest.TestCase):
             argv = provider._build_argv("agy", None, worker=worker, read_only=read_only)
             self.assertEqual(argv[argv.index("--mode") + 1], "plan")
             self.assertNotIn("--disable-slash-commands", argv)
+            self.assertNotIn("permissions", json.loads(argv[argv.index("--settings") + 1]))
         argv = provider._build_argv("agy", None, worker=True, read_only=False)
         self.assertEqual(argv[argv.index("--mode") + 1], "accept-edits")
         self.assertIn("--disable-slash-commands", argv)
+        # Headless Antigravity denies commands it cannot ask about and then stops
+        # without an answer, so edit workers get the grant up front.
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual(settings["permissions"], {"allow": ["command(*)"]})
+        self.assertFalse(settings["useG1Credits"])
 
+
+
+class WorkerShellAccessTests(unittest.TestCase):
+    """Edit workers can run tests and builds. Read-only runs and answers cannot."""
+
+    def test_claude_edit_workers_may_run_commands_but_not_push(self):
+        provider = cli_llm.CLAUDE_CLI_PROVIDER
+        argv = provider._build_argv("claude", None, worker=True, read_only=False)
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "Bash,PowerShell")
+        self.assertIn("git push", argv[argv.index("--disallowedTools") + 1])
+        for worker, read_only in ((True, True), (False, False)):
+            argv = provider._build_argv("claude", None, worker=worker, read_only=read_only)
+            self.assertNotIn("--allowedTools", argv)
+            self.assertEqual(argv[argv.index("--permission-mode") + 1], "plan")
 
 class StopHookTests(unittest.TestCase):
     def test_project_stop_hook_keeps_the_full_wait(self):

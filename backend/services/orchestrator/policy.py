@@ -112,6 +112,21 @@ def estimate(division, chars=0):
     return base + (chars + 2) // 3
 
 
+# Providers bill a cached input read at about a tenth of new input. Claude Code
+# re-reads its own system prompt from cache on every tool turn, so counting those
+# reads in full made almost every Claude step look like a budget spike.
+CACHED_READ_WEIGHT = 0.1
+
+
+def spent_tokens(attempt):
+    """Budget cost of one attempt, or None when the CLI reported no usage."""
+    actual = attempt.get("reported_tokens")
+    if actual is None:
+        return None
+    cached = (attempt.get("cli_usage") or {}).get("cached_input_tokens") or 0
+    return max(0, round(actual - min(cached, actual) * (1 - CACHED_READ_WEIGHT)))
+
+
 def budget_check(job, batch):
     """Reserve active siblings before admitting more work. Never interrupt a running write."""
     data = job["data"]
@@ -124,7 +139,7 @@ def budget_check(job, batch):
         item = row["data"]
         cost = item.get("estimate", 75000)
         for a in item.get("attempts", []):
-            actual = a.get("reported_tokens")
+            actual = spent_tokens(a)
             used += actual if actual is not None else cost
             if actual and actual >= cost * 2:
                 spike = True

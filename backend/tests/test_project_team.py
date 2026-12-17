@@ -14,7 +14,7 @@ from backend.services.orchestrator.capacity import Capacity
 from backend.services.orchestrator.context import SharedContext
 from backend.services.orchestrator.isolated import StagedEdit, eligible, independent
 from backend.services.orchestrator.messages import OrchestratorPlan, TaskDivision
-from backend.services.orchestrator.policy import Policy, Route, budget_check, narrow_edit
+from backend.services.orchestrator.policy import Policy, Route, budget_check, spent_tokens, narrow_edit
 from backend.services.orchestrator.team import prepare_team
 from backend.services.orchestrator.workflow import WORKERS, enqueue_plan, run_next, session_runs, _selected_model
 from backend.services.providers.base import CompletionResult
@@ -74,6 +74,18 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         other["data"]["attempts"]=[{"reported_tokens":95000}]
         job["data"]["budget"]=300000
         self.assertTrue(budget_check(job,[other])["spike"])
+
+    def test_cached_reads_count_at_a_tenth(self):
+        # A small Claude edit: 237,694 reported, of which 200,150 were cached re-reads.
+        attempt={"reported_tokens":237694,"cli_usage":{"cached_input_tokens":200150}}
+        self.assertEqual(spent_tokens(attempt),57559)
+        self.assertEqual(spent_tokens({"reported_tokens":1000}),1000)
+        self.assertIsNone(spent_tokens({"status":"running"}))
+        job={"data":{"budget":200000,"estimate":56000,"planner_spend":0}}
+        done={"data":{"estimate":56661,"attempts":[attempt]}}
+        self.assertIsNone(budget_check(job,[done]))
+        done["data"]["attempts"]=[{"reported_tokens":237694}]
+        self.assertIsNotNone(budget_check(job,[done]))
 
     def test_distinct_models_and_learning(self):
         ds=[TaskDivision("","gemini","work",task_id=r,role=r) for r in ("design","architecture","debugging")]

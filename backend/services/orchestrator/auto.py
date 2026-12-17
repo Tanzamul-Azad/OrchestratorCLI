@@ -36,7 +36,10 @@ _SMALL = re.compile(
     r"\b(?:simple|tiny|small|basic|mini|standalone|single[ -]page|offline|self[ -]contained|"
     r"calculator|widget|component|button|typo|label|validator|function|parser|script|utility|game|"
     r"choto|chhoto|shohoj)\b|ছোট|সহজ|গেম|ক্যালকুলেটর|বাটন", re.I)
-_BN_ACTION = re.compile(r"বানাও|বানিয়ে দাও|তৈরি করো|ঠিক করো|বদলাও|\b(?:banao|banaw|banai dao|baniye dao|kore dao|thik koro)\b", re.I)
+_BN_ACTION = re.compile(
+    r"বানাও|বানিয়ে দাও|তৈরি করো|ঠিক করো|বদলাও|যোগ করো|লিখে দাও|"
+    r"\b(?:banao|banaw|banai dao|baniye dao|kore dao|thik koro|"
+    r"(?:add|fix|update|change|edit|create|implement|refactor) (?:koro|kore dao)|likhe dao|jog koro)\b", re.I)
 
 
 def guarded(text):

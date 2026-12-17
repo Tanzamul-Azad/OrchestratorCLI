@@ -314,7 +314,8 @@ async def _assignment(job, parents, batch, capacities, active=None):
         if fits(cap, division.get("effort", "medium"), division.get("priority", "normal")):
             return pinned, None
         return None, (cap.retry_at if cap.retry_at and cap.retry_at > time.time() else None)
-    retries = {attempt["agent"] for attempt in attempts if attempt.get("retry_read_only") or attempt.get("retry_isolated")}
+    retries = {attempt["agent"] for attempt in attempts
+               if attempt.get("retry_read_only") or attempt.get("retry_isolated") or attempt.get("retry_writer")}
     options = [slug for slug in capacities if slug in WORKERS and slug not in avoid]
     if not data.get("auto_failover", True):
         options = [slug for slug in options if slug == current]
@@ -588,7 +589,7 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
         "acceptance_checks": division.get("acceptance", []),
         "prior_interrupted_attempts": [
             {key: attempt.get(key) for key in ("agent", "reason", "partial", "workspace_status")}
-            for attempt in data.get("attempts", []) if attempt["status"] == "quota"
+            for attempt in data.get("attempts", []) if attempt["status"] in ("quota", "stopped")
         ],
         "user_clarifications": data.get("user_answers") or [],
     }
@@ -935,6 +936,7 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
     status = "failed"
     changes = {}
     invalid_response = False
+    empty_answer = False
     division = data.get("division") or {}
     is_edit_task = not bool(division.get("read_only") or division.get("independent_review"))
     try:
@@ -979,6 +981,7 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
             else:
                 changes.update(output=(result.content or "")[:24000], error=str(exc))
                 invalid_response = True
+                empty_answer = not (result.content or "").strip()
         else:
             if outcome == "needs_input" and pending_q and len(data.get("user_answers") or []) < 3:
                 attempt.update(status="needs_input", reason=pending_q["question"][:200], finished_at=utc_now().isoformat())
@@ -1044,6 +1047,7 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
     except ProviderResponseError as exc:
         changes["error"] = str(exc)[:500]
         invalid_response = True
+        empty_answer = "no final response" in str(exc)
     except Exception as exc:
         changes["error"] = str(exc)[:500]
     attempt.update(status=status, reason=changes.get("error"), finished_at=utc_now().isoformat())
@@ -1053,6 +1057,15 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
         attempt["retry_isolated" if discarded else "retry_read_only"] = True
         await _update(db, job, "running", "queued", approved=None, attempts=[*attempts, attempt], error=None,
                       wait_reason="The worker returned no usable result. Trying another eligible worker.")
+        return
+    if (empty_answer and is_edit_task and not discarded and not data.get("direct")
+            and data.get("auto_failover", True) and len(attempts) < 2):
+        # The worker stopped without an answer, e.g. a CLI that ended its turn after
+        # a denied tool. The next worker checks the files as they are now.
+        attempt.update(status="stopped", retry_writer=True,
+                       workspace_status=await _workspace_checkpoint(data["workspace"]))
+        await _update(db, job, "running", "queued", approved=None, attempts=[*attempts, attempt], error=None,
+                      wait_reason="The worker stopped without an answer. Another worker is taking over.")
         return
     await _update(db, job, "running", status, attempts=[*attempts, attempt],
                   finished_at=attempt["finished_at"], **changes)

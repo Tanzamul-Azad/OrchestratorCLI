@@ -518,9 +518,14 @@ class MultimodalResumeAndStreamingTests(unittest.IsolatedAsyncioTestCase):
             await run_next(self.db)
         return (await session_runs(self.db, 1, str(repo)))[0]
 
+    def assert_handed_over(self, result):
+        # Never marked done. Another worker takes over and checks the files as they are now.
+        self.assertEqual(result["status"], "queued")
+        self.assertEqual([a["status"] for a in result["attempts"]], ["stopped"])
+
     async def test_unrelated_file_cannot_complete_a_silent_edit(self):
         result = await self._silent_edit("unrelated.txt", "new")
-        self.assertEqual(result["status"], "failed")
+        self.assert_handed_over(result)
 
     async def test_silent_same_size_dirty_edit_detected(self):
         result = await self._silent_edit("src/app.ts", "dirty 2")
@@ -529,11 +534,11 @@ class MultimodalResumeAndStreamingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_silent_rewrite_of_identical_bytes_is_not_a_change(self):
         result = await self._silent_edit("src/app.ts", "dirty 1", ["src/app.ts"])
-        self.assertEqual(result["status"], "failed")
+        self.assert_handed_over(result)
 
     async def test_silent_partial_edits_are_not_done(self):
         result = await self._silent_edit("src/app.ts", "dirty 2", ["src/app.ts", "src/other.ts"])
-        self.assertEqual(result["status"], "failed")
+        self.assert_handed_over(result)
 
     async def test_edit_worker_recovers_when_files_changed_without_final_summary(self):
         repo = self.root / "edit_repo"

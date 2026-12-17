@@ -47,9 +47,22 @@ export function usageParts(row: Stage) {
   return [u.input_tokens - u.cached_input_tokens, u.cached_input_tokens, u.output_tokens];
 }
 
+// Matches CACHED_READ_WEIGHT in backend/services/orchestrator/policy.py: providers
+// bill a cached input read at about a tenth of new input.
+const CACHED_READ_WEIGHT = 0.1;
+
+export function budgetSpend(rows: Stage[]) {
+  return rows.reduce((sum, row) => {
+    if (row.tokens == null) return sum;
+    const cached = Math.min(row.usage?.cached_input_tokens ?? 0, row.tokens);
+    return sum + Math.max(0, Math.round(row.tokens - cached * (1 - CACHED_READ_WEIGHT)));
+  }, 0);
+}
+
 export function RunLedger({message}: {message: Msg}) {
   const rows = stagesFor(message);
   const total = rows.reduce((sum, row) => sum + (row.tokens ?? 0), 0);
+  const spent = budgetSpend(rows);
   const budget = Math.max(0,...(message.divisions ?? []).map(d=>d.budget ?? 0));
   const estimate = (message.divisions ?? []).reduce((n,d)=>n+(d.estimate??0),message.reported_tokens??0);
   const partial = rows.some(row => row.tokens == null);
@@ -71,9 +84,10 @@ export function RunLedger({message}: {message: Msg}) {
     </summary>
     <div className="space-y-2 px-3 pb-3 text-[11.5px] text-zinc-600 dark:text-zinc-300">
       {budget>0 && <div className="space-y-1.5">
-        <p className="flex flex-wrap justify-between gap-2"><span>Estimated {format(estimate)}</span><span>Token budget {format(budget)}</span></p>
-        <progress className="block h-1.5 w-full accent-violet-500" value={Math.min(total,budget)} max={budget} aria-label="Reported usage against token budget"/>
-        {total>budget && <p className="text-amber-600">Usage exceeded the estimate limit during a call. Further assignments require approval.</p>}
+        <p className="flex flex-wrap justify-between gap-2"><span>Estimated {format(estimate)} · used {format(spent)}</span><span>Token budget {format(budget)}</span></p>
+        <progress className="block h-1.5 w-full accent-violet-500" value={Math.min(spent,budget)} max={budget} aria-label="Budget used"/>
+        {spent<total && <p>Cached input counts at a tenth toward the budget, as providers bill it.</p>}
+        {spent>budget && <p className="text-amber-600">This request used more than its token budget. Further assignments require approval.</p>}
       </div>}
       {breakdown && <>
         {partial && <p>Breakdown for reported stages only</p>}

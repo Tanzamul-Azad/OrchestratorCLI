@@ -999,6 +999,12 @@ class CLISubscriptionProvider(LLMProvider):
                 exe, "-p", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "acceptEdits" if worker and not read_only else "plan",
             ]
+            if worker and not read_only:
+                # Headless Claude Code refuses shell commands it cannot ask about, so an
+                # edit worker could change code but never run its tests. Allow the shell
+                # and keep publishing out of reach, as Codex's offline sandbox does.
+                argv.extend(["--allowedTools", "Bash,PowerShell",
+                             "--disallowedTools", "Bash(git push:*),PowerShell(git push:*)"])
             if not persist_session and not resume_session_id:
                 argv.append("--no-session-persistence")
             if resume_session_id:
@@ -1009,9 +1015,16 @@ class CLISubscriptionProvider(LLMProvider):
                 argv.extend(["--add-dir", img_dir])
         elif self.binary == "agy":
             writes = worker and not read_only
+            settings = {"useG1Credits": False, "modelProvider": ""}
+            if writes:
+                # Headless Antigravity cannot ask for the "command" permission. It denies
+                # it and ends the turn with an empty answer, so a worker asked to run
+                # tests or a build stops without doing anything. Edit workers may run
+                # commands, as in Claude Code and Codex. Read-only runs get no grant.
+                settings["permissions"] = {"allow": ["command(*)"]}
             argv = [
                 exe, "--input-format", "stream-json", "--output-format", "stream-json",
-                "--settings", '{"useG1Credits":false,"modelProvider":""}',
+                "--settings", json.dumps(settings, separators=(",", ":")),
                 "--mode", "accept-edits" if writes else "plan",
             ]
             if writes:

@@ -148,6 +148,10 @@ def is_quick_question(text: str) -> bool:
     ):
         return False
     # General yes/no and who/where questions, unless they name something in the project.
+    general = not _PROJECT_SCOPE.search(value) and not _FILE_PATH_REF.search(value)
+    # "Python e dataclass ki? Short e bolo": a Banglish question followed by how to answer.
+    if general and re.search(r"(?:^|\s)(?:ki|কী|কি|mane ki|keno|কেন)\s*\?", text, re.I):
+        return True
     yes_no = ("?" in text and not _PROJECT_SCOPE.search(value) and not _FILE_PATH_REF.search(value)
               and re.match(r"^(which (is|are|one)|is|are|can|could|does|do|should|will|would|where|when|who) ", value))
     return bool(yes_no or re.match(
