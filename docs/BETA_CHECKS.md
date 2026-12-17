@@ -10,6 +10,50 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## 17 December 2026 · 0.9.2-beta.16 release checks
+
+On Windows 10, these passed:
+
+- 168 backend tests, including a 50-prompt routing table in English, Bangla and Banglish
+- 4 frontend tests
+- the type checks and production builds of the app, the desktop shell and the download site
+
+The unsigned installer is 169,534,439 bytes.
+
+SHA-256 for the unsigned 0.9.2-beta.16 installer
+
+```text
+b6c08c9c1e557d4511d14bdc51d654012eadecb4b759eeebb10a75194a450edf
+```
+
+### Packaged app
+
+The packaged app (`win-unpacked`) was started from a throwaway profile, with `PATH` limited to Windows system folders so it had to use its bundled Python. Nothing was installed. These passed:
+
+- The app started in 2.3–2.4 s, and its backend reported healthy with version 0.9.2-beta.16.
+- The API refused a request without the session key.
+- A missing folder was rejected. A project and a chat were created.
+- A team setup was saved, including a custom takeover map and "always ask" before handing off.
+- A greeting was answered locally.
+- After a restart, the chat, roles, budget and takeover map were all still there.
+
+Claude Code and Antigravity reported as signed in, from this machine's own CLI logins. Codex reported as not signed in. Its launcher needs Node.js, which the limited `PATH` hid. The full install, uninstall and in-app Codex setup run in the GitHub-hosted first-run test after publishing.
+
+### Live answers
+
+These ran through the development app with Claude Code:
+
+| Request | Lane | First text | Total |
+| --- | --- | ---: | ---: |
+| What is a closure in JavaScript? | Quick (Haiku) | 2.4 s | 2.5 s |
+| Is Rust memory safe? One sentence. | Quick (Haiku) | 2.8 s | 3.1 s |
+| What does this project do? | Ask project (Sonnet) | 2.0 s | 2.8 s |
+| eta kivabe run korbo? (resumed session) | Ask project (Sonnet) | 2.6 s | 3.0 s |
+
+Before the speed work, a quick question took 3.7 s and a project question 5.3 s.
+
+"Is Rust memory safe? One sentence." used to reach the planner, which opened its answer with routing commentary. It now gets a quick answer. Read-only runs with Claude, Codex and Antigravity were each asked to edit a file, and all three left it unchanged.
+
 ## 16 December 2026 · Source integration checks
 
 On Windows 10, 138 backend tests and 10 frontend and game tests passed. The production frontend built successfully. In a disposable project, an unsaved draft survived switching files and tabs. An external edit then caused Save to show a conflict and keep both versions. Drafts are held in memory while the app stays open.
