@@ -21,7 +21,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from . import accounts
 from .base import (
@@ -111,6 +111,45 @@ def discover_codex_models() -> List[str]:
         return out
     except Exception:
         return []
+
+
+# Codex lists models a ChatGPT plan may still refuse ("not supported when using
+# Codex with a ChatGPT account"), including its own configured default. Each
+# login remembers what it refused and the model that worked instead.
+_CODEX_MODEL_TRIES = 6
+_CODEX_MODELS: Dict[str, Dict[str, Any]] = {}
+_CODEX_REJECTED = re.compile(
+    r"model_not_found|model_not_in_accessible_catalog|invalid model selection|"
+    r"model is not supported when using codex|model metadata for [^\n]* not found", re.I)
+
+
+def _codex_models_seen() -> Dict[str, Any]:
+    home = build_subscription_env("codex").get("CODEX_HOME") or str(Path.home() / ".codex")
+    return _CODEX_MODELS.setdefault(home, {"good": None, "bad": set()})
+
+
+def codex_configured_model() -> Optional[str]:
+    """The model Codex uses when none is passed: `model` in config.toml."""
+    home = build_subscription_env("codex").get("CODEX_HOME") or str(Path.home() / ".codex")
+    try:
+        import tomllib
+        with open(Path(home) / "config.toml", "rb") as handle:
+            model = tomllib.load(handle).get("model")
+    except (OSError, ValueError):
+        return None
+    return model.strip() if isinstance(model, str) and model.strip() else None
+
+
+def codex_model_rejected(stdout: str, stderr: str) -> bool:
+    """True when Codex refused the model itself, before doing any work."""
+    text = f"{stdout}\n{stderr}"
+    if '"turn.failed"' not in text and "error" not in text.lower():
+        return False
+    # Codex warns about missing metadata and carries on; only a failed turn counts.
+    failed = [line for line in text.splitlines() if "turn.failed" in line or '"type":"error"' in line
+              or line.lower().startswith("error")]
+    return any(_CODEX_REJECTED.search(line) for line in failed) or bool(
+        re.search(r"is not supported when using Codex with a ChatGPT account", text, re.I))
 
 
 def build_subscription_env(binary: str, profile=None) -> Dict[str, str]:
@@ -740,7 +779,8 @@ def _summarize_cli_error(binary: str, stdout: str, stderr: str, rc: int) -> str:
         )
     if any(term in low for term in ("not logged in", "not logged into", "please log in", "authentication required", "please sign in", "login required")):
         return f"{binary} is not signed in yet. Click Sign in inside Setup Wizard."
-    if any(term in low for term in ("model_not_found", "model_not_in_accessible_catalog", "invalid model selection")):
+    if any(term in low for term in ("model_not_found", "model_not_in_accessible_catalog", "invalid model selection",
+                                     "not supported when using codex with a chatgpt account")):
         return f"{binary} rejected the selected model (not available on your current plan)."
 
     # Prefer the tail of stderr where the actual ERROR line lives (Codex prints banner first).
@@ -1338,6 +1378,11 @@ class CLISubscriptionProvider(LLMProvider):
         active_resume = resume_session_id
         resume_fell_back = False
         finisher: Optional[asyncio.Task] = None
+        codex_seen = _codex_models_seen() if self.binary == "codex" else None
+        if codex_seen and not model and codex_seen["good"]:
+            model = codex_seen["good"]
+        model_tries = 0
+        model_fell_back = False
         while True:
             argv, cli_input, used_prompt = _prepare_argv_and_input(active_resume)
             if active_resume:
@@ -1365,6 +1410,23 @@ class CLISubscriptionProvider(LLMProvider):
                 limit = _limit_error(self.binary, stdout, stderr, failed_exit=rc != 0)
                 if limit:
                     raise limit
+            if (rc != 0 and codex_seen is not None and model_tries < _CODEX_MODEL_TRIES
+                    and codex_model_rejected(stdout, stderr)):
+                refused = model or "default"
+                codex_seen["bad"].add(refused)
+                if not model and (configured := codex_configured_model()):
+                    codex_seen["bad"].add(configured)
+                if codex_seen["good"] == refused:
+                    codex_seen["good"] = None
+                candidates = [m for m in self.default_models if m not in codex_seen["bad"]]
+                if candidates:
+                    model_tries += 1
+                    model_fell_back = True
+                    logger.info("Codex refused model %s; trying %s", refused, candidates[0])
+                    if on_activity:
+                        on_activity(f"{refused} is not available on this plan. Trying {candidates[0]}")
+                    model = candidates[0]
+                    continue
             if rc != 0 and active_resume:
                 logger.info("Native session resume failed for %s; falling back to fresh session", self.binary)
                 active_resume = None
@@ -1376,6 +1438,8 @@ class CLISubscriptionProvider(LLMProvider):
 
         if rc != 0:
             raise RuntimeError(f"{self.display_name}: {_summarize_cli_error(self.binary, stdout, stderr, rc)}")
+        if codex_seen is not None and model_fell_back and model:
+            codex_seen["good"] = model
         try:
             content, reported_model, tokens, usage = self._parse_result(stdout)
         except RuntimeError:

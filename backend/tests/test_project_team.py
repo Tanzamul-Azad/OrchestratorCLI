@@ -87,6 +87,24 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         done["data"]["attempts"]=[{"reported_tokens":237694}]
         self.assertIsNotNone(budget_check(job,[done]))
 
+    def test_planner_final_review_is_not_duplicated(self):
+        from backend.services.orchestrator.team import add_final_review, redundant_final_reviews
+        d = lambda tid, role="implementation", after=(), **kw: TaskDivision("", "codex", tid, task_id=tid, role=role,
+                                                                             depends_on=list(after), **kw)
+        plan = [d("export-impl"), d("report-impl"), d("export-tests", "testing", ["export-impl"]),
+                d("report-tests", "testing", ["report-impl"]),
+                d("final-review", "review", ["export-tests", "report-tests"], read_only=True)]
+        agents = {"codex": "Codex", "claude": "Claude"}
+        add_final_review(plan, agents, {}, "claude-cli")
+        self.assertEqual([x.task_id for x in plan],
+                         ["export-impl", "report-impl", "export-tests", "report-tests", "leader-review"])
+        # A review the user asked for on its own, or one other work depends on, stays.
+        self.assertEqual(redundant_final_reviews([d("review", "review", read_only=True)]), [])
+        kept = [d("audit", "review", read_only=True), d("fix", "debugging", ["audit"])]
+        self.assertEqual(redundant_final_reviews(kept), [])
+        partial = [d("a"), d("b"), d("check-a", "review", ["a"], read_only=True)]
+        self.assertEqual(redundant_final_reviews(partial), [])
+
     def test_distinct_models_and_learning(self):
         ds=[TaskDivision("","gemini","work",task_id=r,role=r) for r in ("design","architecture","debugging")]
         policy=Policy(routes={"design":Route(agent="claude",model="sonnet"),

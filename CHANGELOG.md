@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 0.9.2-beta.16 · 17 December 2026
 
+- Claude and Antigravity workers can now run your tests and commands while they edit. Before, Antigravity stopped with no answer as soon as it tried to run a command, and Claude edited files but could not check them. `git push` stays blocked for every worker.
+- When a worker stops without an answer, another worker takes over from the current files instead of the task failing. If the replacement also stops, the task pauses and asks before spending more.
+- If your ChatGPT plan refuses Codex's default model, Orchestrator tries the next model Codex lists and remembers the one that works.
+- The token budget counts cached input at a tenth, as providers bill it. One small Claude edit re-reads about 25,000 cached tokens per turn, which used to trip the budget on its own.
+- Plans no longer run the final review twice when you ask for a review: the automatic final check covers it.
+- Banglish and Bangla edits that name a file ("budget.py te summary command add koro") start work directly, and Banglish general questions ("dataclass ki? short e bolo") get a quick answer.
 - Clearer, calmer interface: text meets WCAG AA contrast in both themes, every control shows a focus ring when you use the keyboard, and animation stops when Windows asks for reduced motion.
 - The download page and README explain what to do when SmartScreen stops the unsigned installer.
 - Takeover map. Choose who takes over when Claude, Codex or Antigravity reaches its limit (Team & instructions → Limits). If catching the next agent up would cost more than your threshold, the task pauses and asks: hand off, wait for the reset, or stop.

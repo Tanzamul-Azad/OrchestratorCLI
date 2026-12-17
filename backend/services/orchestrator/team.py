@@ -16,8 +16,39 @@ class InvalidTeamPlan(ValueError):
     pass
 
 
+def redundant_final_reviews(divisions):
+    """Planner reviews that duplicate the automatic final check.
+
+    A read-only review that edits nothing, comes after every other task and that
+    nothing depends on is what the leader review already does. Planners add one
+    when the user says "review the work", despite being told not to.
+    """
+    if len(divisions) < 2:
+        return []
+    by_id = {d.task_id: d for d in divisions}
+
+    def ancestors(division):
+        seen, stack = set(), list(division.depends_on or [])
+        while stack:
+            task_id = stack.pop()
+            if task_id in by_id and task_id not in seen:
+                seen.add(task_id)
+                stack.extend(by_id[task_id].depends_on or [])
+        return seen
+
+    needed = {dep for d in divisions for dep in (d.depends_on or [])}
+    return [
+        d for d in divisions
+        if d.task_id not in needed and d.role == "review" and not d.owns_files
+        and (d.read_only or d.independent_review)
+        and ancestors(d) >= {other.task_id for other in divisions if other is not d}
+    ]
+
+
 def add_final_review(divisions, agents, capacities, planner, **options):
     """Join every validated branch. A blocked verdict must fail the run."""
+    for duplicate in redundant_final_reviews(divisions):
+        divisions.remove(duplicate)
     if not divisions:
         return
     if len(divisions) >= MAX_DIVISIONS or any(d.task_id == "leader-review" for d in divisions):
