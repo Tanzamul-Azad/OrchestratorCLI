@@ -18,7 +18,7 @@ import aiosqlite
 from backend.utils import utc_now
 
 from ..providers import accounts
-from . import switching, isolated, economy, failover
+from . import switching, isolated, economy, failover, project_checks
 from .answer_links import relative_file_links
 from .intent import local_tools_only
 from .native_sessions import (
@@ -99,9 +99,15 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
     if context.task_state.get("policy") and context.task_state["policy"].isolated and workspace:
         for entry in divisions:
             if isolated.eligible(entry):
+                # A test task may read a file an earlier task in this plan creates. It exists
+                # by the time the test task starts; the copy is checked again then.
+                planned = {name.casefold() for other in divisions if other is not entry
+                           and other.get("task_id") in (entry.get("depends_on") or [])
+                           for name in other.get("owns_files", [])}
                 try:
                     for name in entry["owns_files"] + entry.get("reads_files", []):
-                        isolated.checked(Path(workspace).resolve(), name, allow_new=name in entry["owns_files"])
+                        isolated.checked(Path(workspace).resolve(), name,
+                                         allow_new=name in entry["owns_files"] or name.casefold() in planned)
                 except (OSError, ValueError, RuntimeError):
                     continue
                 candidates.append(entry)
@@ -562,12 +568,22 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
         verified = {name: digest for p in parents for name, digest in (p["data"].get("verified_inputs") or {}).items()}
         if any(m["path"] in verified and verified[m["path"]] != m.get("sha256") for m in measurements):
             raise RuntimeError("A tested input changed before final review. Run the checks again.")
+    test_run = None
+    if (division.get("task_id") == "leader-review"
+            and any(p["status"] == "done" and not p["data"]["division"].get("read_only") for p in parents)
+            and project_checks.commands_allowed(data.get("request") or "", data.get("guidance") or "")):
+        on_activity("Running the project's tests before the final check")
+        test_run = await project_checks.run_project_tests(workspace)
+        if test_run:
+            on_activity(f"Project tests {'passed' if test_run.get('passed') else 'did not pass'} "
+                        f"({test_run['command']}, {test_run['seconds']}s)")
     sources = {}
     if measurements and data.get("share_new_sources"):
         sources = await asyncio.to_thread(economy.shared_sources, workspace, data["request"], division, parents)
         if sources:
             on_activity("Reused verified sources from this run")
     context = {
+        "orchestrator_test_run": test_run,
         "backend_file_measurements": measurements,
         "dispatch": {
             "automatic_final_review": division.get("task_id") == "leader-review",
@@ -607,6 +623,8 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
                      "Run each requested test as a standalone command for the review log.")
     if division.get("owns_files"):
         rules.append("Edit only the listed edit paths.")
+    if not (division.get("read_only") or division.get("independent_review")):
+        rules.append("Delete temporary folders you create, such as a pytest --basetemp folder, before finishing.")
     if division.get("read_only") or division.get("independent_review"):
         rules.append("Read only. Never edit files.")
     if division.get("independent_review"):
@@ -616,6 +634,9 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
     if division.get("role") == "testing" and not division.get("independent_review"):
         rules.append("Read only missing inputs in one batch. Group test edits in one patch. Run requested tests "
                      "once unless a fix needs retesting. Report exact checks, totals, failures and unverified items.")
+    if test_run:
+        rules.append("orchestrator_test_run is a fresh run of the project's whole test suite after the last edit. "
+                     "Use it as the final test evidence and do not run it again.")
     if division.get("task_id") == "leader-review":
         rules.append("Audit the supplied evidence first. If sufficient, give the verdict now without tools. "
                      "Check exit codes, test counts, file measurements and gaps. Batch only essential missing reads.")

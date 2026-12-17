@@ -32,7 +32,13 @@ _rr_index: Dict[int, int] = {}
 
 # In-memory cache for provider health statuses (A-MED-01)
 _provider_health_cache: Dict[str, ProviderHealthStatus] = {}
-_response_times: Dict[str, float] = {}
+# Moving average per (provider, lane). A 30 s planner call must not make the same
+# provider look slow for a 2 s quick answer.
+_response_times: Dict[Tuple[str, str], float] = {}
+
+
+def call_lane(quick: bool, read_workspace: Optional[str], tier: Optional[str]) -> str:
+    return tier or ("ask" if read_workspace else "quick" if quick else "default")
 # Measured Windows median cold-start priors (ms) before live samples arrive.
 _DEFAULT_LATENCY_MS: Dict[str, float] = {
     "claude-cli": 3200.0,
@@ -88,6 +94,7 @@ class ProviderRouter:
         routing_strategy: str = "auto",
         user_id: int = 0,
         preferred_provider_id: Optional[str] = None,
+        lane: str = "default",
     ) -> List[ProviderConfig]:
         """Order enabled configs per orchestrator routing strategy (CRIT-005)."""
         enabled = [
@@ -124,7 +131,7 @@ class ProviderRouter:
         elif strategy in ("fastest", "fast"):
             latencies = {
                 c.provider_id: _response_times.get(
-                    c.provider_id,
+                    (c.provider_id, lane),
                     _DEFAULT_LATENCY_MS.get(c.provider_id, float(c.priority * 300)),
                 )
                 for c in available
@@ -176,11 +183,13 @@ class ProviderRouter:
         session_mode: str = "ask",
         resume_prompt: Optional[Union[str, Dict[str, str]]] = None,
     ) -> Tuple[CompletionResult, RoutingDecision]:
+        lane = call_lane(quick, read_workspace, tier)
         ordered = self.order_configs(
             configs,
             routing_strategy=routing_strategy,
             user_id=user_id,
             preferred_provider_id=preferred_provider_id,
+            lane=lane,
         )
 
         # Only an explicit choice (or no remaining active CLI) should block
@@ -315,8 +324,8 @@ class ProviderRouter:
                                 mode_kind=session_mode,
                             )
                     elapsed = (time.monotonic() - started) * 1000
-                    old_time = _response_times.get(cfg.provider_id, elapsed)
-                    _response_times[cfg.provider_id] = old_time * 0.7 + elapsed * 0.3
+                    old_time = _response_times.get((cfg.provider_id, lane), elapsed)
+                    _response_times[(cfg.provider_id, lane)] = old_time * 0.7 + elapsed * 0.3
                     _provider_health_cache[cfg.provider_id] = ProviderHealthStatus.HEALTHY
                     observe_worker_capacity(cfg.provider_id.removesuffix("-cli"), result.raw)
                     

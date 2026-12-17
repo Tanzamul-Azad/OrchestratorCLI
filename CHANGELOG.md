@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 0.9.2-beta.16 · 17 December 2026
 
+- Before the final check of a team run, Orchestrator runs your project's tests once itself (pytest, or `npm test` when the project defines it) and gives the result to the reviewer. Before, the read-only reviewer could not run the suite, so a correct run could end as "blocked". It is skipped when you ask for no commands.
+- Faster team runs with Parallel copies on: test tasks for files that an earlier task creates can now run side by side too. In a two-feature test, the run took 127 s instead of 210 s.
+- Quick answers stay on the fastest model. Response times are now tracked per kind of call, so a slow planning call no longer sends the next quick question to a slower provider.
+- Workers delete temporary folders they create, such as pytest output folders, before they finish.
 - Claude and Antigravity workers can now run your tests and commands while they edit. Before, Antigravity stopped with no answer as soon as it tried to run a command, and Claude edited files but could not check them. `git push` stays blocked for every worker.
 - When a worker stops without an answer, another worker takes over from the current files instead of the task failing. If the replacement also stops, the task pauses and asks before spending more.
 - If your ChatGPT plan refuses Codex's default model, Orchestrator tries the next model Codex lists and remembers the one that works.

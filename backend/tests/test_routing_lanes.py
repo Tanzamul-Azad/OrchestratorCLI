@@ -69,5 +69,28 @@ class LocalDispatchTests(unittest.TestCase):
                 self.assertIsNone(bounded_scope(text))
 
 
+class LaneLatencyTests(unittest.TestCase):
+    """A slow planner call on one provider does not move quick answers elsewhere."""
+
+    def test_latency_is_kept_per_lane(self):
+        from backend.services.orchestrator import router as router_module
+        from backend.services.providers.base import ProviderConfig
+        configs = [ProviderConfig(pid, pid, extra={"cli_subscription": True})
+                   for pid in ("claude-cli", "codex-cli", "gemini-cli")]
+        saved = dict(router_module._response_times)
+        self.addCleanup(lambda: (router_module._response_times.clear(), router_module._response_times.update(saved)))
+        router_module._response_times.clear()
+        router_module._response_times.update({("claude-cli", "plan"): 31000.0, ("codex-cli", "plan"): 9000.0,
+                                              ("claude-cli", "quick"): 2500.0, ("codex-cli", "quick"): 5100.0})
+        order = lambda lane: [c.provider_id for c in router_module.ProviderRouter.order_configs(
+            router_module.ProviderRouter.__new__(router_module.ProviderRouter), configs,
+            routing_strategy="fastest", lane=lane)]
+        self.assertEqual(order("quick")[0], "claude-cli")
+        self.assertEqual(order("plan")[0], "codex-cli")
+        self.assertEqual(router_module.call_lane(True, None, None), "quick")
+        self.assertEqual(router_module.call_lane(True, "C:/p", None), "ask")
+        self.assertEqual(router_module.call_lane(False, None, "plan"), "plan")
+
+
 if __name__ == "__main__":
     unittest.main()
