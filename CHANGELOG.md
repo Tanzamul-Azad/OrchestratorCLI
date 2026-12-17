@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 0.9.2-beta.16 · 17 December 2026
 
+- Quality levels in Team & instructions: Fast, Balanced (default) and Best. Best gives each CLI its own model and effort, as when you use it directly. On the same two-feature task, `@claude` on Best wrote 32 passing tests, as many as Claude Code used directly, with 230k tokens instead of 381k. Balanced wrote 26, up from 21, with 184k instead of 276k.
+- Edit workers no longer get low effort on small tasks unless the project is set to Fast. Small read-only lookups stay quick.
+- Workers are told to test boundaries, empty and invalid input and data safety, and to fail on bad input with a clear message instead of a traceback.
+- Choose the model for quick answers and for project questions per project. A model picked in the chat still wins.
+- Model lists leave out models your Codex plan has refused.
 - Claude Code workers no longer load your global MCP servers and plugins, about 10,000 tokens on every step. Turn on "Workers may use MCP servers" in Team & instructions if a project needs them.
 - Parallel copies use git worktrees in git projects. Each parallel edit task works in its own worktree outside your project, starting from your current files, uncommitted changes included. A task can now own up to 10 files instead of one.
 - Only changes to a task's own files are merged back, three ways, so your edits made meanwhile are kept. If you changed the same lines, nothing is applied and the task stops and says why. Changes to other files are discarded and listed in the task's report.

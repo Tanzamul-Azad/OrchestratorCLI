@@ -136,9 +136,18 @@ class TieringAndActivityTests(unittest.TestCase):
                 _selected_model({"division": {"short": "claude", "effort": "small", "priority": "normal"}}, "claude"),
                 "claude-sonnet-5-5",
             )
+            small = {"short": "claude", "effort": "small", "priority": "normal"}
+            # Fast lowers the effort on small tasks. Balanced keeps the CLI's own effort.
+            self.assertEqual(_selected_effort({"division": small, "quality": "fast"}, "claude"), "low")
+            self.assertIsNone(_selected_effort({"division": small}, "claude"))
+            self.assertIsNone(_selected_effort({"division": {**small, "short": "codex"}}, "codex"))
+            self.assertEqual(_selected_effort({"division": {**small, "read_only": True}}, "claude"), "low")
+            # Best uses the CLI's own model, as when it is used directly; a project route still wins.
+            self.assertIsNone(_selected_model({"division": small, "quality": "best"}, "claude"))
             self.assertEqual(
-                _selected_effort({"division": {"short": "claude", "effort": "small", "priority": "normal"}}, "claude"),
-                "low",
+                _selected_model({"division": {**small, "route": {"agent": "claude", "model": "claude-haiku-5-5"}},
+                                 "quality": "best"}, "claude"),
+                "claude-haiku-5-5",
             )
             self.assertIsNone(
                 _selected_model({"division": {"short": "claude", "effort": "large", "priority": "normal"}}, "claude")
@@ -209,6 +218,30 @@ class FastRoutingAndCancelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan.metadata["auto_decision"]["strategy"], "ask")
         joined = "\n".join(m.content for m in captured_messages)
         self.assertIn("demo-portfolio", joined)
+
+    async def test_project_choice_for_project_questions_is_used(self):
+        from backend.services.orchestrator.policy import Policy
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root), "ki niye eta?")
+        ctx.append_history("user", "ki niye eta?")
+        ctx.task_state["policy"] = Policy(routes={"ask": {"agent": "codex", "model": "gpt-6-astra", "effort": "high"}})
+        seen = {}
+
+        async def fake_complete(configs, messages, **kwargs):
+            seen.update(kwargs)
+            return (
+                CompletionResult("A React portfolio.", "gpt-6-astra", "codex-cli", tokens_used=90),
+                RoutingDecision("codex-cli", "gpt-6-astra", "primary provider"),
+            )
+
+        with (
+            patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+            patch.object(engine.router, "complete_with_fallback", side_effect=fake_complete),
+        ):
+            # The chat sends the global Orchestrator model when none is picked in the chat.
+            await engine.run(self.db, 1, ctx, model="claude-opus-5-5", mode="auto")
+        self.assertEqual((seen["preferred_provider_id"], seen["model"], seen["effort"]),
+                         ("codex-cli", "gpt-6-astra", "high"))
 
     async def test_cancel_run_stops_queued_and_running_jobs(self):
         ctx = SharedContext(1, str(self.root), "Check files")

@@ -6,8 +6,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# "quick" and "ask" are chat lanes, not team roles: quick answers and project questions.
 Role = Literal["planner", "requirements", "architecture", "design", "implementation",
-               "debugging", "routine", "testing", "review"]
+               "debugging", "routine", "testing", "review", "quick", "ask"]
+# fast: cheaper models and low effort on small tasks. balanced: each CLI's own effort.
+# best: each CLI's own model and effort, as when the CLI is used directly.
+Quality = Literal["fast", "balanced", "best"]
 Agent = Literal["codex", "gemini", "claude"]
 
 
@@ -24,6 +28,7 @@ class Policy(BaseModel):
     budget: int = Field(default=200000, ge=0, le=10000000, strict=True)
     decisions: str = Field(default="", max_length=3000)
     adapt: bool = True
+    quality: Quality = "balanced"
     isolated: bool = False
     # Claude Code workers skip the user's global MCP servers and plugins (about 10k
     # tokens on every turn) unless the project needs them.

@@ -156,6 +156,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
             "critical_models": context.task_state.get("critical_models", {}),
             "worker_efforts": context.task_state.get("worker_efforts", {}),
             "worker_mcp": bool(policy and policy.worker_mcp),
+            "quality": policy.quality if policy else "balanced",
             "image_paths": list(context.task_state.get("image_paths") or []),
             "auto_failover": context.task_state.get("auto_failover", True),
             "handoff": failover.settings_from(policy),
@@ -264,7 +265,10 @@ def _selected_model(data, slug):
     model = data.get("worker_models", {}).get(slug)
     if not model and slug == data["division"]["short"]:
         model = data.get("requested_model")
-    if (not model and slug == "gemini" and data["division"].get("effort") == "small"
+    quality = data.get("quality", "balanced")
+    if quality == "best":
+        return model
+    if (not model and quality == "fast" and slug == "gemini" and data["division"].get("effort") == "small"
             and data["division"].get("priority") != "critical" and not data.get("worker_efforts", {}).get(slug)):
         model = next((m for m in WORKERS[slug].default_models if m == "gemini-4-hydrogen-low"), None)
     if (not model and slug == "claude" and data["division"].get("priority") != "critical"
@@ -283,7 +287,11 @@ def _selected_effort(data, slug):
     if route.get("agent") == slug and route.get("effort"):
         return route["effort"]
     effort = data.get("worker_efforts", {}).get(slug)
-    if not effort and slug in ("codex", "claude") and data["division"].get("effort") == "small" and data["division"].get("priority") != "critical":
+    quality = data.get("quality", "balanced")
+    # Balanced keeps small read-only lookups quick but lets edits use the CLI's own effort.
+    lowered = quality == "fast" or (quality == "balanced" and data["division"].get("read_only"))
+    if (not effort and lowered and slug in ("codex", "claude")
+            and data["division"].get("effort") == "small" and data["division"].get("priority") != "critical"):
         return "low"
     return effort
 
@@ -651,6 +659,9 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
         rules.append("Edit only the listed edit paths.")
     if not (division.get("read_only") or division.get("independent_review")):
         rules.append("Delete temporary folders you create, such as a pytest --basetemp folder, before finishing.")
+        if division.get("role") != "testing":
+            rules.append("Handle invalid input with a clear message and exit code, not a traceback. "
+                         "Never let a command overwrite or delete the user's existing data by accident.")
     if division.get("read_only") or division.get("independent_review"):
         rules.append("Read only. Never edit files.")
     if division.get("independent_review"):
@@ -658,7 +669,9 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
     if measurements:
         rules.append("Use backend_file_measurements for exact size and line counts. Trust them over worker estimates.")
     if division.get("role") == "testing" and not division.get("independent_review"):
-        rules.append("Read only missing inputs in one batch. Group test edits in one patch. Run requested tests "
+        rules.append("Read only missing inputs in one batch. Test what a careful reviewer would: normal use, "
+                     "boundaries, empty and missing input, special characters, invalid input and its error, and "
+                     "that the user's data is never damaged. Group test edits in one patch. Run requested tests "
                      "once unless a fix needs retesting. Report exact checks, totals, failures and unverified items.")
     if test_run:
         rules.append("orchestrator_test_run is a fresh run of the project's whole test suite after the last edit. "

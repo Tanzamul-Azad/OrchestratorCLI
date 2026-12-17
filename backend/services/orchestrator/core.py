@@ -414,7 +414,19 @@ class OrchestratorEngine:
                     else "Hi! What would you like to work on?",
                     model="local-reply",
                 )
-        preferred_llm = preferred_provider_key or await self.resolve_preferred_llm_id(db, preferred_provider_db_id)
+        lane_provider = None
+        if mode == "answer" and not plan_only and not (preferred_provider_key or preferred_provider_db_id):
+            # The project's choice for quick answers or project questions. It beats the global
+            # Orchestrator model; a model picked in the chat comes with its provider and wins.
+            # The router gives the model and effort only to this provider, so a failover uses
+            # the other provider's defaults.
+            routes = getattr(ctx.task_state.get("policy"), "routes", None) or {}
+            lane_route = routes.get("ask" if ask_project else "quick")
+            if lane_route:
+                lane_provider = lane_route.agent + "-cli"
+                model = lane_route.model or None
+                effort = effort or lane_route.effort or None
+        preferred_llm = preferred_provider_key or lane_provider or await self.resolve_preferred_llm_id(db, preferred_provider_db_id)
         if preferred_llm is None:
             preferred_llm = _infer_preferred_provider_from_model(model or self.default_model)
         if preferred_llm is None and orch_cfg.get("default_provider_id"):

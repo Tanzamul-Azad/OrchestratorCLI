@@ -5,12 +5,19 @@ import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
 import type { ChatModelGroup } from "./GlobalChatBar";
 
+const lanes = {quick: "Quick answers", ask: "Project questions"};
 const roles = {
   planner: "Team lead", requirements: "Requirements", architecture: "Architecture", design: "UI & design",
   implementation: "Implementation", debugging: "Debugging", routine: "Small tasks", testing: "Tests", review: "Final review",
 };
 type Choice = {agent:string; model:string; effort:string};
-type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; worker_mcp?:boolean; instructions:string;
+type Quality = "fast"|"balanced"|"best";
+const qualities: [Quality,string,string][] = [
+  ["fast","Fast","Lighter models and low effort on small tasks. Fewest tokens."],
+  ["balanced","Balanced","Lighter Claude model on small tasks; every edit uses each CLI's own effort."],
+  ["best","Best","Each CLI's own model and effort, as when you use it directly. Most tokens."],
+];
+type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; worker_mcp?:boolean; quality?:Quality; instructions:string;
   handoff?:Record<string,string[]>; handoff_ask_above?:number};
 const agentNames: Record<string,string> = {claude:"Claude", codex:"Codex", gemini:"Antigravity"};
 const defaultTakeover: Record<string,string[]> = {claude:["codex","gemini"], codex:["claude","gemini"], gemini:["claude","codex"]};
@@ -99,13 +106,22 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
         </div>
         <div className="space-y-4 overflow-y-auto px-6 py-4">
           {tab==="Roles" && <>
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-medium">Quality</legend>
+              <div role="radiogroup" aria-label="Quality" className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-500/20 p-1">
+                {qualities.map(([value,label])=><button type="button" key={value} role="radio" aria-checked={(form.quality||"balanced")===value}
+                  onClick={()=>setForm({...form,quality:value})}
+                  className={"rounded-md py-1.5 text-xs "+((form.quality||"balanced")===value?"bg-violet-600 font-medium text-white":"text-zinc-600 hover:bg-zinc-500/10 dark:text-zinc-300")}>{label}</button>)}
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">{qualities.find(q=>q[0]===(form.quality||"balanced"))?.[2]} A model you choose below always wins.</p>
+            </fieldset>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span>Choose a model per role. Auto uses eligible agents.</span>
               <button onClick={example} disabled={!choices.length} className="font-medium text-violet-600 dark:text-violet-300">Fill available examples</button>
             </div>
             {!choices.length && <p className="text-xs text-amber-600">Connect a provider in Settings to choose models.</p>}
             <div className="divide-y divide-zinc-500/15">
-              {Object.entries(roles).map(([role,title])=>{
+              {Object.entries({...lanes,...roles}).map(([role,title])=>{
                 const r=form.routes[role];
                 const value=r?r.agent+"|"+r.model:"";
                 const known=choices.some(g=>g.provider===r?.agent+"-cli" && (!r.model || g.models.includes(r.model)));

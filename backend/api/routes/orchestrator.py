@@ -275,6 +275,17 @@ async def _resolve_provider_id_from_plan(
     )
 
 
+def _offered_models(provider_id: str, impl) -> List[str]:
+    """The provider's models, minus those this account has refused (Codex on ChatGPT plans)."""
+    if not impl:
+        return []
+    refused: set = set()
+    if provider_id == "codex-cli":
+        from backend.services.providers.cli_llm import _codex_models_seen
+        refused = _codex_models_seen()["bad"]
+    return [model for model in impl.default_models if model not in refused]
+
+
 @router.post("/dispatch", response_model=DispatchResponse)
 async def dispatch_task(
     request: DispatchRequest,
@@ -1347,7 +1358,7 @@ async def list_orchestrator_brains(
             "display_name": cfg.display_name,
             "auth_type": "subscription_cli" if is_cli else "api_key",
             "default_model": cfg.default_model or "",
-            "models": list(impl.default_models) if impl else [],
+            "models": _offered_models(cfg.provider_id, impl),
             "ready": ready,
             "enabled": cfg.enabled,
             "priority": cfg.priority,
