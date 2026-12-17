@@ -197,3 +197,25 @@ def local_tools_only(text: str) -> bool:
     """Narrow the CLI tool catalogue only on explicit offline requests."""
     return bool(re.search(r"(?:^|[.!?\n]\s*)(?:no network\b|offline only\b|without network access\b)", text, re.I)
                 and not re.search(r"[$@]|\b(?:plugins?|skills?|mcp|connectors?|subagents?)\b", text, re.I))
+
+
+# Bengali words written in Latin letters that Hindi does not share. Models given
+# only "reply in the user's language" often answer Banglish in Hindi.
+_BANGLISH = re.compile(
+    r"\b(?:ki|koro|kore|korbo|korte|korchi|korcho|korbe|kivabe|kibhabe|keno|ache|achhe|achi|hoy|hobe|hocche|"
+    r"bolo|bolben|dao|diyo|ekta|amar|amake|tumi|tomar|apni|apnar|ami|kothay|kothai|eta|oita|ota|gula|gulo|"
+    r"jonno|shob|sob|shudhu|dekho|dekhao|bujhi|bujhte|lagbe|parbo|parben|chai|theke|ekhane|kemon|kokhon)\b",
+    re.I)
+_BENGALI_SCRIPT = re.compile(r"[\u0980-\u09ff]")
+
+
+def reply_language_rule(text: str) -> str:
+    """An explicit reply-language instruction for Bengali and Banglish, else empty."""
+    text = text or ""
+    if _BENGALI_SCRIPT.search(text):
+        return " The user writes Bengali. Reply in Bengali."
+    if len({m.group(0).casefold() for m in _BANGLISH.finditer(text)}) >= 2:
+        return (" The user writes Bengali in Latin letters (Banglish). Reply in Banglish, "
+                "not Hindi or Urdu. Keep code, file names and technical terms in English.")
+    return ""
+

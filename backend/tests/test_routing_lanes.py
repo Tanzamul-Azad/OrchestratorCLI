@@ -92,5 +92,22 @@ class LaneLatencyTests(unittest.TestCase):
         self.assertEqual(router_module.call_lane(False, None, "plan"), "plan")
 
 
+class ReplyLanguageTests(unittest.TestCase):
+    def test_banglish_and_bengali_get_an_explicit_rule(self):
+        from backend.services.orchestrator.intent import reply_language_rule
+        for text in ("Python e decorator ki? Short e bolo", "ei project e monthly total kothay calculate hoy?",
+                     "eta kivabe run korbo?", "category filter er test gula run kore dekho"):
+            with self.subTest(text=text):
+                self.assertIn("Banglish", reply_language_rule(text))
+        self.assertIn("Bengali", reply_language_rule("ডেকোরেটর কী? ছোট করে বলো"))
+
+    def test_english_and_hindi_get_none(self):
+        from backend.services.orchestrator.intent import reply_language_rule
+        for text in ("Is Rust memory safe? One sentence.", "Decorator kya hai? Short mein batao",
+                     "Add a summary command to budget.py", "Explain the key idea of this function"):
+            with self.subTest(text=text):
+                self.assertEqual(reply_language_rule(text), "")
+
+
 if __name__ == "__main__":
     unittest.main()

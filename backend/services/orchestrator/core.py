@@ -22,7 +22,7 @@ from ..providers.registry import get_provider_registry
 from .context import SharedContext
 from .policy import Policy, history as project_history, narrow_edit
 from .economy import narrow_read
-from .intent import is_broad_ui_request, is_quick_question, resolve_follow_up
+from .intent import is_broad_ui_request, is_quick_question, reply_language_rule, resolve_follow_up
 from .decomposer import (
     ORCHESTRATOR_SYSTEM_PROMPT,
     build_plan_from_dict,
@@ -539,7 +539,7 @@ class OrchestratorEngine:
                      "risks and measurable acceptance checks. Do not execute or claim any work. "
                      if plan_only else "Answer the user's question directly and concisely. ") +
                     "Do not call tools, inspect the workspace or modify files. Reply in the user's language."
-                )),
+                ) + reply_language_rule(task)),
                 *digest_msgs,
                 *ctx.brief(5),
             ]
@@ -569,7 +569,8 @@ class OrchestratorEngine:
                         call_kwargs["session_mode"] = "ask"
                         base_resume = (
                             "Continue in the same read-only project session. Answer concisely in the user's language, "
-                            "cite relative paths, and never modify files.\n\nUser:\n" + task
+                            "cite relative paths, and never modify files." + reply_language_rule(task)
+                            + "\n\nUser:\n" + task
                         )
                         # Each provider resumes its own session. Replay what it missed
                         # since its last reply here, e.g. turns answered by another model.
@@ -658,6 +659,8 @@ class OrchestratorEngine:
         )
         user_prompt = (
             f"User request:\n{task}\n\n"
+            + (f"Language:{reply_language_rule(task)}\n\n" if reply_language_rule(task) else "")
+            +
             f"Enabled CLI agents (use these EXACT short IDs in divisions[].short): {agent_list}\n"
             f"Workspace: {ctx.workspace_path or 'not set'}\n"
             f"Session id: {ctx.session_id}. Requested mode: {mode}."
