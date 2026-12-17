@@ -10,6 +10,22 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## 18 December 2026 · 0.9.2-beta.17
+
+Beta.17 fixes how the live checklist shows steps that a worker writes as task-list boxes, and labels tasks that run in their own git worktree. On Windows 10, 221 backend tests, 5 frontend tests and the type checks passed, and the packaged app passed the same checks as beta.16.
+
+The unsigned installer is 169,559,372 bytes.
+
+SHA-256 for the unsigned 0.9.2-beta.17 installer
+
+```text
+b96917d6aac761d34dd55ae090cb26a413a314c76080d5f0fc5f6fddffcff8a2
+```
+
+### Hosted install test of beta.16
+
+On a fresh GitHub-hosted Windows runner, the public beta.16 page and installer passed all 12 checks: download with the pinned checksum, per-user setup in a path with spaces, updater and project links, the session key, first launch without inherited sign-ins, folder and setup checks, settings and chat after a restart, in-app Codex setup with a private Node.js, and uninstall.
+
 ## 17 December 2026 · 0.9.2-beta.16 release checks
 
 On Windows 10, these passed:
