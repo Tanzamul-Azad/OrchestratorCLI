@@ -148,7 +148,7 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>
               <span>Parallel copies
-                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Run independent single-file edits at the same time, each in its own copy.</span>
+                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Run independent edits at the same time. In a git project each gets its own worktree and only its own files are merged back. Elsewhere, single-file edits get a copy.</span>
               </span>
             </label>
             <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>

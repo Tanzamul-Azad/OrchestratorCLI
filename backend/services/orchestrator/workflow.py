@@ -18,7 +18,7 @@ import aiosqlite
 from backend.utils import utc_now
 
 from ..providers import accounts
-from . import switching, isolated, economy, failover
+from . import switching, isolated, economy, failover, worktrees
 from .answer_links import relative_file_links
 from .intent import local_tools_only
 from .native_sessions import (
@@ -95,17 +95,17 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
     workspace = context.workspace_path
     history = worker_history(context)
     guidance = context.task_state.get("instructions", "")
-    candidates = []
-    if context.task_state.get("policy") and context.task_state["policy"].isolated and workspace:
-        for entry in divisions:
-            if isolated.eligible(entry):
-                try:
-                    for name in entry["owns_files"] + entry.get("reads_files", []):
-                        isolated.checked(Path(workspace).resolve(), name, allow_new=name in entry["owns_files"])
-                except (OSError, ValueError, RuntimeError):
-                    continue
-                candidates.append(entry)
     policy = context.task_state.get("policy")
+    candidates = []
+    if policy and policy.isolated and workspace:
+        # A git project runs each isolated edit in its own worktree. Other folders
+        # use a single-file copy. Anything else runs in the project folder.
+        try:
+            modes = await asyncio.to_thread(worktrees.modes, workspace, divisions)
+        except Exception:  # noqa: BLE001 - isolation is optional, planning must go on
+            logger.warning("Could not check parallel copies for %s", workspace, exc_info=True)
+            modes = [None] * len(divisions)
+        candidates = [entry for entry, mode in zip(divisions, modes) if mode]
     planner_spend = (metadata.get("reported_tokens") or (16000 if metadata.get("provider_id") else 0))
     planner_spend += context.task_state.get("failed_call_reserve", 0)
     planner_spend += sum(p.get("reported_tokens") or 16000 for p in metadata.get("rejected_planners", []))
@@ -406,6 +406,37 @@ def _workspace_links(summary, stage):
                              lambda _: f"`{name}`", summary)
             summary = summary.replace(link, name)
     return summary
+
+
+async def _run_in_worktree(tree, invoke, on_activity):
+    """Run the worker in its git worktree, then merge its owned files into the project.
+
+    Only a "done" report is applied. Changes to other files are discarded and listed.
+    An overlap with the user's own edits blocks the task and changes nothing.
+    """
+    on_activity("Working in a separate git worktree")
+    result = await invoke(str(tree.directory))
+    try:
+        completed, summary = _parse_report(result.content or "")
+    except (TypeError, ValueError):
+        return result  # a question or an unusable report; nothing is applied
+    summary = tree.relink(summary)
+    if not completed:
+        result.content = json.dumps({"status": "blocked", "summary": summary})
+        return result
+    try:
+        outcome = await tree.apply()
+    except (OSError, ValueError) as exc:
+        on_activity("Changes not applied")
+        result.content = json.dumps({"status": "blocked",
+                                     "summary": f"Could not apply the changes. {exc}\n\nWorker report:\n{summary}"})
+        return result
+    on_activity("Applied checked files" if outcome.applied else "Checked files unchanged")
+    result.content = json.dumps({"status": "done", "summary": summary + outcome.note()})
+    result.raw = dict(result.raw or {}, created_digest=tree.created_digest, file_check={
+        "changed_owned": outcome.applied, "other_metadata_changes": 0,
+    })
+    return result
 
 
 def _edit_targets(division):
@@ -741,7 +772,7 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
         if image_paths and _accepts_kwarg(worker.run_task, "image_paths"):
             extra["image_paths"] = image_paths
         if division.get("isolated") and _accepts_kwarg(worker.run_task, "early_finish"):
-            # The staged copy is deleted after the run, so wait for the CLI to exit.
+            # The worktree or staged copy is deleted after the run, so wait for the CLI to exit.
             extra["early_finish"] = False
         if can_resume and _accepts_kwarg(worker.run_task, "persist_session"):
             extra["persist_session"] = True
@@ -755,7 +786,16 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             **extra,
         )
 
-    if division.get("isolated"):
+    # In a git project an isolated edit runs in its own worktree. Otherwise it falls
+    # back to a single-file copy, or fails with a reason when neither is possible.
+    tree = await worktrees.prepare(workspace, job["division_id"], division) if division.get("isolated") else None
+    if tree is not None:
+        prompt += tree.note()
+        try:
+            result = await _run_in_worktree(tree, invoke, on_activity)
+        finally:
+            await tree.close()
+    elif division.get("isolated"):
         with tempfile.TemporaryDirectory(prefix="orchestrator-stage-") as folder:
             stage = await asyncio.to_thread(isolated.StagedEdit, workspace, folder, division)
             prompt += "\nThis is a disposable copy with declared inputs only. Only the owned file can be applied."
@@ -1310,6 +1350,11 @@ async def work_loop(database_path):
                    WHERE division_id LIKE 'workflow:%' AND status = 'running'"""
             )
             await db.commit()
+            try:
+                # Worktrees of a backend that stopped mid-task. Live ones of other processes are kept.
+                await asyncio.to_thread(worktrees.sweep)
+            except Exception:  # noqa: BLE001 - cleanup must never stop the queue
+                logger.warning("Could not remove old worktrees", exc_info=True)
             active = {}
             try:
                 while True:

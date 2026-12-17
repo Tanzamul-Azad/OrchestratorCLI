@@ -40,7 +40,7 @@ The CLI uses the user's subscription login. API-key variables such as `ANTHROPIC
 
 - **Planner and general answers** run in a temporary folder, away from the project.
 - **Ask project** runs in the project folder, read-only.
-- **Workers** run in the project folder and can edit files, unless their task is read-only. With isolated edits turned on, parallel workers can edit in a temporary copy instead.
+- **Workers** run in the project folder and can edit files, unless their task is read-only. With isolated edits turned on, parallel workers edit in a git worktree, or outside git in a temporary copy, instead (see [Parallel edits](#parallel-edits)).
 
 There are also API-key adapters for Grok, DeepSeek and the Gemini API. They are opt-in, used only when the user selects one, and none of them is a default planner.
 
@@ -84,6 +84,21 @@ The other modes in the UI skip some of this:
 - A worker reports `done`, `blocked` or `needs_input`. `needs_input` pauses the task and shows its question in the chat.
 - The UI polls `GET /api/orchestrator/sessions/{id}/runs` for progress.
 - Only one backend works the queue at a time, using a lock file next to the database. Tasks that were running when it stopped are marked failed on the next start.
+
+## Parallel edits
+
+With **Parallel copies** on (Team & instructions → Limits), edit tasks that can run at the same time as another task, and don't touch each other's files, are isolated. They leave the project folder alone until they finish. [`worktrees.py`](../backend/services/orchestrator/worktrees.py) handles git projects, [`isolated.py`](../backend/services/orchestrator/isolated.py) everything else.
+
+In a git project, each such task gets a detached git worktree in `%LOCALAPPDATA%\.orchestrator-cli\worktrees`, outside the project. It can own up to 10 text files.
+
+1. **Start from the user's files.** `git stash create` records uncommitted tracked changes as a loose commit. It rewrites the index it reads, so it runs against a copy of the index. With nothing changed, the worktree starts from HEAD. Untracked files and the task's named files are copied in.
+2. **Run.** The CLI works in the worktree. Its prompt says that only its own files are copied back.
+3. **Merge back.** Under `isolated.publish_lock`, each owned file is merged three ways (`git merge-file`) with the project's current version. If any file overlaps with an edit the user made meanwhile, nothing is applied and the task is blocked. Changes to other files are discarded and listed in the report. A deleted or emptied file is applied only if git still has the user's version.
+4. **Clean up.** The worktree is removed after success, failure and cancel (`git worktree remove`, then `git worktree prune` if its entry remains). Each backend process locks its own worktree folder, and the next start removes the folders of processes that have ended.
+
+Orchestrator never creates branches or refs, never commits in the user's checkout, never touches the stash list and never writes the user's index. Worktree snapshots use a private index and object folder. If a worker creates a branch or stash entry anyway, the report says so. Ignored files such as `node_modules` or `.env` are not in the worktree.
+
+In a folder that is not a git repository, a task that owns exactly one source file works in a temporary copy of its declared files (`StagedEdit`). Other tasks run in the project folder, one at a time.
 
 ## Context between turns
 
