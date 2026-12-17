@@ -118,6 +118,27 @@ class WorktreeTests(WorktreeCase):
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(self.state(), before)
 
+    async def test_dependencies_are_linked_and_survive_cleanup(self):
+        (self.repo / ".gitignore").write_text("node_modules/\n.venv/\n")
+        self.write("node_modules/lib/index.js", "module.exports = 1;\n")
+        self.write(".venv/pyvenv.cfg", "home = C:/Python\n")
+        self.write(".venv/Lib/site.py", "x = 1\n")
+        tree = await worktrees.create(self.repo, "job", {"owns_files": ["src/app.js"]})
+        try:
+            work = tree.directory
+            self.assertEqual(self.read("node_modules/lib/index.js", work), "module.exports = 1;\n")
+            self.assertEqual(self.read(".venv/Lib/site.py", work), "x = 1\n")
+            self.write("src/app.js", "changed\n", work)
+            outcome = await tree.apply()
+        finally:
+            await tree.close()
+        self.assertEqual(outcome.applied, ["src/app.js"])
+        self.assertEqual(outcome.discarded, [])
+        # Removing the worktree unlinks the dependencies; the project's own copies stay.
+        self.assertFalse(tree.path.exists())
+        self.assertEqual(self.read("node_modules/lib/index.js"), "module.exports = 1;\n")
+        self.assertEqual(self.read(".venv/Lib/site.py"), "x = 1\n")
+
     async def test_non_owned_change_is_discarded(self):
         tree = await worktrees.create(self.repo, "job", {"owns_files": ["src/app.js"], "reads_files": ["src/util.js"]})
         try:
@@ -297,6 +318,19 @@ class WorktreeTests(WorktreeCase):
         self.assertFalse(folder.exists())
         self.assertEqual(git(self.repo, "worktree", "list", "--porcelain").count("worktree "), 1)
         self.assertTrue((live / "keep.txt").exists())
+
+    async def test_sweep_after_a_crash_keeps_linked_dependencies(self):
+        (self.repo / ".gitignore").write_text("node_modules/\n")
+        self.write("node_modules/lib/index.js", "module.exports = 1;\n")
+        tree = await worktrees.create(self.repo, "job", {"owns_files": ["src/app.js"]})
+        path = tree.path
+        with worktrees._SESSIONS_LOCK:
+            folder, handle = worktrees._SESSIONS.pop(os.path.normcase(str(worktrees.root().resolve())))
+        handle.close()
+        self.assertEqual(worktrees.sweep(), 1)
+        tree.closed = True
+        self.assertFalse(path.exists())
+        self.assertEqual(self.read("node_modules/lib/index.js"), "module.exports = 1;\n")
 
     async def test_links_into_the_worktree_become_project_names(self):
         tree = await worktrees.create(self.repo / "src", "job", {"owns_files": ["app.js"]})

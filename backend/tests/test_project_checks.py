@@ -82,6 +82,25 @@ class FinalReviewEvidenceTests(QueueCase):
         self.assertNotIn("orchestrator_test_run", prompt)
 
 
+class ChecklistRuleTests(QueueCase):
+    async def test_checklist_rule_goes_to_claude_and_codex_but_not_antigravity(self):
+        context = SharedContext(session_id=1, workspace_path=str(self.workspace), user_message="Add a and b")
+        context.task_state["policy"] = Policy()
+        await enqueue_plan(self.db, 1, 82, {"divisions": [
+            {"short": "codex", "task_id": "a", "task": "Build a.py", "owns_files": ["a.py"]},
+            {"short": "gemini", "task_id": "b", "task": "Build b.py", "owns_files": ["b.py"], "depends_on": ["a"]},
+        ]}, context)
+        await self.db.commit()
+        codex, gemini = self.done("codex"), self.done("gemini")
+        for item in self.patches(codex, self.done("claude"), gemini):
+            item.start()
+            self.addCleanup(item.stop)
+        await run_next(self.db)
+        await run_next(self.db)
+        self.assertIn("write a line PLAN", codex.await_args.args[0])
+        self.assertNotIn("write a line PLAN", gemini.await_args.args[0])
+
+
 class ParallelTestTasksTests(QueueCase):
     async def test_test_tasks_for_new_files_run_in_parallel_copies(self):
         (self.workspace / "budget.py").write_text("def load():\n    return []\n", encoding="utf-8")

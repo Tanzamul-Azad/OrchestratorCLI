@@ -25,7 +25,8 @@ class Route(BaseModel):
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     routes: dict[Role, Route] = Field(default_factory=dict)
-    budget: int = Field(default=200000, ge=0, le=10000000, strict=True)
+    # Weighted tokens per request (cached reads count one tenth). Five planned tasks fit.
+    budget: int = Field(default=500000, ge=0, le=10000000, strict=True)
     decisions: str = Field(default="", max_length=3000)
     adapt: bool = True
     quality: Quality = "balanced"

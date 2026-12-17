@@ -58,7 +58,10 @@ _BINARY = re.compile(
 )
 # Caches that test and build tools create. They are never copied in or reported.
 _GENERATED_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
-                   "node_modules", ".venv", ".gradle", ".next", ".turbo", ".parcel-cache", ".cache"}
+                   "node_modules", ".venv", "venv", ".gradle", ".next", ".turbo", ".parcel-cache", ".cache"}
+# Installed dependencies are linked into a worktree, never copied, so its tests and builds run.
+# A virtual environment needs its pyvenv.cfg; node_modules is linked as it is.
+_DEPENDENCIES = ("node_modules", ".venv", "venv")
 _GENERATED_FILES = {".ds_store", "thumbs.db", "desktop.ini", ".coverage"}
 # The stash commit is a loose object only. Give it an identity so it works without user.name.
 _IDENT = {
@@ -291,6 +294,7 @@ def _rmtree(path: Path) -> None:
 def _generated(path: str) -> bool:
     parts = path.split("/")
     return (any(part.casefold() in _GENERATED_DIRS for part in parts[:-1])
+            or parts[-1] in _DEPENDENCIES
             or parts[-1].casefold() in _GENERATED_FILES or parts[-1].endswith((".pyc", ".pyo")))
 
 
@@ -391,11 +395,37 @@ def _registered(top, common, path: Path) -> bool:
                for line in _text(proc.stdout).splitlines())
 
 
+def _drop_links(path: Path) -> bool:
+    """Remove the dependency links recorded for this worktree. False if one is still there."""
+    try:
+        links = json.loads((path.parent / f"{path.name}.json").read_text(encoding="utf-8")).get("links") or []
+    except (OSError, ValueError, AttributeError):
+        links = []
+    clear = True
+    for link in map(Path, links):
+        # Resolving the link itself would follow it to its target, so check the folder it sits in.
+        if not _within(link.parent, path):
+            continue
+        try:
+            if link.is_symlink():
+                os.unlink(link)
+            elif _junction(link):
+                os.rmdir(link)  # Removes the junction itself, never what it points to.
+        except OSError:
+            pass
+        clear = clear and not (link.is_symlink() or _junction(link))
+    return clear
+
+
 def _remove(top, common, path: Path) -> bool:
     """Remove one of the app's worktrees and its registration. Never raises."""
     path = Path(path)
     if not _within(path, root()) or _same(path, root()):
         logger.error("Refusing to remove %s: it is not inside the worktree folder.", path)
+        return False
+    if not _drop_links(path):
+        # Deleting the folder could reach through a link into the user's dependencies.
+        logger.warning("Could not unlink the dependencies of %s yet. It is removed on a later start.", path)
         return False
     args, cwd = _repo_args(top, common) if common else ([], None)
     if common and os.path.lexists(_long(path)):
@@ -449,6 +479,8 @@ def _sweep_session(folder: Path) -> int:
             existed = os.path.lexists(_long(tree))
             gone = _remove(info.get("top"), info.get("common"), tree)
             removed += int(existed and gone)
+            if existed and not gone:
+                return removed  # Left for a later start rather than deleted past a link.
     _rmtree(folder)
     return removed
 
@@ -754,10 +786,34 @@ class Worktree:
             budget -= size
             count += 1
 
+    def _link_dependencies(self) -> None:
+        """Link the project's installed dependencies into the worktree, recorded in its marker."""
+        links = []
+        for name in _DEPENDENCIES:
+            source, dest = self.workspace / name, self.directory / name
+            if (not source.is_dir() or os.path.lexists(_long(dest))
+                    or (name != "node_modules" and not (source / "pyvenv.cfg").is_file())):
+                continue
+            # Recorded before it exists, so removal after a crash still unlinks it first.
+            record = json.loads(self.marker.read_text(encoding="utf-8"))
+            record["links"] = [*links, str(dest)]
+            self.marker.write_text(json.dumps(record), encoding="utf-8")
+            try:
+                if os.name == "nt":
+                    import _winapi  # A junction needs no administrator rights or developer mode.
+                    _winapi.CreateJunction(str(source.resolve()), str(dest))
+                else:
+                    os.symlink(source.resolve(), dest, target_is_directory=True)
+            except OSError as exc:
+                logger.info("Could not link %s into the worktree: %s", name, exc)
+                continue
+            links.append(str(dest))
+
     def _prepare(self) -> None:
         """Mirror the named files byte for byte, record the start, add placeholders."""
         self.directory.mkdir(parents=True, exist_ok=True)
         self._copy_untracked()
+        self._link_dependencies()
         budget = MAX_COPY
         for name in dict.fromkeys([*self.owned, *self.reads, *self._guides()]):
             owned = name in self.owned

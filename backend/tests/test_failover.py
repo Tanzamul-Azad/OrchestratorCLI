@@ -238,7 +238,7 @@ class StoppedWriterTests(QueueCase):
 
     async def test_repeated_empty_answers_stop_and_ask_before_more_spending(self):
         context = SharedContext(session_id=1, workspace_path=str(self.workspace))
-        context.task_state["policy"] = Policy()
+        context.task_state["policy"] = Policy(budget=200000)  # Empty answers are reserved at the estimate.
         await enqueue_plan(self.db, 1, 73, {"divisions": [
             {"short": "gemini", "task_id": "build", "task": "Build budget.py"},
         ]}, context)

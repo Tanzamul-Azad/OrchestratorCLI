@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 0.9.2-beta.16 · 17 December 2026
 
+- A live checklist in chat, like Claude Code and Codex show. Each task in the plan shows a tick, a spinner or an empty circle, and Claude and Codex workers show their own steps, ticked as they finish them, with their actions underneath. Headless Claude Code and Codex have no to-do tool, so workers write the steps as plain lines that Orchestrator reads and hides from the answer. Antigravity ends its run on a message without an action, so it shows its actions only.
+- Parallel worktrees link the project's `node_modules`, `.venv` and `venv`, so tests and builds run there. Removing a worktree unlinks them first and never deletes through a link.
+- The default token budget per request is 500,000, enough for about five planned tasks. Projects that saved a budget keep it.
 - Quality levels in Team & instructions: Fast, Balanced (default) and Best. Best gives each CLI its own model and effort, as when you use it directly. On the same two-feature task, `@claude` on Best wrote 32 passing tests, as many as Claude Code used directly, with 230k tokens instead of 381k. Balanced wrote 26, up from 21, with 184k instead of 276k.
 - Edit workers no longer get low effort on small tasks unless the project is set to Fast. Small read-only lookups stay quick.
 - Workers are told to test boundaries, empty and invalid input and data safety, and to fail on bad input with a clear message instead of a traceback.

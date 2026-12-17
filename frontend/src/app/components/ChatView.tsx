@@ -8,6 +8,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
+  Circle,
+  LoaderCircle,
+  PauseCircle,
+  SquareCheck,
+  XCircle,
   ChevronRight,
   Columns2,
   FileText,
@@ -66,6 +71,7 @@ export type Division = {
     effort?: string;
     reason?: string;
     activity?: { label: string; timestamp: string }[] | null;
+    steps?: { text: string; status: string }[] | null;
   }[];
   route?: {agent:string; model?:string; effort?:string};
   estimate?: number;
@@ -332,7 +338,7 @@ function DivisionsPanel({
         <div className="flex items-center gap-2">
           <Layers className="h-3.5 w-3.5 text-zinc-500" />
           <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
-            Team plan
+            {divs.length === 1 ? "Plan" : "Team plan"}
           </span>
           <span className="font-mono text-[10px] text-zinc-500">
             {divs.some((d) => d.execution_id)
@@ -382,12 +388,13 @@ function DivisionsPanel({
                     : "cursor-pointer border-zinc-200 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-[#161922] dark:hover:border-zinc-700"
                 }`}
               >
-                <span
+                {d.execution_id ? <StepState status={d.status} className="mt-0.5 h-3.5 w-3.5"/> : <span
                   className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
                   style={{ background: d.color }}
-                />
+                />}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {d.execution_id && <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: d.color }}/>}
                     <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
                       {WORKER_NAMES[slug] ?? d.agent}
                     </span>
@@ -422,16 +429,19 @@ function DivisionsPanel({
                       {d.wait_until ? " Next check " + new Date(d.wait_until * 1000).toLocaleString() + "." : ""}
                     </p>
                   )}
+                  {Boolean(activeAttempt?.steps?.length) && <WorkerSteps steps={activeAttempt!.steps!} status={d.status}/>}
                   {d.status === "running" && (
-                    <div role="log" aria-label="Live agent activity" className="mt-2 space-y-1 border-l-2 border-emerald-500/50 pl-2 text-[11.5px] text-zinc-600 dark:text-zinc-300">
-                      {activity.length ? activity.map((event) => (
-                        <div key={event.timestamp}>
-                          <time dateTime={event.timestamp} className="mr-2 tabular-nums text-zinc-500">
+                    <div role="log" aria-label="Live agent activity" className="mt-2 space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+                      {activity.length ? activity.map((event, index) => {
+                        const current = index === activity.length - 1;
+                        return <div key={event.timestamp} className={"flex items-center gap-1.5 " + (current ? "text-zinc-800 dark:text-zinc-100" : "text-zinc-500")}>
+                          {current ? <LoaderCircle aria-hidden className="h-3 w-3 shrink-0 text-violet-500 motion-safe:animate-spin"/> : <span aria-hidden className="w-3 shrink-0 text-center">⎿</span>}
+                          <span className="min-w-0 truncate">{event.label}</span>
+                          <time dateTime={event.timestamp} className="ml-auto shrink-0 tabular-nums text-[10px] text-zinc-400">
                             {new Date(event.timestamp).toLocaleTimeString()}
                           </time>
-                          {event.label}
-                        </div>
-                      )) : <p>Preparing the worker</p>}
+                        </div>;
+                      }) : <p className="flex items-center gap-1.5"><LoaderCircle aria-hidden className="h-3 w-3 text-violet-500 motion-safe:animate-spin"/>Preparing the worker</p>}
                     </div>
                   )}
                   {(Boolean(d.acceptance?.length) || Boolean(d.attempts?.length)) && (
@@ -509,6 +519,39 @@ function DivisionsPanel({
         </div>
       )}
     </div>
+  );
+}
+
+function StepState({ status, className = "" }: { status: Division["status"]; className?: string }) {
+  const label = { done: "Done", running: "In progress", queued: "Queued", waiting: "Waiting", failed: "Failed" }[status];
+  const props = { role: "img", "aria-label": label, className: "shrink-0 " + className };
+  if (status === "done") return <CheckCircle2 {...props} className={props.className + " text-teal-500"} />;
+  if (status === "running") return <LoaderCircle {...props} className={props.className + " text-violet-500 motion-safe:animate-spin"} />;
+  if (status === "waiting") return <PauseCircle {...props} className={props.className + " text-amber-500"} />;
+  if (status === "failed") return <XCircle {...props} className={props.className + " text-rose-500"} />;
+  return <Circle {...props} className={props.className + " text-zinc-400"} />;
+}
+
+/** The worker's own checklist, shown the way Claude Code and Codex show their to-do lists. */
+function WorkerSteps({ steps, status }: { steps: { text: string; status: string }[]; status: Division["status"] }) {
+  const finished = status === "done";
+  const current = status === "running" ? steps.findIndex((step) => step.status !== "done") : -1;
+  return (
+    <ol aria-label="Worker steps" className="mt-2 space-y-1 text-[11.5px]">
+      {steps.map((step, index) => {
+        const done = finished || step.status === "done";
+        return (
+          <li key={index} className="flex items-start gap-1.5">
+            {done ? <SquareCheck aria-label="Done" className="mt-px h-3.5 w-3.5 shrink-0 text-teal-500" />
+              : index === current ? <LoaderCircle aria-label="In progress" className="mt-px h-3.5 w-3.5 shrink-0 text-violet-500 motion-safe:animate-spin" />
+              : <Square aria-label="Not started" className="mt-px h-3.5 w-3.5 shrink-0 text-zinc-400" />}
+            <span className={done ? "text-zinc-500 line-through decoration-zinc-400/60" : index === current ? "font-medium text-zinc-900 dark:text-zinc-100" : "text-zinc-600 dark:text-zinc-300"}>
+              {step.text}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 

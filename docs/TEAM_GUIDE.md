@@ -15,6 +15,16 @@ Open **Team & instructions → Roles** and choose **Fill available examples** fo
 | Debugging | Sol | Diagnose defects and run regression tests |
 | Final review | Opus | Compare results with the brief and flag missing evidence |
 
+**Quality** at the top of Roles sets the defaults for roles left on Auto:
+
+| Level | What workers get | Use it for |
+| --- | --- | --- |
+| Fast | Lighter models and low effort on small tasks | Quick fixes, fewest tokens |
+| Balanced (default) | Lighter Claude model on small tasks, each CLI's own effort for every edit | Everyday work |
+| Best | Each CLI's own model and effort, as when you use it directly | Work where depth matters most |
+
+On the same two-feature task, `@claude` wrote 26 passing tests on Balanced and 32 on Best, the same as Claude Code used directly. **Quick answers** and **Project questions** at the top of the role list choose the model for chat answers. A model picked in the chat still wins.
+
 Use **Memory** to record instructions and decisions that should survive a new chat. **Limits** controls the per-request token estimate, project history and opt-in isolated edits.
 
 ## How it works
@@ -46,7 +56,7 @@ flowchart TD
 - **Routing** respects capacity and independent-review constraints. Unassigned non-critical roles can use recent local results from that project after at least three attempts and a completion rate of at least 75%. Jobs are grouped by role, effort and whether they are read-only. Equal success rates favor the lower median reported token count when there are at least three measurements from successful jobs. This is a routing heuristic. A completed task can still contain defects.
 - **Small files** · In Team & instructions → Limits, enable “Include small files to save a read” only for projects safe to share. Eligible single-file Auto edits and direct read requests include the full named UTF-8 file up to 4 KiB. The app reads it before the CLI checks file access. Keep this off for private projects or those with CLI-specific access restrictions. The default is off. This single-file option does not affect Team plans.
 - **Reuse new files in testing and review** is a separate option in Limits. It requires parallel copies. For trusted projects only, it can send up to 16 KiB of explicitly named new code directly to testers and the final reviewer, including fallback providers, before CLI file access checks. It checks the published file hash and blocks a stale verification result. Both options are off by default.
-- **Budget** starts at 200,000 reported tokens per request. Set zero to disable the soft limit. Cached input counts. An active call may exceed the estimate. Missing usage is reserved at the estimated amount. Pending jobs can pause for high usage, repeated failures or an estimate above the budget. Stop cancels pending assignments only.
+- **Budget** starts at 500,000 tokens per request, enough for about five planned tasks. Set zero to disable the soft limit. Cached input counts at a tenth. An active call may exceed the estimate. Missing usage is reserved at the estimated amount. Pending jobs can pause for high usage, repeated failures or an estimate above the budget. Stop cancels pending assignments only.
 - **Parallel edits** are optional. Independent workers can each create or update one source file in an existing folder in separate temporary directories, with declared inputs and project guidance. A successful report allows a checked replacement or a new file without overwriting a concurrent creation. Changes outside the declared target are not copied back. Keep this off when workers need the entire repository. Staging is not a security sandbox.
 
 See the [interactive example](https://getorchestrator.tech/#how) and [measured comparison with Direct Codex](BETA_CHECKS.md). The test showed lower total usage in one pair but higher uncached usage and longer elapsed time. It does not establish a general saving.

@@ -40,6 +40,52 @@ WORKERS = {
 }
 PREFIX = "workflow:"
 _LIVE_ACTIVITY: dict[str, list[dict[str, str]]] = {}
+_LIVE_STEPS: dict[str, list[dict[str, str]]] = {}
+
+# Headless Claude Code and Codex exec have no to-do tool, so each worker writes its own
+# checklist as plain lines: a PLAN block with numbered steps, then DONE <n> per step.
+_PLAN_HEADER = re.compile(r"^\s*\**\s*PLAN\s*\**\s*:?\s*\**\s*$", re.IGNORECASE)
+_STEP_LINE = re.compile(r"^\s*(?:[-*]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$")
+_DONE_LINE = re.compile(r"^\s*\**\s*DONE\s*\**\s*:?\s*(\d{1,2}(?:\s*,\s*\d{1,2})*)\b", re.IGNORECASE)
+CHECKLIST_RULE = ("Show progress as a checklist. In the same message as your first action, write a line PLAN, "
+                  "then 2-6 short numbered steps, one per line. With a later action, write DONE and the number "
+                  "of each finished step, e.g. DONE 1. Never send these lines as a message of their own.")
+
+
+def worker_steps(text: str) -> list[dict[str, str]]:
+    """The worker's checklist: its last PLAN block, with the steps it marked DONE."""
+    lines = text.splitlines()
+    start = max((i for i, line in enumerate(lines) if _PLAN_HEADER.match(line)), default=None)
+    if start is None:
+        return []
+    steps: list[dict[str, str]] = []
+    for line in lines[start + 1:]:
+        match = _STEP_LINE.match(line)
+        if match and len(steps) < 12:
+            steps.append({"text": match.group(2).replace("**", "")[:140], "status": "pending"})
+        elif line.strip() or steps:
+            break
+    done = {int(n) for line in lines[start:] if (m := _DONE_LINE.match(line))
+            for n in re.split(r"\s*,\s*", m.group(1))}
+    for number, step in enumerate(steps, 1):
+        if number in done:
+            step["status"] = "done"
+    return steps
+
+
+def _strip_checklist(text: str) -> str:
+    """Hide PLAN blocks and DONE marks from the live answer; the steps list shows them."""
+    kept, in_plan = [], False
+    for line in text.splitlines():
+        if _PLAN_HEADER.match(line):
+            in_plan = True
+            continue
+        if in_plan and (_STEP_LINE.match(line) or not line.strip()):
+            continue
+        in_plan = False
+        if not _DONE_LINE.match(line):
+            kept.append(line)
+    return "\n".join(kept)
 _LIVE_OUTPUT: dict[str, str] = {}
 _ACTIVE_TASKS: dict[str, asyncio.Task] = {}
 _CANCELLED_RUNS: set[str] = set()
@@ -51,9 +97,14 @@ _EXTERNAL_TOOL_RE = re.compile(
 
 def _format_live_stream(raw: str) -> str:
     """Turn a partial worker JSON report stream into clean readable Markdown in real time."""
-    text = raw.strip()
+    text = _strip_checklist(raw).strip()
     if not text:
         return ""
+    reports = list(re.finditer(r'\{\s*"status"\s*:', text))
+    report = reports[-1].start() if reports else -1
+    if report > 0 and "\n" in text[:report]:
+        # Progress notes, then the final report: show both, the report as Markdown.
+        return (text[:report].strip() + "\n\n" + _format_live_stream(text[report:])).strip()
     # Strip leading ```json fence if the worker wraps its final JSON object.
     if text.startswith("```"):
         _, _, rest = text.partition("\n")
@@ -194,12 +245,13 @@ async def session_runs(db, session_id, workspace=None, *, completed_only=False, 
         attempts = [
             {key: attempt.get(key) for key in (
                 "agent", "model", "effort", "status", "started_at", "finished_at", "reason",
-                "auth_source", "cli_usage", "reported_tokens", "activity", "actions", "file_check", "prompt_chars", "routed_from", "account", "profile",
+                "auth_source", "cli_usage", "reported_tokens", "activity", "steps", "actions", "file_check", "prompt_chars", "routed_from", "account", "profile",
             )}
             for attempt in payload.get("attempts", [])
         ]
         if row["status"] == "running" and attempts:
             attempts[-1]["activity"] = _LIVE_ACTIVITY.get(row["division_id"], attempts[-1]["activity"])
+            attempts[-1]["steps"] = _LIVE_STEPS.get(row["division_id"], attempts[-1]["steps"])
         runs.append({
             "execution_id": row["division_id"],
             "agent": row["agent_slug"],
@@ -664,6 +716,10 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
                          "Never let a command overwrite or delete the user's existing data by accident.")
     if division.get("read_only") or division.get("independent_review"):
         rules.append("Read only. Never edit files.")
+    # Headless Antigravity ends its run on a message without an action, so it shows its
+    # live actions instead of a checklist.
+    if job["agent_slug"] != "gemini" and not (division.get("read_only") and division.get("effort") == "small"):
+        rules.append(CHECKLIST_RULE)
     if division.get("independent_review"):
         rules.append("Independently inspect and test the prior work.")
     if measurements:
@@ -987,17 +1043,23 @@ async def _execute(db, job, parents, slug, attempts, attempt):
         if len(activity) > 12:
             del activity[2]
 
+    transcript = [""]
+
     def record_delta(chunk: str) -> None:
         if not chunk:
             return
         prev = _LIVE_OUTPUT.get(job["division_id"], "")
         combined = prev + chunk
         _LIVE_OUTPUT[job["division_id"]] = combined[-24000:]
+        transcript[0] = (transcript[0] + chunk)[-200000:]
+        if "\n" in chunk and (steps := worker_steps(transcript[0])):
+            attempt["steps"] = _LIVE_STEPS[job["division_id"]] = steps
 
     try:
         await _finish_attempt(db, job, parents, slug, attempts, attempt, record_activity, record_delta)
     finally:
         _LIVE_ACTIVITY.pop(job["division_id"], None)
+        _LIVE_STEPS.pop(job["division_id"], None)
         _LIVE_OUTPUT.pop(job["division_id"], None)
         _ACTIVE_TASKS.pop(job["division_id"], None)
 

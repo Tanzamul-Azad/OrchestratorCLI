@@ -676,15 +676,19 @@ def _answer_delta(binary: str, line: bytes) -> str:
             if part["type"] == "content_block_delta" and part["delta"]["type"] == "text_delta":
                 value = part["delta"]["text"]
                 return value if isinstance(value, str) else ""
+            if part["type"] == "message_stop":
+                return "\n"  # Keeps one message's last line apart from the next message.
         if binary == "agy" and event.get("event") == "step_update":
             step = event["step_update"]
             if step["step_type"] == "agent_response" and isinstance(step.get("text_delta"), str):
                 return step["text_delta"]
+            if step["step_type"] == "agent_response" and step.get("state") == "DONE":
+                return "\n"
         if binary == "codex" and event.get("type") == "item.completed":
             item = event.get("item")
             if isinstance(item, dict) and item.get("type") == "agent_message":
                 text = item.get("text")
-                return text if isinstance(text, str) else ""
+                return text + "\n" if isinstance(text, str) and text else ""
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
     return ""
@@ -1372,7 +1376,8 @@ class CLISubscriptionProvider(LLMProvider):
         def on_stdout(line: bytes) -> None:
             if on_answer_delta and (delta := _answer_delta(self.binary, line)):
                 on_answer_delta(delta)
-                return
+                if delta.strip():
+                    return
             if on_activity and (activity := _activity_from_cli(self.binary, line)):
                 on_activity(activity)
 
