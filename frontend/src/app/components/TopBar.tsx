@@ -22,6 +22,7 @@ import { apiFetch } from "../lib/api";
 import { engineHealthPoller, gitStatusPoller } from "../lib/appPollers";
 import { useSharedPoller } from "../lib/sharedPoller";
 import { usePolling } from "../lib/usePolling";
+import { formatShortcut } from "../lib/shortcuts";
 
 export type View = "split" | "chat" | "processes" | "settings";
 
@@ -238,7 +239,7 @@ export function TopBar({
           <button
             onClick={onOpenPalette}
             className="hidden items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11.5px] text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 lg:flex"
-            title={/Mac/.test(navigator.platform)?"Command palette (⌘K)":"Command palette (Ctrl+K)"}
+            title={`Command palette (${formatShortcut("⌘ K")})`}
           >
             <Search className="h-3 w-3" />
             <span>Search</span>
@@ -266,7 +267,7 @@ export function TopBar({
                 ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                 : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             }`}
-            title={/Mac/.test(navigator.platform)?"Settings (⌘,)":"Settings (Ctrl+,)"}
+            title={`Settings (${formatShortcut("⌘ ,")})`}
           >
             <SettingsIcon className="h-3.5 w-3.5" />
           </button>

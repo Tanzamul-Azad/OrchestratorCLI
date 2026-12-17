@@ -84,7 +84,7 @@ async def _load_session_history(
     actual_limit = limit if limit is not None else settings.context_window_limit
     cur = await db.execute(
         """
-        SELECT role, content FROM messages
+        SELECT role, content, model_name FROM messages
         WHERE session_id = ?
         ORDER BY id DESC
         LIMIT ?
@@ -92,7 +92,22 @@ async def _load_session_history(
         (session_id, actual_limit),
     )
     rows = await cur.fetchall()
-    return [{"role": str(r["role"]), "content": str(r["content"])} for r in reversed(rows)]
+    history = []
+    for r in reversed(rows):
+        item = {"role": str(r["role"]), "content": str(r["content"])}
+        author = message_author(r["role"], r["model_name"])
+        if author:
+            item["author"] = author
+        history.append(item)
+    return history
+
+
+def message_author(role, model_name) -> Optional[str]:
+    """The model behind an assistant turn. Local replies and unknown models carry no label."""
+    name = str(model_name or "").strip()
+    if role != "assistant" or not name or name.startswith("local") or name == "CLI default":
+        return None
+    return name[:60]
 
 
 _IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
@@ -294,7 +309,7 @@ async def dispatch_task(
     )
     history = await _load_session_history(db, int(session_id))
     for msg in history:
-        ctx.append_history(msg["role"], msg["content"])
+        ctx.append_history(msg["role"], msg["content"], msg.get("author"))
 
     config_row = await _fetch_orchestrator_config_row(db, user_id)
     routing_strategy = request.routing_strategy or RoutingStrategy(config_row["routing_strategy"])
@@ -857,7 +872,7 @@ async def _prepare_chat_context(
     if session_id:
         history = await _load_session_history(db, int(session_id), limit=30)
         for msg in history[:-1]:
-            ctx.append_history(msg["role"], msg["content"])
+            ctx.append_history(msg["role"], msg["content"], msg.get("author"))
     if workspace:
         runs = await session_runs(db, int(session_id), workspace, completed_only=True, limit=4)
         if runs:
@@ -1496,7 +1511,7 @@ async def review_agent_outputs(
     )
     history = await _load_session_history(db, int(req.session_id), limit=12)
     for msg in history:
-        ctx.append_history(msg["role"], msg["content"])
+        ctx.append_history(msg["role"], msg["content"], msg.get("author"))
 
     engine = get_orchestrator_engine()
     plan = await engine.run(

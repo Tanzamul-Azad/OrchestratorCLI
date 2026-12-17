@@ -23,8 +23,8 @@ class SharedContext:
     on_answer_delta: Callable[[str], None] | None = field(default=None, repr=False)
     on_activity: Callable[[str], None] | None = field(default=None, repr=False)
 
-    def append_history(self, role: str, content: str) -> None:
-        self.history.append(ChatMessage(role=role, content=content))
+    def append_history(self, role: str, content: str, author: Optional[str] = None) -> None:
+        self.history.append(ChatMessage(role=role, content=content, author=author))
 
     def recent_messages(self, limit: int = 12) -> List[ChatMessage]:
         return self.history[-limit:]
@@ -42,7 +42,8 @@ class SharedContext:
             if worker and msg.content.startswith("Recorded worker outputs for this workspace:"):
                 continue  # The worker receives these with execution IDs.
             if msg.role != "system" and msg.content != self.user_message and len(msg.content) > 3000:
-                msg = ChatMessage(role=msg.role, content=msg.content[:1800] + "\n[…]\n" + msg.content[-1100:])
+                msg = ChatMessage(role=msg.role, content=msg.content[:1800] + "\n[…]\n" + msg.content[-1100:],
+                                  author=msg.author)
             result.append(msg)
         return result
 

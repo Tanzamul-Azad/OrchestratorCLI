@@ -68,6 +68,10 @@ const ACCOUNT_NAMES: Record<string, string> = {
   claude: "Claude", codex: "ChatGPT", gemini: "Google",
 };
 
+const CLI_NAMES: Record<string, string> = {
+  claude: "Claude Code", codex: "Codex", gemini: "Antigravity",
+};
+
 const BRAIN_CHOICES = [
   { id: "auto", label: "Automatic", desc: "Uses an eligible connected account." },
   { id: "claude-cli", label: "Claude Code", desc: "Use Claude Code as your preferred planner." },
@@ -842,10 +846,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                                  {ACCOUNT_NAMES[item.id]}
-                                </span>
-                                <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-                                  {item.name}
+                                  {ACCOUNT_NAMES[item.id]} · {CLI_NAMES[item.id] ?? item.name}
                                 </span>
                               </div>
                               <div className="mt-0.5 text-[11.5px] text-zinc-500">
@@ -1023,7 +1024,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 Review and open workspace
               </h2>
               <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
-                Leave Automatic selected to start. Choose Ask project to explore files without edits. Open What's inside at the top for examples. Selected providers may receive your instructions and project files.
+                Leave Automatic selected to start. Choose Ask project to explore files without edits. After opening the workspace, press F1 for the guide. Selected providers may receive your instructions and project files.
               </p>
               {!selected.length && !Object.values(apiKeys).some((key) => key.trim()) && (
                 <p className="mt-3 text-sm text-amber-700 dark:text-amber-200">

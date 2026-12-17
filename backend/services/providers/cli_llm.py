@@ -167,7 +167,19 @@ async def _communicate_lines(proc, payload: bytes | None, on_stdout: Callable[[b
 async def run_cli(
     argv: List[str], binary: str, *, profile=None, prompt: Optional[str] = None,
     cwd: Optional[str] = None, timeout: float, on_stdout: Callable[[bytes], None] | None = None,
+    finish_when: Callable[[bytes], bool] | None = None,
+    on_detach: Callable[[asyncio.Task], None] | None = None,
 ) -> tuple[int, str, str]:
+    """Run a CLI to completion and return (returncode, stdout, stderr).
+
+    With ``finish_when``, return as soon as a stdout line matches it. A process
+    still running then is reaped in the background; ``on_detach`` gets that task.
+    """
+    if finish_when is not None:
+        return await _run_cli_until(
+            argv, binary, profile=profile, prompt=prompt, cwd=cwd, timeout=timeout,
+            on_stdout=on_stdout, finish_when=finish_when, on_detach=on_detach,
+        )
     # Windows ASGI reload uses a selector loop without asyncio subprocess support.
     proc = subprocess.Popen(
         argv,
@@ -196,12 +208,216 @@ async def run_cli(
         stdout, stderr = await asyncio.wait_for(asyncio.shield(communication), timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
         if proc.poll() is None:
-            proc.kill()
+            _kill_tree(proc)
         await asyncio.to_thread(proc.wait)
         if isinstance(exc, TimeoutError):
             raise asyncio.TimeoutError from None
         raise
     return proc.returncode, *(_strip_ansi(data.decode("utf-8", errors="replace")).strip() for data in (stdout, stderr))
+
+
+def _answer_folder() -> Path:
+    """An empty working folder for tool-free answers and plans, outside any project."""
+    folder = Path(tempfile.gettempdir()) / "orchestrator-answers"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Stop a CLI and its children. npm launchers on Windows start the real CLI as a child."""
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    if proc.poll() is None:
+        proc.kill()
+
+
+# Each CLI keeps working after its answer is final: Claude Code writes a
+# post-turn summary with a second model call (2–4 s before `result`), Codex
+# takes about 2 s to exit after `turn.completed`, and Antigravity about 1 s
+# after `result`. Callers return at the final event while the process finishes
+# in the background.
+_FINISHED_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "refusal"})
+_BACKGROUND_EXITS: set[asyncio.Task] = set()
+_PENDING_EXITS: Dict[str, asyncio.Task] = {}
+_STOP_HOOK_CACHE: Dict[str, tuple[float, bool]] = {}
+
+
+def _claude_turn_finished(line: bytes) -> bool:
+    if b'"message_delta"' not in line:
+        return False
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return False
+    inner = event.get("event") if isinstance(event, dict) else None
+    return bool(
+        event.get("type") == "stream_event" and event.get("parent_tool_use_id") is None
+        and isinstance(inner, dict) and inner.get("type") == "message_delta"
+        and (inner.get("delta") or {}).get("stop_reason") in _FINISHED_STOP_REASONS
+    )
+
+
+def _codex_turn_finished(line: bytes) -> bool:
+    if b'"turn.completed"' not in line:
+        return False
+    try:
+        return json.loads(line).get("type") == "turn.completed"
+    except (ValueError, AttributeError):
+        return False
+
+
+def _agy_turn_finished(line: bytes) -> bool:
+    if b'"result"' not in line:
+        return False
+    try:
+        event = json.loads(line)
+        return event.get("event") == "result" and (event.get("result") or {}).get("status") == "SUCCESS"
+    except (ValueError, AttributeError):
+        return False
+
+
+_TURN_FINISHED: Dict[str, Callable[[bytes], bool]] = {
+    "claude": _claude_turn_finished,
+    "codex": _codex_turn_finished,
+    "agy": _agy_turn_finished,
+}
+
+
+def _has_stop_hook(settings_file: Path) -> bool:
+    try:
+        mtime = settings_file.stat().st_mtime
+    except OSError:
+        return False
+    key = str(settings_file)
+    cached = _STOP_HOOK_CACHE.get(key)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    try:
+        hooks = json.loads(settings_file.read_text(encoding="utf-8")).get("hooks") or {}
+        found = isinstance(hooks, dict) and any(hooks.get(name) for name in ("Stop", "SubagentStop"))
+    except (OSError, ValueError, AttributeError):
+        found = True  # Unreadable settings: keep the safe path.
+    _STOP_HOOK_CACHE[key] = (mtime, found)
+    return found
+
+
+def claude_stop_hooks(cwd: Optional[str], config_dir: Optional[str]) -> bool:
+    """A Stop hook can make Claude continue after end_turn, so wait for the process then."""
+    files = [Path(config_dir or Path.home() / ".claude") / "settings.json"]
+    if cwd:
+        files += [Path(cwd) / ".claude" / "settings.json", Path(cwd) / ".claude" / "settings.local.json"]
+    if sys.platform == "win32":
+        files.append(Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "ClaudeCode" / "managed-settings.json")
+    return any(_has_stop_hook(path) for path in files)
+
+
+async def await_previous_turn(native_session_id: Optional[str], timeout: float = 20.0) -> None:
+    """Let a session's previous process finish writing before it is resumed again."""
+    task = _PENDING_EXITS.get(native_session_id or "")
+    if task is not None and not task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+
+
+def track_pending_exit(native_session_id: Optional[str], task: Optional[asyncio.Task]) -> None:
+    if not native_session_id or task is None or task.done():
+        return
+    _PENDING_EXITS[native_session_id] = task
+    task.add_done_callback(lambda _t, sid=native_session_id: _PENDING_EXITS.pop(sid, None)
+                           if _PENDING_EXITS.get(sid) is _t else None)
+
+
+async def _run_cli_until(
+    argv: List[str], binary: str, *, finish_when: Callable[[bytes], bool], profile=None,
+    prompt: Optional[str] = None, cwd: Optional[str] = None, timeout: float,
+    on_stdout: Callable[[bytes], None] | None = None,
+    on_detach: Callable[[asyncio.Task], None] | None = None, background_limit: float = 120.0,
+) -> tuple[int, str, str]:
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=build_subscription_env(binary, profile),
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    loop = asyncio.get_running_loop()
+    finished: asyncio.Future = loop.create_future()
+    out_lines: list[bytes] = []
+    err_chunks: list[bytes] = []
+    payload = prompt.encode("utf-8") if prompt is not None else None
+
+    def deliver(line: bytes) -> None:
+        if on_stdout is not None:
+            on_stdout(line)
+        if not finished.done() and finish_when(line):
+            finished.set_result(True)
+
+    def read_stdout():
+        for line in proc.stdout:
+            out_lines.append(line)
+            loop.call_soon_threadsafe(deliver, line)
+
+    def read_stderr():
+        err_chunks.append(proc.stderr.read())
+
+    def write_stdin():
+        if payload is not None:
+            try:
+                with proc.stdin:
+                    proc.stdin.write(payload)
+            except (BrokenPipeError, OSError):
+                pass
+
+    async def pump():
+        try:
+            await asyncio.gather(asyncio.to_thread(read_stdout), asyncio.to_thread(read_stderr),
+                                 asyncio.to_thread(write_stdin))
+            await asyncio.to_thread(proc.wait)
+        finally:
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe and not pipe.closed:
+                    pipe.close()
+
+    pumping = asyncio.create_task(pump())
+    pumping.add_done_callback(lambda _t: finished.done() or finished.set_result(False))
+
+    def text(chunks) -> str:
+        return _strip_ansi(b"".join(chunks).decode("utf-8", errors="replace")).strip()
+
+    try:
+        early = await asyncio.wait_for(asyncio.shield(finished), timeout)
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        _kill_tree(proc)
+        await asyncio.gather(pumping, return_exceptions=True)
+        if isinstance(exc, TimeoutError):
+            raise asyncio.TimeoutError from None
+        raise
+    if not early or proc.poll() is not None:
+        await pumping
+        return proc.returncode, text(out_lines), text(err_chunks)
+
+    snapshot = list(out_lines)
+
+    async def reap():
+        try:
+            await asyncio.wait_for(asyncio.shield(pumping), background_limit)
+        except asyncio.TimeoutError:
+            _kill_tree(proc)
+            await asyncio.gather(pumping, return_exceptions=True)
+
+    finisher = asyncio.create_task(reap())
+    _BACKGROUND_EXITS.add(finisher)
+    finisher.add_done_callback(_BACKGROUND_EXITS.discard)
+    if on_detach is not None:
+        on_detach(finisher)
+    return 0, text(snapshot), text(err_chunks)
 
 
 _CODEX_SANDBOX_CACHE: Dict[tuple[str, str, bool], float] = {}
@@ -613,6 +829,65 @@ def _limit_error(binary: str, stdout: str, stderr: str, failed_exit: bool) -> Op
     )
 
 
+def _claude_stream_result(events: list[dict]) -> tuple[str, Optional[str], int, dict]:
+    """Final answer and usage from Claude stream events when the run returned at end_turn.
+
+    Each model call is one message id; its blocks arrive as separate `assistant`
+    events and its final output count in the following `message_delta`.
+    """
+    calls: Dict[str, dict] = {}
+    order: List[str] = []
+    current: Optional[str] = None
+
+    def call(message_id: Optional[str]) -> dict:
+        key = message_id or f"call-{len(order)}"
+        if key not in calls:
+            calls[key] = {"model": None, "text": [], "usage": {}, "output": 0}
+            order.append(key)
+        return calls[key]
+
+    finished = False
+    for event in events:
+        if event.get("parent_tool_use_id") is not None:
+            continue  # Subagent traffic is not the main answer.
+        kind = event.get("type")
+        if kind == "assistant":
+            message = event.get("message") or {}
+            record = call(message.get("id"))
+            record["model"] = message.get("model") or record["model"]
+            usage = message.get("usage") or {}
+            if usage:
+                record["usage"] = usage
+                record["output"] = max(record["output"], int(usage.get("output_tokens") or 0))
+            record["text"].extend(
+                block.get("text", "") for block in message.get("content") or []
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
+        elif kind == "stream_event":
+            inner = event.get("event") or {}
+            if inner.get("type") == "message_start":
+                current = (inner.get("message") or {}).get("id")
+            elif inner.get("type") == "message_delta":
+                record = call(current)
+                record["output"] = max(record["output"], int((inner.get("usage") or {}).get("output_tokens") or 0))
+                finished = finished or (inner.get("delta") or {}).get("stop_reason") in _FINISHED_STOP_REASONS
+    if not finished or not order:
+        raise RuntimeError("Claude Code did not report success.")
+    last = calls[order[-1]]
+
+    def total(key: str) -> int:
+        return sum(int(c["usage"].get(key) or 0) for c in calls.values()
+                   if type(c["usage"].get(key, 0)) is int)
+
+    cached = total("cache_read_input_tokens")
+    created = total("cache_creation_input_tokens")
+    incoming = total("input_tokens") + cached + created
+    outgoing = sum(c["output"] for c in calls.values())
+    counts = {"input_tokens": incoming, "output_tokens": outgoing,
+              "cached_input_tokens": cached, "cache_creation_input_tokens": created} if incoming or outgoing else {}
+    return "".join(last["text"]), last["model"], incoming + outgoing, counts
+
+
 def _format_messages_for_cli(request: CompletionRequest) -> str:
     """Serialize structured chat messages into a clean single prompt for headless CLI stdin."""
     system_parts: List[str] = []
@@ -626,7 +901,10 @@ def _format_messages_for_cli(request: CompletionRequest) -> str:
         if role == "system":
             system_parts.append(content)
         elif role == "assistant":
-            convo_parts.append(f"Assistant:\n{content}")
+            # Name the model behind each earlier reply, so a model taking over the
+            # chat knows which statements came from someone else.
+            author = getattr(msg, "author", None)
+            convo_parts.append(f"Assistant ({author}):\n{content}" if author else f"Assistant:\n{content}")
         else:
             convo_parts.append(f"User:\n{content}")
 
@@ -730,11 +1008,17 @@ class CLISubscriptionProvider(LLMProvider):
             for img_dir in dict.fromkeys(str(Path(p).parent) for p in valid_images):
                 argv.extend(["--add-dir", img_dir])
         elif self.binary == "agy":
+            writes = worker and not read_only
             argv = [
-                exe, "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
+                exe, "--input-format", "stream-json", "--output-format", "stream-json",
                 "--settings", '{"useG1Credits":false,"modelProvider":""}',
-                "--mode", "accept-edits" if worker and not read_only else "plan",
+                "--mode", "accept-edits" if writes else "plan",
             ]
+            if writes:
+                # Antigravity ignores `--mode plan` while slash commands are disabled
+                # (agy 1.5.31 warns and then edits files), so read-only runs keep them
+                # on. Their prompts never start with "/" (see _prepare_argv_and_input).
+                argv.insert(5, "--disable-slash-commands")
             if resume_session_id:
                 argv.extend(["--resume", resume_session_id])
             for img_dir in dict.fromkeys(str(Path(p).parent) for p in valid_images):
@@ -783,8 +1067,38 @@ class CLISubscriptionProvider(LLMProvider):
                 message=f"{self.binary} CLI is missing or disabled.",
             )
 
+        stale = None if force else self._stale_healthy(exe)
+        if stale is not None:
+            # A sign-in verified in the last half hour is served at once while a
+            # fresh check runs in the background, so a send never waits on
+            # `agy models` (7 s) or `claude auth status`. A request that then
+            # fails on auth is reported by the CLI itself.
+            if self._auth_refresh is None or self._auth_refresh.done():
+                self._auth_refresh = asyncio.create_task(self._refresh_account(exe))
+            return stale
+
         async with self._auth_lock:
             return await self._probe_account(exe, force)
+
+    _HEALTH_FRESH_S = 180
+    _HEALTH_STALE_S = 1800
+    _auth_refresh: Optional[asyncio.Task] = None
+
+    def _stale_healthy(self, exe: str) -> Optional[ProviderHealth]:
+        cached = getattr(self, "_auth_cache", None)
+        if not cached or cached[0] != (exe, accounts.profile_for(self.binary)):
+            return None
+        age = time.monotonic() - cached[1]
+        if cached[2].status != ProviderHealthStatus.HEALTHY or not self._HEALTH_FRESH_S <= age < self._HEALTH_STALE_S:
+            return None
+        return cached[2]
+
+    async def _refresh_account(self, exe: str) -> None:
+        try:
+            async with self._auth_lock:
+                await self._probe_account(exe, True)
+        except Exception:  # noqa: BLE001 - a background check must never surface as a task error.
+            logger.debug("Background account check failed for %s", self.binary, exc_info=True)
 
     async def _probe_account(self, exe: str, force: bool) -> ProviderHealth:
         cached = getattr(self, "_auth_cache", None)
@@ -878,7 +1192,9 @@ class CLISubscriptionProvider(LLMProvider):
             return content, result.get("model"), usage.get("total_tokens", 0), counts
 
         events = [json.loads(line) for line in stdout.splitlines()]
-        result = next((event for event in reversed(events) if event.get("type") == "result"), {})
+        result = next((event for event in reversed(events) if event.get("type") == "result"), None)
+        if result is None:
+            return _claude_stream_result(events)
         if result.get("is_error") or result.get("subtype") != "success":
             raise RuntimeError(str(result.get("result") or "Claude Code did not report success.")[:360])
         models = result.get("modelUsage") or {}
@@ -939,10 +1255,17 @@ class CLISubscriptionProvider(LLMProvider):
         persist_session: bool = False,
         resume_session_id: Optional[str] = None,
         resume_prompt: Optional[str] = None,
+        early_finish: bool = True,
     ) -> CompletionResult:
         exe = self.resolve_binary()
         if not exe:
             raise RuntimeError(f"{self.display_name}: '{self.binary}' executable not found")
+        # Return at the CLI's final event instead of waiting for it to exit, unless
+        # a Claude Stop hook may continue the turn or the caller removes cwd afterwards.
+        finish_when = _TURN_FINISHED.get(self.binary) if early_finish else None
+        if finish_when and self.binary == "claude" and claude_stop_hooks(
+                cwd, build_subscription_env("claude").get("CLAUDE_CONFIG_DIR")):
+            finish_when = None
         auth_source = None
         if self.binary == "codex":
             health = await self.health_check(ProviderConfig(self.provider_id, self.display_name))
@@ -971,6 +1294,8 @@ class CLISubscriptionProvider(LLMProvider):
             active_prompt = _with_image_footer(resume_prompt if (active_resume and resume_prompt) else prompt)
             cli_in = active_prompt
             if self.binary == "agy":
+                if active_prompt.lstrip().startswith("/"):
+                    active_prompt = "Request:\n" + active_prompt  # Never expand as a slash command.
                 cli_in = json.dumps({"event": "user", "message": {"content": active_prompt}}, ensure_ascii=False) + "\n"
             args = self._build_argv(
                 exe, model, worker=worker, effort=effort, read_only=read_only,
@@ -983,7 +1308,7 @@ class CLISubscriptionProvider(LLMProvider):
                 # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
                 args[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
                              "-c", 'web_search="disabled"']
-            if on_answer_delta and self.binary == "claude":
+            if (on_answer_delta or finish_when) and self.binary == "claude":
                 args.append("--include-partial-messages")
             return args, cli_in, active_prompt
 
@@ -999,13 +1324,26 @@ class CLISubscriptionProvider(LLMProvider):
 
         active_resume = resume_session_id
         resume_fell_back = False
+        finisher: Optional[asyncio.Task] = None
         while True:
             argv, cli_input, used_prompt = _prepare_argv_and_input(active_resume)
+            if active_resume:
+                await await_previous_turn(active_resume)
+            early: Dict[str, object] = {}
+            if finish_when:
+                finisher = None
+
+                def detached(task: asyncio.Task) -> None:
+                    nonlocal finisher
+                    finisher = task
+
+                early = {"finish_when": finish_when, "on_detach": detached}
             try:
                 rc, stdout, stderr = await run_cli(
                     argv, self.binary, prompt=cli_input, cwd=cwd,
                     timeout=900 if worker else self.timeout_seconds,
                     on_stdout=on_stdout if on_activity or on_answer_delta else None,
+                    **early,
                 )
             except asyncio.TimeoutError:
                 raise RuntimeError(f"{self.display_name} timed out.") from None
@@ -1042,6 +1380,8 @@ class CLISubscriptionProvider(LLMProvider):
             content = ""
 
         native_sid = _extract_native_session_id(self.binary, stdout) or active_resume
+        if persist_session or active_resume:
+            track_pending_exit(native_sid, finisher)
         return CompletionResult(
             content=content.strip(),
             model=reported_model or model or "CLI default",
@@ -1100,8 +1440,9 @@ class CLISubscriptionProvider(LLMProvider):
                 options["on_activity"]("Opening the project in read-only mode")
             return await self._complete_prompt(prompt, model, workspace, worker=True, read_only=True, **options)
         # Keep the planner and general replies away from workspace hooks and instructions.
-        with tempfile.TemporaryDirectory() as directory:
-            return await self._complete_prompt(prompt, model, directory, worker=False, **options)
+        # These calls have no tools and no saved session, so one empty folder serves them
+        # all and can outlive a CLI that is still finishing in the background.
+        return await self._complete_prompt(prompt, model, str(_answer_folder()), worker=False, **options)
 
     async def run_task(
         self, prompt: str, workspace: str, model: Optional[str] = None, effort: Optional[str] = None,
@@ -1111,6 +1452,7 @@ class CLISubscriptionProvider(LLMProvider):
         persist_session: bool = False,
         resume_session_id: Optional[str] = None,
         resume_prompt: Optional[str] = None,
+        early_finish: bool = True,
     ) -> CompletionResult:
         if model and not self._resolve_model_override(ProviderConfig(self.provider_id, self.display_name), CompletionRequest(messages=[], model=model)):
             raise RuntimeError(f"Invalid model selection for {self.display_name}.")
@@ -1127,7 +1469,7 @@ class CLISubscriptionProvider(LLMProvider):
                 extra["resume_prompt"] = resume_prompt
         return await self._complete_prompt(
             prompt, model, workspace, worker=True, effort=effort, read_only=read_only, on_activity=on_activity,
-            local_tools=local_tools, **extra,
+            local_tools=local_tools, early_finish=early_finish, **extra,
         )
 
 

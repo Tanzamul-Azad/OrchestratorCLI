@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple, Any, Union
 
 from ..providers.base import (
     ChatMessage,
@@ -174,7 +174,7 @@ class ProviderRouter:
         image_paths: Optional[List[str]] = None,
         persist_session: bool = False,
         session_mode: str = "ask",
-        resume_prompt: Optional[str] = None,
+        resume_prompt: Optional[Union[str, Dict[str, str]]] = None,
     ) -> Tuple[CompletionResult, RoutingDecision]:
         ordered = self.order_configs(
             configs,
@@ -271,8 +271,11 @@ class ProviderRouter:
                         req_meta["persist_session"] = True
                         if native_resume_id:
                             req_meta["resume_session_id"] = native_resume_id
-                            if resume_prompt:
-                                req_meta["resume_prompt"] = resume_prompt
+                            provider_resume = (
+                                resume_prompt.get(cfg.provider_id) if isinstance(resume_prompt, dict) else resume_prompt
+                            )
+                            if provider_resume:
+                                req_meta["resume_prompt"] = provider_resume
                     completion = impl.complete(
                         cfg,
                         CompletionRequest(

@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## Unreleased
+
+- Faster answers. Claude, Codex and Antigravity each kept working for 1–4 s after the answer was ready. Orchestrator now returns as soon as the answer is final. In tests, a project question took 3.3 s instead of 5.3 s, and a general question 2.4 s instead of 3.7 s.
+- Sign-in checks no longer hold up a message. A recent check is reused while a fresh one runs in the background, and all three checks run when the app starts.
+- Fixed: Ask project and other read-only runs with Antigravity could edit files. Antigravity ignored plan mode when slash commands were turned off. Read-only runs now keep plan mode effective. In a live check, read-only runs with Claude, Codex and Antigravity were each asked to edit a file, and all three left it unchanged.
+- When a chat changes model, earlier replies are labelled with the model that wrote them, so the new model can tell who said what.
+- When a chat goes back to a model, it now sees what other models said in the meantime. Previously, a resumed Ask project or worker session received only the new request. Now it also gets up to 8 recent messages it missed, and nothing extra when it missed nothing.
+- Simpler README: what you need, a 4-step setup in the same order as the app, the four modes in plain words, and a short glossary.
+- Added the [orchestration plan](docs/ORCHESTRATION_PLAN.md): request lanes, model tiers per role, playbooks for handoffs, shared memory, and speed and token targets with measured baselines.
+- Removed unused code and files: the old landing-page components, unused UI kits, the retired download-server scripts, dead backend modules (`aggregator.py`, `handoff.py`), stale packaging templates and archived audit notes.
+
 ## 0.9.2-beta.15 · 15 December 2026
 
 - Choose which signed-in accounts to use. The setup screen masks email addresses and shows the active project before launch.

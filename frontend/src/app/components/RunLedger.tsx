@@ -71,8 +71,8 @@ export function RunLedger({message}: {message: Msg}) {
     </summary>
     <div className="space-y-2 px-3 pb-3 text-[11.5px] text-zinc-600 dark:text-zinc-300">
       {budget>0 && <div className="space-y-1.5">
-        <p className="flex flex-wrap justify-between gap-2"><span>Estimated {format(estimate)}</span><span>Budget {format(budget)}</span></p>
-        <progress className="block h-1.5 w-full accent-violet-500" value={Math.min(total,budget)} max={budget} aria-label="Reported usage against budget"/>
+        <p className="flex flex-wrap justify-between gap-2"><span>Estimated {format(estimate)}</span><span>Token budget {format(budget)}</span></p>
+        <progress className="block h-1.5 w-full accent-violet-500" value={Math.min(total,budget)} max={budget} aria-label="Reported usage against token budget"/>
         {total>budget && <p className="text-amber-600">Usage exceeded the estimate limit during a call. Further assignments require approval.</p>}
       </div>}
       {breakdown && <>

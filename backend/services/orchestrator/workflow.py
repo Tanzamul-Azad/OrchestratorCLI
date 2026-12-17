@@ -20,7 +20,9 @@ from backend.utils import utc_now
 from ..providers import accounts
 from . import switching, isolated, economy
 from .intent import local_tools_only
-from .native_sessions import clear_native_session, get_native_session, save_native_session
+from .native_sessions import (
+    catch_up, clear_native_session, get_native_session, previous_worker_message_id, save_native_session,
+)
 from .policy import budget_check, worker_history, estimate
 from .benchmarks import canonical_agent_slug
 from .capacity import fits, observe_worker_capacity, rank_team, record_limit, refresh_capacity, worker_capacities
@@ -662,7 +664,16 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             + 'Use status "blocked" if a required check fails or lacks evidence.'
         )
     else:
-        resume_prompt = (
+        missed = ""
+        if native_resume_id:
+            # The resumed session has not seen chat turns since its previous job,
+            # e.g. decisions made with another model in Ask project.
+            seen = await previous_worker_message_id(
+                db, session_id=job["session_id"], job_id=job["id"], agent_slug=slug, read_only=is_read_only,
+            )
+            missed = await catch_up(db, session_id=job["session_id"], after_id=seen,
+                                    before_id=data.get("message_id")) if seen else ""
+        resume_prompt = missed + (
             f"Continue in this project session.\nASSIGNED TASK\n{division['task']}\n"
             + ("Read only. Never edit files. " if is_read_only else "")
             + 'Return only JSON {"status":"done","summary":"concise Markdown answer, changes, checks and blockers"}. '
@@ -679,6 +690,9 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             extra["on_answer_delta"] = on_answer_delta
         if image_paths and _accepts_kwarg(worker.run_task, "image_paths"):
             extra["image_paths"] = image_paths
+        if division.get("isolated") and _accepts_kwarg(worker.run_task, "early_finish"):
+            # The staged copy is deleted after the run, so wait for the CLI to exit.
+            extra["early_finish"] = False
         if can_resume and _accepts_kwarg(worker.run_task, "persist_session"):
             extra["persist_session"] = True
             if native_resume_id:

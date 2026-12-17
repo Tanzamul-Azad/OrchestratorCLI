@@ -48,7 +48,7 @@ const topics = [
     steps: [
       ["Execution timeline", "See which agents received assignments and how work moved between them. A direct answer may have no assignments."],
       ["Account usage", "Check available usage and capacity indicators. Reported tokens can include cached input. Estimates may differ from the provider’s billing or remaining quota."],
-      ["Budget and limits", "Set an estimated budget in Team & instructions. A running call can exceed the estimate. If a switch is proposed, review the destination account before approving it."],
+      ["Budget and limits", "Set a token budget in Team & instructions. A running call can exceed the estimate. If a switch is proposed, review the destination account before approving it."],
     ],
   },
   {
@@ -98,9 +98,9 @@ export function ProjectGuide({ onDraft, canDraft }: {
   };
   return (
     <>
-      <button type="button" onClick={open} aria-haspopup="dialog" aria-label="What's inside" title="What's inside (F1)"
+      <button type="button" onClick={open} aria-haspopup="dialog" aria-label="What's inside (F1)" title="What's inside (F1)"
         className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-900/30">
-        <BookOpen className="size-4" /><span className="hidden xl:inline">What's inside</span>
+        <BookOpen className="size-4" /><span>Guide</span>
       </button>
       <dialog ref={dialog} aria-labelledby="guide-title" data-guide
         className="m-auto h-[min(580px,90dvh)] w-[min(830px,94vw)] rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl backdrop:bg-zinc-950/45 dark:border-zinc-700 dark:bg-[#111318] dark:text-zinc-100">

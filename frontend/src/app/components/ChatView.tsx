@@ -414,7 +414,7 @@ function DivisionsPanel({
                     </p>
                   )}
                   {d.estimate && <p className="mt-1 break-words text-[11px] text-violet-700 dark:text-violet-300">
-                    {d.route?.model && "Preferred "+d.route.model+" · "}~{d.estimate.toLocaleString()} tokens{d.isolated && " · Isolated copy"}
+                    {d.route?.model && "Preferred "+d.route.model+" · "}~{d.estimate.toLocaleString()} tokens{d.isolated && " · Parallel copy"}
                   </p>}
                   {d.wait_reason && (
                     <p className="mt-1 text-[11.5px] text-amber-700 dark:text-amber-300">

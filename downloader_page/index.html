@@ -58,9 +58,12 @@
         <h2 id="workflow-heading">Give the brief once.</h2>
         <p>Save decisions and instructions with your project. Pick different models for design, development and review, even within one account.</p>
         <div class="modes" aria-label="Example workflow">
+          <button type="button" aria-pressed="false" data-mode="ask">Ask project</button>
+          <button type="button" aria-pressed="false" data-mode="plan">Plan only</button>
+          <button type="button" aria-pressed="false" data-mode="auto">Auto</button>
           <button type="button" aria-pressed="true" data-mode="team">Team workflow</button>
-          <button type="button" aria-pressed="false" data-mode="quick">Quick edit</button>
         </div>
+        <p class="mode-note" id="mode-note" aria-live="polite">Team workflow: a planner, helpers and a final reviewer. It uses the most usage.</p>
       </div>
       <div class="score" aria-live="polite">
         <div class="caption"><span>Example · Project brief</span><span id="calls">5 stages</span></div>
@@ -79,9 +82,9 @@
       <div><small>02 &nbsp;/&nbsp; Why Orchestrator</small><h2>See every handoff.</h2></div>
       <div class="questions">
         <details open><summary>Keep decisions with the project</summary><p>Save your conventions, test commands and product decisions once. Workers receive recent context and relevant results when the next assignment starts.</p></details>
-        <details><summary>Control who does the work</summary><p>Choose a model per role or let the planner use available capacity and recent project outcomes. Independent reads can run together. Opt in to isolated copies for small, separate edits.</p></details>
-        <details><summary>Pause before spending more</summary><p>Check estimated usage, reported tokens and retries. A soft budget can pause pending work for approval. Calls already running can exceed it. A backup login requires your approval.</p></details>
-        <details><summary>Check what changed</summary><p>Inspect the task timeline, test receipts and review output in chat. <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/docs/BETA_CHECKS.md">Read the measured comparison</a> with direct Codex.</p></details>
+        <details><summary>Control who does the work</summary><p>Choose a model per role or let the planner use available capacity and recent project outcomes. Independent reads can run together. Opt in to parallel copies for small, separate edits.</p></details>
+        <details><summary>Pause before spending more</summary><p>Check estimated usage, reported tokens and retries. A token budget can pause pending work for approval. Calls already running can exceed it. A backup login requires your approval.</p></details>
+        <details><summary>Check what changed</summary><p>Inspect the task timeline, checks and attempts, and review output in chat. <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/docs/BETA_CHECKS.md">Read the measured comparison</a> with direct Codex.</p></details>
       </div>
     </section>
     <section id="install" class="guide">

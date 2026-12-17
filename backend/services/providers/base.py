@@ -33,6 +33,7 @@ class ProviderHealth:
 class ChatMessage:
     role: str  # system | user | assistant
     content: str
+    author: Optional[str] = None  # Model that wrote an assistant turn, for cross-model history.
 
 
 @dataclass

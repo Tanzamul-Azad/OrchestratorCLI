@@ -43,7 +43,7 @@ a8127d090f539fcfceae38aa3b8b1a8fdc07727d01138b806edcb3d6d263343a
 
 ## Beta.14 standalone release
 
-The Windows x64 build verifies the GitHub updater configuration and six destinations in the compiled desktop client. The first-run workflow checks them again after installing from the [public page](https://tanzamul-azad.github.io/Orchestrator/). The source tests passed 109 backend tests with 16 subtests and 10 frontend and game tests.
+The Windows x64 build verifies the GitHub updater configuration and six destinations in the compiled desktop client. The first-run workflow checks them again after installing from the [public page](https://getorchestrator.tech/). The source tests passed 109 backend tests with 16 subtests and 10 frontend and game tests.
 
 SHA-256 for the unsigned 0.9.2-beta.14 installer
 

@@ -104,9 +104,10 @@ footer a { color:#dedce8 }
 h1 { font-size:clamp(36px,4.85vw,68px) }
 .work { padding:84px 0; display:grid; grid-template-columns:42% minmax(0,1fr); align-items:center; border-top:var(--rule); gap:5% }
 .intro p { max-width:39ch; font-size:16px; line-height:1.75 }
-.modes { display:inline-flex; gap:4px; margin-top:28px; background:#16151a; padding:4px; border:var(--rule); border-radius:12px }
+.modes { display:inline-flex; flex-wrap:wrap; gap:4px; margin-top:28px; background:#16151a; padding:4px; border:var(--rule); border-radius:12px }
 .modes button { font:650 13px Manrope,sans-serif; border:none; border-radius:8px; background:none; color:#bab8c4; padding:11px 15px; cursor:pointer }
 .modes button[aria-pressed=true] { color:#140d20; background:#e2d7ff }
+.intro .mode-note { margin-top:14px; font-size:14px; line-height:1.6; color:#bab8c4 }
 .score { background:linear-gradient(150deg,#1c1827,#0e0e13 48%); border:1px solid #393344; border-radius:18px; padding:clamp(22px,3vw,40px) }
 .caption { display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; color:var(--lilac); font:12px/1.5 Consolas,monospace }
 .score h3 { font-size:clamp(19px,2vw,25px); line-height:1.32; margin:15px 0 24px }

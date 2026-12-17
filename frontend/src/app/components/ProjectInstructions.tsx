@@ -85,10 +85,10 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
     {saved && draft.trim() && <span className={"text-[11px] tabular-nums "+(over?"text-amber-600 dark:text-amber-300":"text-zinc-500 dark:text-zinc-400")} title={deciding ? "Auto checks scope and capacity on send. The budget is checked before each assignment." : "Rough estimate. Tool calls and history can change actual usage."}>
       {deciding ? "Auto · decides on send" : <>{over?"Check limit · ":""}~{Math.ceil(estimate/1000)}k {lightweight?"worker":mode==="team"?"team":"first call"}</>}{saved.budget?" / "+saved.budget.toLocaleString()+" cap":""}
     </span>}
-    {createPortal(<dialog ref={dialog} aria-label="Project team" onCancel={e=>{if(saving)e.preventDefault();}} className="m-auto w-[min(94vw,650px)] rounded-2xl bg-white text-zinc-900 shadow-2xl backdrop:bg-black/50 dark:bg-[#101014] dark:text-zinc-100">
+    {createPortal(<dialog ref={dialog} aria-label="Team & instructions" onCancel={e=>{if(saving)e.preventDefault();}} className="m-auto w-[min(94vw,650px)] rounded-2xl bg-white text-zinc-900 shadow-2xl backdrop:bg-black/50 dark:bg-[#101014] dark:text-zinc-100">
       {form && <div className="flex max-h-[88vh] flex-col text-sm">
         <header className="flex items-center justify-between px-6 pt-5">
-          <h2 className="text-lg font-semibold">Project team</h2><button aria-label="Close" disabled={saving} onClick={()=>dialog.current?.close()}><X size={18}/></button>
+          <h2 className="text-lg font-semibold">Team &amp; instructions</h2><button aria-label="Close" disabled={saving} onClick={()=>dialog.current?.close()}><X size={18}/></button>
         </header>
         <div className="mt-3 flex gap-5 border-b border-zinc-500/20 px-6">
           {tabs.map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>setTab(t)} className={"border-b-2 py-2 "+(t===tab?"border-violet-500 font-medium":"border-transparent text-zinc-500")}>{t}</button>)}
@@ -142,7 +142,11 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
               </span>
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>
-            <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>Run independent single-file edits in parallel copies.</label>
+            <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>
+              <span>Parallel copies
+                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Run independent single-file edits at the same time, each in its own copy.</span>
+              </span>
+            </label>
             <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>
           </>}
         </div>

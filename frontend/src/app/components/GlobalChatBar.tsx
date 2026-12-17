@@ -244,7 +244,7 @@ export function GlobalChatBar({
             <select aria-label="Route to" value={selectedTarget} onChange={e=>onSelectTarget?.(e.target.value)}
               className="max-w-full rounded-md border border-zinc-500/20 bg-zinc-50 px-2 py-1 text-xs dark:bg-zinc-900">
               <option value="auto">Orchestrator</option>
-              {agents.map(a=><option key={a.id} value={a.id}>@{a.id}</option>)}
+              {agents.map(a=><option key={a.id} value={a.id}>@{a.id}{a.id==="gemini"?" (Antigravity)":""}</option>)}
               {agents.length>1 && <option value="all">All agents</option>}
             </select>
             {selectedTarget === "auto" && (

@@ -49,7 +49,7 @@ flowchart TD
 - **Budget** starts at 200,000 reported tokens per request. Set zero to disable the soft limit. Cached input counts. An active call may exceed the estimate. Missing usage is reserved at the estimated amount. Pending jobs can pause for high usage, repeated failures or an estimate above the budget. Stop cancels pending assignments only.
 - **Parallel edits** are optional. Independent workers can each create or update one source file in an existing folder in separate temporary directories, with declared inputs and project guidance. A successful report allows a checked replacement or a new file without overwriting a concurrent creation. Changes outside the declared target are not copied back. Keep this off when workers need the entire repository. Staging is not a security sandbox.
 
-See the [interactive example](https://tanzamul-azad.github.io/Orchestrator/#how) and [measured comparison with Direct Codex](BETA_CHECKS.md). The test showed lower total usage in one pair but higher uncached usage and longer elapsed time. It does not establish a general saving.
+See the [interactive example](https://getorchestrator.tech/#how) and [measured comparison with Direct Codex](BETA_CHECKS.md). The test showed lower total usage in one pair but higher uncached usage and longer elapsed time. It does not establish a general saving.
 
 [Play Signal Snake offline](../examples/signal-snake) or read the [Team mode benchmark](SIGNAL_SNAKE_BENCHMARK.md). It covers two parallel writers, a provider limit, the testing handoff, and a defect caught during review.
 

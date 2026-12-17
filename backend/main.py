@@ -48,6 +48,22 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+async def _warm_cli_checks() -> None:
+    """Check CLI sign-ins once at startup so the first message does not wait for them."""
+    import asyncio as _asyncio
+    from backend.services.providers.base import ProviderConfig
+    from backend.services.providers.cli_llm import CLAUDE_CLI_PROVIDER, CODEX_CLI_PROVIDER, GEMINI_CLI_PROVIDER
+
+    providers = (CLAUDE_CLI_PROVIDER, CODEX_CLI_PROVIDER, GEMINI_CLI_PROVIDER)
+    results = await _asyncio.gather(
+        *(p.health_check(ProviderConfig(p.provider_id, p.display_name)) for p in providers),
+        return_exceptions=True,
+    )
+    for provider, result in zip(providers, results):
+        if isinstance(result, BaseException):
+            logger.debug("Startup check for %s failed: %s", provider.provider_id, result)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator:
     """
@@ -84,13 +100,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
 
     from backend.services.orchestrator.workflow import work_loop
     worker = _asyncio.create_task(work_loop(settings.database_path.resolve()))
+    warmup = _asyncio.create_task(_warm_cli_checks())
     logger.info("AI Orchestrator Backend started successfully")
 
     try:
         yield
     finally:
         worker.cancel()
-        await _asyncio.gather(worker, return_exceptions=True)
+        warmup.cancel()
+        await _asyncio.gather(worker, warmup, return_exceptions=True)
 
     # Shutdown
     logger.info("Shutting down AI Orchestrator Backend...")

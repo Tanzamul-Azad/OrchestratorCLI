@@ -112,17 +112,15 @@ page before changing the download links. Keep the macOS `.zip` with the `.dmg`.
 |------|---------|
 | `build.py` | Top-level build orchestration (electron-builder) |
 | `fetch_python.py` | Fetch and verify the relocatable Python runtime |
-| `backend/` | Backend venv build helper + requirements |
+| `backend/build_backend.py` | Creates `backend/venv` from `backend/requirements.txt` |
 | `bootstrapper/cli_registry.json` | AI CLI install definitions used by the installer service |
 | `windows/README.txt` | Windows installation and troubleshooting guide |
-| `workspace/` | First-run workspace templates |
 | `version.json` | Release version + minimum requirements |
 
 ## Related
 
 - [docs/QUICK_START.md](../docs/QUICK_START.md) — run from source
 - [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) — system architecture
-- [audit.md](../audit.md) — system audit this packaging setup resolves
 
 ## Certificate-backed Windows beta
 

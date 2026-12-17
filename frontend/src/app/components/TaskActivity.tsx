@@ -71,7 +71,7 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
     {data.jobs.map(j=>j.hold && <section key={j.id} aria-label="Budget approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
       <h3 className="font-semibold">{j.reason}</h3>
       <p className="my-1">{j.project} / {j.title} · {j.task}</p>
-      {j.hold.next!=null && <p>Reported or reserved {j.hold.used?.toLocaleString()} · Next estimate {j.hold.next.toLocaleString()} · Budget {j.hold.cap.toLocaleString()}</p>}
+      {j.hold.next!=null && <p>Reported or reserved {j.hold.used?.toLocaleString()} · Next estimate {j.hold.next.toLocaleString()} · Token budget {j.hold.cap.toLocaleString()}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <button disabled={!!saving||offline} className="rounded-md bg-violet-700 px-3 py-2 text-white" onClick={()=>void decideBudget(j,true)}>
           {j.hold.proposed>j.hold.cap?"Raise to "+j.hold.proposed.toLocaleString()+" for this run":"Resume this run"}

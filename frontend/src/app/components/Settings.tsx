@@ -42,6 +42,7 @@ import { SessionHistory } from "./SessionHistory";
 import { CustomCliPanel } from "./CustomCliPanel";
 import { listCustomClis } from "../lib/customCli";
 import { sortProvidersByHealth } from "../lib/providerSort";
+import { formatShortcut } from "../lib/shortcuts";
 
 type Tab =
   | "general"
@@ -1327,7 +1328,7 @@ function ShortcutsPanel() {
           >
             <span className="text-[12.5px] text-zinc-800 dark:text-zinc-200">{k.action}</span>
             <kbd className="rounded-md border border-zinc-200/70 bg-zinc-50 px-2 py-0.5 font-mono text-[10.5px] text-zinc-700 dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-zinc-200">
-              {/Mac/.test(navigator.platform) ? k.combo : k.combo.replace("⌘","Ctrl").replace("⇧","Shift")}
+              {formatShortcut(k.combo)}
             </kbd>
           </div>
         ))}

@@ -30,6 +30,7 @@ from .decomposer import (
     parse_llm_plan,
 )
 from .messages import OrchestratorPlan, TaskDivision
+from .native_sessions import catch_up, last_ask_reply_id
 from .router import ProviderRouter
 
 logger = logging.getLogger(__name__)
@@ -565,10 +566,19 @@ class OrchestratorEngine:
                     if ask_project and ctx.session_id:
                         call_kwargs["persist_session"] = True
                         call_kwargs["session_mode"] = "ask"
-                        call_kwargs["resume_prompt"] = (
+                        base_resume = (
                             "Continue in the same read-only project session. Answer concisely in the user's language, "
                             "cite relative paths, and never modify files.\n\nUser:\n" + task
                         )
+                        # Each provider resumes its own session. Replay what it missed
+                        # since its last reply here, e.g. turns answered by another model.
+                        resume_prompts: Dict[str, str] = {}
+                        for cfg in llm_configs:
+                            seen = await last_ask_reply_id(db, ctx.session_id, cfg.provider_id)
+                            resume_prompts[cfg.provider_id] = (
+                                await catch_up(db, session_id=ctx.session_id, after_id=seen)
+                            ) + base_resume
+                        call_kwargs["resume_prompt"] = resume_prompts
                     result, decision = await self.router.complete_with_fallback(
                         llm_configs, messages, **call_kwargs,
                     )

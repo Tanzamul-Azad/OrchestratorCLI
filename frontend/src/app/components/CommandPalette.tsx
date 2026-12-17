@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, healthCheckUrl } from "../lib/api";
+import { formatShortcut } from "../lib/shortcuts";
 import { useTheme } from "./theme";
 
 export type Cmd = {
@@ -44,9 +45,9 @@ export function CommandPalette({
   const items: Cmd[] = useMemo(
     () => [
       { id: "chat", label: "Open chat", group: "Navigate", icon: MessageSquare, run: () => onView("chat") },
-      { id: "new", label: "New chat", hint: /Mac/.test(navigator.platform)?"⌘⇧N":"Ctrl Shift N", group: "Navigate", icon: MessageSquare, run: () => { void onNewChat?.(); onClose(); } },
-      { id: "proc", label: "Open Monitor", hint: /Mac/.test(navigator.platform)?"⌘⇧P":"Ctrl Shift P", group: "Navigate", icon: Workflow, run: () => onView("processes") },
-      { id: "set", label: "Open settings", hint: /Mac/.test(navigator.platform)?"⌘,":"Ctrl ,", group: "Navigate", icon: SettingsIcon, run: () => onView("settings") },
+      { id: "new", label: "New chat", hint: formatShortcut("⌘ ⇧ N"), group: "Navigate", icon: MessageSquare, run: () => { void onNewChat?.(); onClose(); } },
+      { id: "proc", label: "Open Monitor", hint: formatShortcut("⌘ ⇧ P"), group: "Navigate", icon: Workflow, run: () => onView("processes") },
+      { id: "set", label: "Open settings", hint: formatShortcut("⌘ ,"), group: "Navigate", icon: SettingsIcon, run: () => onView("settings") },
       { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, group: "Appearance", icon: theme === "dark" ? Sun : Moon, run: () => toggle() },
       { id: "health", label: "Check backend health", group: "Setup", icon: Plug, run: () => { void apiFetch(healthCheckUrl()).then((r) => (r.ok ? toast.success("Backend healthy") : toast.error(`Backend error (${r.status})`))).catch(() => toast.error("Backend unreachable")); onClose(); } },
       { id: "orch", label: "Orchestrator settings", group: "Setup", icon: Cpu, run: () => onView("settings") },

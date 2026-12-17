@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Mic, MicOff, Square, X } from "lucide-react";
 import { toast } from "sonner";
+import { formatShortcut } from "../lib/shortcuts";
 
 type Props = {
   onTranscript: (text: string) => void;
@@ -111,7 +112,7 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
     <>
       <button
         type="button"
-        title={supported ? "Voice dictation (⌘ ⇧ V)" : "Voice dictation not supported in this browser"}
+        title={supported ? `Voice dictation (${formatShortcut("⌘ ⇧ V")})` : "Voice dictation not supported in this browser"}
         onClick={supported ? (recording ? stop : start) : undefined}
         className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition ${
           recording

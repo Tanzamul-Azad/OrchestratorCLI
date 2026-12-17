@@ -131,7 +131,8 @@ def budget_check(job, batch):
 def worker_history(context):
     """One context calculation for route estimates and actual queue reservations."""
     history = [
-        {"role": msg.role, "content": msg.content if msg.role == "system" else msg.content[:8000]}
+        {"role": msg.role, "content": msg.content if msg.role == "system" else msg.content[:8000],
+         **({"author": msg.author} if msg.author else {})}
         for msg in context.brief(12, exclude_request=True, worker=True)
     ]
     if context.task_state.get("instructions"):

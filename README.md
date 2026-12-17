@@ -2,43 +2,79 @@
 
 # Orchestrator for Windows
 
-Use Codex, Claude Code and Antigravity in one project chat. Start with one account. Add more when you want to split the work or ask another agent to review it.
+One chat for Claude Code, Codex and Antigravity. Ask questions about your project, plan work, and let one or several AI helpers make the changes. Then review the result before you keep it.
 
-**[Download for Windows](https://getorchestrator.tech/)** · [Release notes](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.15) · [Report an issue](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
+**[Download for Windows](https://getorchestrator.tech/)** · [What's new](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.15) · [Report a problem](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
-Windows 10 or 11 · x64 · 0.9.2-beta.15 · Unsigned beta
+`0.9.2-beta.15` · Windows 10 or 11, 64-bit · Beta
 
-## Get started
+## What you need
 
-1. **Install the app.** [Download the installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.15/AI-Orchestrator-Setup-0.9.2-beta.15.exe) and [verify the file](https://getorchestrator.tech/#verify). If Windows blocks setup, wait for a signed release.
-2. **Open a project.** Launch AI Orchestrator Beta and choose a test folder or a copy of your project.
-3. **Connect an account.** Pick Codex or Claude Code and follow the sign-in steps. For Google, install Antigravity first. You can always return to **Settings → Providers**.
-4. **Try a first task.** Choose **Plan only** and paste this in chat.
+- A Windows 10 or 11 PC (x64).
+- At least one AI account:
+  - **ChatGPT**, for Codex
+  - **Claude** (Pro or Max), for Claude Code
+  - **Google**, for Antigravity (install the Antigravity CLI first)
+
+Orchestrator uses your own signed-in accounts. It needs no API keys and adds no fee of its own.
+
+## Install and start (2 minutes)
+
+1. **Download and run Setup.** [Get the installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.15/AI-Orchestrator-Setup-0.9.2-beta.15.exe) and [check its fingerprint](https://getorchestrator.tech/#verify). This beta is not code-signed yet, so Windows may warn you before it runs. If you would rather not continue, wait for the signed release.
+2. **Connect an account.** Choose ChatGPT, Claude or Google and finish the sign-in in the window that opens. You can add more accounts later in **Settings → Providers**.
+3. **Choose a project folder.** For your first try, use a test folder or a copy of a project.
+4. **Click Open Workspace.**
+
+## Your first task
+
+At the bottom of the chat, set the mode to **Plan only** and paste:
 
 > Plan a keyboard-accessible search feature. Include the empty state, error handling and tests.
 
-Press **F1** for the guide or select **Ask project** to explore files in read-only mode.
+You get a plan and no files are changed. Switch to **Auto** when you want the work done.
 
-## Choose how to work
+Press **F1** at any time to open the in-app guide.
 
-| Choose | When you want to |
-| --- | --- |
-| **Plan only** | See a proposal before editing files. |
-| **Auto** | Let Orchestrator decide whether one agent or a team should handle the task. Expand **Why this route?** to see its decision. |
-| **Team** | Plan assignments, pass results between agents and review the combined work. |
-| **@codex**, **@claude** or **@gemini** | Choose a provider yourself in Auto. |
+## The four modes
 
-Save project instructions under **Team & instructions → Memory**. Check progress and reported usage in **Monitor**. Review file changes and test results before keeping them.
+| Mode | What it does | Changes files? |
+| --- | --- | --- |
+| **Ask project** | Answers questions about your files, for example "Where is login handled?" | No |
+| **Plan only** | Writes a step-by-step plan for you to read first | No |
+| **Auto** | Picks one helper for small jobs, or a team for bigger ones. Open **Why this route?** to see the reason. | Yes |
+| **Team workflow** | A planner splits the work, helpers build it and a reviewer checks the result. Uses the most tokens. | Yes |
 
-**Privacy and usage** · Connected providers may receive project files and prompts. Keep secrets out of the chat. Each provider controls account access and limits. The token budget is an estimate. A running task can exceed it.
+To choose the AI yourself, start your message with `@claude`, `@codex` or `@gemini` (Antigravity).
 
-## Learn more
+## Words you will see
 
-[Agent setup and handoffs](docs/TEAM_GUIDE.md) · [Routing examples](docs/AUTO_ROUTING.md) · [Windows testing](docs/BETA_CHECKS.md) · [Changelog](CHANGELOG.md)
+- **Helper** or **agent**: one AI account doing one assignment.
+- **Role**: a helper's job, such as planner, builder, tester or reviewer. Set preferences in **Team & instructions → Roles**.
+- **Memory**: notes and rules that every helper reads in every new chat. Find it in **Team & instructions → Memory**.
+- **Token budget**: an estimate of how much AI usage one request may spend. The app pauses and asks before going over it.
+- **Monitor**: progress, checks and usage for each task.
 
-## Run from source
+## Stay in control
 
-With Git, Python 3.12 and Node.js 22.12 or newer installed, run
+- Look at the **Changes** panel and the test results before you keep any edit.
+- **Stop** cancels work that has not started yet.
+- Each AI provider sets its own limits. When one account runs out, the app can ask before switching to another account.
+
+## Privacy
+
+Orchestrator runs on your PC. The AI providers you connect receive your prompts and the project files that their helpers read. Keep passwords, keys and personal data out of the chat. Never post logs or account files in a public issue.
+
+## Help
+
+- **F1** opens the in-app guide.
+- [Team guide](docs/TEAM_GUIDE.md): roles, memory, budgets and handoffs.
+- [How Auto chooses](docs/AUTO_ROUTING.md): routing rules and measured results.
+- [Changelog](CHANGELOG.md).
+- Something broken? [Open an issue](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new). Say what you clicked, what you expected and what happened.
+
+## For developers
+
+You need Git, Python 3.12 and Node.js 22.12 or newer.
 
 ~~~sh
 git clone https://github.com/Tanzamul-Azad/OrchestratorCLI.git
@@ -46,7 +82,18 @@ cd OrchestratorCLI
 python run.py
 ~~~
 
-Open the frontend URL printed by the launcher. See the [developer guide](docs/QUICK_START.md) or [Windows build guide](packaging/README.md).
+Open the URL the launcher prints. More detail:
+
+- [Developer guide](docs/QUICK_START.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Orchestration plan](docs/ORCHESTRATION_PLAN.md)
+- [Windows build](packaging/README.md)
+
+To run the tests:
+
+~~~sh
+backend/venv/Scripts/python -m unittest discover -s backend/tests -t .
+~~~
 
 ## Credits
 
