@@ -40,7 +40,7 @@ The CLI uses the user's subscription login. API-key variables such as `ANTHROPIC
 
 - **Planner and general answers** run in a temporary folder, away from the project.
 - **Ask project** runs in the project folder, read-only.
-- **Workers** run in the project folder and can edit files, unless their task is read-only. With isolated edits turned on, parallel workers edit in a git worktree, or outside git in a temporary copy, instead (see [Parallel edits](#parallel-edits)).
+- **Workers** run in the project folder and can edit files, unless their task is read-only. In a git project, parallel workers edit in their own git worktree instead; outside git they can use a temporary single-file copy if the project allows it (see [Parallel edits](#parallel-edits)).
 
 There are also API-key adapters for Grok, DeepSeek and the Gemini API. They are opt-in, used only when the user selects one, and none of them is a default planner.
 
@@ -64,7 +64,7 @@ In **Auto** mode, the routes are tried in this order:
 | 5. Auto single worker | `Add a reset button to the timer widget` | One worker, no planner | [`auto.py`](../backend/services/orchestrator/auto.py) |
 | 6. Planner | `Add user accounts with email invites` | One planning call, then the workers it asks for | [`core.py`](../backend/services/orchestrator/core.py), [`team.py`](../backend/services/orchestrator/team.py) |
 
-Route 5 is for small, clearly scoped work with nothing risky in it. It can also start two or three parallel workers, but only when the message lists independent files and isolated edits are on. Anything it is unsure about goes to the planner.
+Route 5 is for small, clearly scoped work with nothing risky in it. It can also start two or three parallel workers, but only when the message lists independent files and parallel edits are available. Anything it is unsure about goes to the planner.
 
 The planner returns a list of tasks, each with a role, a CLI, its files and the tasks it depends on. `team.py` validates the plan, and a plan with more than one task gets a final reviewer. If there is no valid plan after one retry, nothing is queued and the user is told.
 
@@ -87,7 +87,7 @@ The other modes in the UI skip some of this:
 
 ## Parallel edits
 
-With **Parallel copies** on (Team & instructions → Limits), edit tasks that can run at the same time as another task, and don't touch each other's files, are isolated. They leave the project folder alone until they finish. [`worktrees.py`](../backend/services/orchestrator/worktrees.py) handles git projects, [`isolated.py`](../backend/services/orchestrator/isolated.py) everything else.
+**Parallel edits** (Team & instructions → Limits) are automatic in git projects. Edit tasks that can run at the same time as another task, and don't touch each other's files, are isolated. They leave the project folder alone until they finish, and installed dependencies (`node_modules`, `.venv`) are linked into each worktree. Outside git, single-file copies are used only if the project allows them; the setting can also turn parallel edits off. [`worktrees.py`](../backend/services/orchestrator/worktrees.py) handles git projects, [`isolated.py`](../backend/services/orchestrator/isolated.py) everything else.
 
 In a git project, each such task gets a detached git worktree in `%LOCALAPPDATA%\.orchestrator-cli\worktrees`, outside the project. It can own up to 10 text files.
 

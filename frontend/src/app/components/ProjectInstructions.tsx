@@ -158,7 +158,7 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.share_new_sources} onChange={e=>setForm({...form,share_new_sources:e.target.checked})}/>
               <span>Reuse new files in testing and review
-                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">With parallel copies enabled, send up to 16 KB of new code directly to testers and the final reviewer, including fallback providers. Only files named in your request and created in this run qualify. This can save a read but increase uncached input. Enable only for trusted projects.</span>
+                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">When edits run in parallel, send up to 16 KB of new code directly to testers and the final reviewer, including fallback providers. Only files named in your request and created in this run qualify. This can save a read but increase uncached input. Enable only for trusted projects.</span>
               </span>
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>
