@@ -5,8 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## Unreleased
+## 0.9.2-beta.16 · 17 December 2026
 
+- Clearer, calmer interface: text meets WCAG AA contrast in both themes, every control shows a focus ring when you use the keyboard, and animation stops when Windows asks for reduced motion.
+- The download page and README explain what to do when SmartScreen stops the unsigned installer.
 - Takeover map. Choose who takes over when Claude, Codex or Antigravity reaches its limit (Team & instructions → Limits). If catching the next agent up would cost more than your threshold, the task pauses and asks: hand off, wait for the reset, or stop.
 - Every agent on a request now starts from the same shared context: project instructions, the request, the team plan and the conversation, with each reply labelled by its model.
 - More accurate routing. How-to questions ("how do I run this?", "eta kivabe run korbo?") go to Ask project instead of starting work, and general yes/no questions get a quick answer. Files cited in answers open in the app instead of showing absolute paths.
