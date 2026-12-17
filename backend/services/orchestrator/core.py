@@ -14,9 +14,9 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
-from . import auto
+from . import auto, project_checks, worktrees
 from .capacity import Capacity, schedule_capacity_refresh, worker_capacities
-from .team import InvalidTeamPlan, prepare_team, add_final_review
+from .team import InvalidTeamPlan, prepare_team, add_final_review, creates_tests, drop_test_runs
 from ..providers.base import ChatMessage, ProviderConfig
 from ..providers.registry import get_provider_registry
 from .context import SharedContext
@@ -699,7 +699,7 @@ class OrchestratorEngine:
         if policy.routes:
             user_prompt += "\nPreferred roles (use only eligible workers): " + ", ".join(
                 f"{role}={route.agent}" for role, route in policy.routes.items() if role != "planner")
-        if policy.isolated:
+        if await asyncio.to_thread(worktrees.allowed, policy, ctx.workspace_path):
             user_prompt += "\nFor independent edits prefer one owned file per task. Declare every required read path."
         messages = [
             ChatMessage(role="system", content=SINGLE_WORKER_PROMPT if compact else ORCHESTRATOR_SYSTEM_PROMPT),
@@ -760,6 +760,10 @@ class OrchestratorEngine:
                             tokens=result.tokens_used, cost=result.cost_estimate,
                         )
                         prepare_team(plan.divisions, roster, capacities, **options)
+                        if (ctx.workspace_path and project_checks.commands_allowed(ctx.user_message)
+                                and (creates_tests(plan.divisions)
+                                     or project_checks.detect_test_command(ctx.workspace_path))):
+                            drop_test_runs(plan.divisions)
                         if mode == "auto":
                             auto.describe_planned(plan)
                         if mode == "team" or len(plan.divisions) > 1:

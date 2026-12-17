@@ -45,6 +45,48 @@ def redundant_final_reviews(divisions):
     ]
 
 
+_RUNS_TESTS = re.compile(r"(?i)\b(?:run|execute|re-?run)s?\b.{0,40}\b(?:tests?|test suite|pytest|npm test)\b"
+                         r"|\b(?:full|whole|entire) (?:test )?suite\b")
+_TEST_FILE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$|\.(?:test|spec)\.[cm]?[jt]sx?$", re.I)
+
+
+def creates_tests(divisions) -> bool:
+    return any(_TEST_FILE.search(name.replace("\\", "/")) for d in divisions for name in d.owns_files)
+
+
+def drop_test_runs(divisions) -> list:
+    """Drop read-only tasks that only run the test suite.
+
+    Orchestrator runs the project's tests before the final review. A read-only worker often
+    cannot (Codex's read-only sandbox has no writable temp folder), and its blocked report then
+    skipped the final review. Later tasks wait for what the dropped task waited for.
+    """
+    dropped = {d.task_id: d for d in divisions
+               if d.role == "testing" and d.read_only and not d.owns_files and _RUNS_TESTS.search(d.task)}
+    if not dropped or len(dropped) == len(divisions):
+        return []
+
+    def inherited(keys, seen=frozenset()):
+        found = []
+        for key in keys:
+            if key not in dropped:
+                found.append(key)
+            elif key not in seen:
+                found.extend(inherited(dropped[key].depends_on, seen | {key}))
+        return found
+
+    for division in divisions:
+        if division.task_id not in dropped:
+            division.depends_on = sorted(set(inherited(division.depends_on)))
+    divisions[:] = [d for d in divisions if d.task_id not in dropped]
+    return list(dropped.values())
+
+
+def _names(text: str, path: str) -> bool:
+    name = PurePosixPath(path.replace("\\", "/")).name
+    return bool(name and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", text, re.I))
+
+
 def add_final_review(divisions, agents, capacities, planner, **options):
     """Join every validated branch. A blocked verdict must fail the run."""
     for duplicate in redundant_final_reviews(divisions):
@@ -137,6 +179,19 @@ def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capaciti
         ordered.extend(ready)
         visited.update(item.task_id for item in ready)
 
+    # A test task waits only for the work it tests, when it names those files. Ordering then
+    # comes from dependencies alone, so writing one test file need not wait for another feature.
+    for division in ordered:
+        if division.role != "testing" or division.independent_review or len(division.depends_on) < 2:
+            continue
+        text = " ".join([division.task, *division.reads_files])
+        writers = [key for key in division.depends_on if by_id[key].owns_files]
+        tested = [key for key in writers if any(_names(text, name) for name in by_id[key].owns_files)]
+        if tested and len(tested) < len(writers):
+            division.depends_on = sorted(set(division.depends_on) - (set(writers) - set(tested)))
+    for division in divisions:
+        division.parallel_group = 0
+
     review_scope = set()
     for division in ordered:
         if division.independent_review and division.role not in {"review", "testing"}:
@@ -156,6 +211,12 @@ def prepare_team(divisions: list[TaskDivision], agents: dict[str, str], capaciti
             {by_id[key].short for key in division.depends_on} if division.independent_review else set()
         )
         options = [slug for slug in agents if slug not in reviewers_to_avoid]
+        if not options and division.independent_review and agents:
+            # Every worker built part of what this reviews. Rather than reject the whole plan,
+            # give the review to whoever built the least of it.
+            built = [by_id[key].short for key in division.depends_on]
+            fewest = min(built.count(slug) for slug in agents)
+            options = [slug for slug in agents if built.count(slug) == fewest]
         if not options:
             raise InvalidTeamPlan("Independent verification requires a second worker.")
         ranked = rank_team(options, vars(division), capacities)

@@ -17,7 +17,7 @@ const qualities: [Quality,string,string][] = [
   ["balanced","Balanced","Lighter Claude model on small tasks; every edit uses each CLI's own effort."],
   ["best","Best","Each CLI's own model and effort, as when you use it directly. Most tokens."],
 ];
-type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; worker_mcp?:boolean; quality?:Quality; instructions:string;
+type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean|null; worker_mcp?:boolean; quality?:Quality; instructions:string;
   handoff?:Record<string,string[]>; handoff_ask_above?:number};
 const agentNames: Record<string,string> = {claude:"Claude", codex:"Codex", gemini:"Antigravity"};
 const defaultTakeover: Record<string,string[]> = {claude:["codex","gemini"], codex:["claude","gemini"], gemini:["claude","codex"]};
@@ -162,17 +162,21 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
               </span>
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.adapt} onChange={e=>setForm({...form,adapt:e.target.checked})}/>Use project history for unassigned roles. When success rates match, prefer lower median token usage for similar tasks.</label>
-            <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>
-              <span>Parallel copies
-                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Run independent edits at the same time. In a git project each gets its own worktree and only its own files are merged back. Elsewhere, single-file edits get a copy.</span>
-              </span>
+            <label className="block font-medium">Parallel edits
+              <select className={field+" mt-2"} value={form.isolated===true?"any":form.isolated===false?"off":"auto"}
+                onChange={e=>setForm({...form,isolated:e.target.value==="any"?true:e.target.value==="off"?false:null})}>
+                <option value="auto">Automatic: git worktrees</option>
+                <option value="any">Also single-file copies outside git</option>
+                <option value="off">Off: one edit at a time</option>
+              </select>
+              <span className="mt-1 block text-xs font-normal leading-relaxed text-zinc-500 dark:text-zinc-400">Independent edits run at the same time. In a git project each gets its own worktree with your installed dependencies linked in, and only its own files are merged back.</span>
             </label>
             <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.worker_mcp} onChange={e=>setForm({...form,worker_mcp:e.target.checked})}/>
               <span>Workers may use MCP servers
                 <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Off: Claude Code workers skip your MCP servers and plugins, which saves about 10,000 tokens on every step. Turn on if this project needs them; Claude Code's own approval rules still apply.</span>
               </span>
             </label>
-            <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>
+            <p className="text-xs leading-relaxed">Single-file copies outside git contain declared source files and project guidance only, so leave them off for tasks that need a full build. Conflicting changes stop the handoff.</p>
             <TakeoverSettings form={form} setForm={setForm}/>
           </>}
         </div>

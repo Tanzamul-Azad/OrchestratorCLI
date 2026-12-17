@@ -128,4 +128,4 @@ class AutoRouting(unittest.TestCase):
         p = self.route(PARTS)
         self.assertEqual(len(p.divisions), 1)
         self.assertEqual(p.divisions[0].task, PARTS)
-        self.assertIn("copies", p.metadata["auto_decision"]["reason"])
+        self.assertIn("Parallel edits are off", p.metadata["auto_decision"]["reason"])

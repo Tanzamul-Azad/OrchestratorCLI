@@ -25,7 +25,7 @@ Open **Team & instructions → Roles** and choose **Fill available examples** fo
 
 On the same two-feature task, `@claude` wrote 26 passing tests on Balanced and 32 on Best, the same as Claude Code used directly. **Quick answers** and **Project questions** at the top of the role list choose the model for chat answers. A model picked in the chat still wins.
 
-Use **Memory** to record instructions and decisions that should survive a new chat. **Limits** controls the per-request token estimate, project history and opt-in isolated edits.
+Use **Memory** to record instructions and decisions that should survive a new chat. **Limits** controls the per-request token budget, project history and parallel edits. Parallel edits are automatic in git projects: each independent edit gets its own worktree with your installed dependencies linked in, and only its own files are merged back.
 
 ## How it works
 

@@ -627,6 +627,19 @@ def _planned(division, divisions) -> frozenset:
                      and other.get("task_id") in after for name in other.get("owns_files") or [])
 
 
+def allowed(policy, workspace) -> str | None:
+    """The isolation a project allows: "any" (worktree or copy), "worktree" or None."""
+    setting = getattr(policy, "isolated", False)
+    if setting is True:
+        return "any"
+    if setting is False or not workspace:
+        return None
+    try:
+        return "worktree" if repository(Path(workspace).resolve()) else None
+    except Exception:  # noqa: BLE001 - a broken git install must never block planning
+        return None
+
+
 def modes(workspace, divisions) -> list[str | None]:
     """For each division: "worktree", "copy" (single-file StagedEdit) or None (not isolated)."""
     folder = Path(workspace).resolve()

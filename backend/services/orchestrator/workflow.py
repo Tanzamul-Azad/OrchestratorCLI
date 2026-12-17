@@ -148,11 +148,14 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
     guidance = context.task_state.get("instructions", "")
     policy = context.task_state.get("policy")
     candidates = []
-    if policy and policy.isolated and workspace:
+    allowed = await asyncio.to_thread(worktrees.allowed, policy, workspace) if workspace else None
+    if allowed:
         # A git project runs each isolated edit in its own worktree. Other folders
-        # use a single-file copy. Anything else runs in the project folder.
+        # use a single-file copy when the project allows it. Anything else runs in the project folder.
         try:
             modes = await asyncio.to_thread(worktrees.modes, workspace, divisions)
+            if allowed == "worktree":
+                modes = [mode if mode == "worktree" else None for mode in modes]
         except Exception:  # noqa: BLE001 - isolation is optional, planning must go on
             logger.warning("Could not check parallel copies for %s", workspace, exc_info=True)
             modes = [None] * len(divisions)
@@ -960,7 +963,8 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
 
 
 def _parse_worker_outcome(content) -> tuple[str, str, dict[str, Any] | None]:
-    content = content.strip()
+    # Checklist lines (PLAN and DONE marks) may sit next to the report in the last message.
+    content = _strip_checklist(content).strip()
     fence = chr(96) * 3
     if content.endswith(fence):
         preface, marker, block = content[:-3].partition(fence)

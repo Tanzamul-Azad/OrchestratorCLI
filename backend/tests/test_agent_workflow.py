@@ -618,6 +618,52 @@ class TeamPlanTests(unittest.TestCase):
         self.assertTrue(fits(capacities["claude"], "small", "normal"))
         self.assertFalse(fits(capacities["claude"], "medium", "normal"))
 
+    def test_review_of_everyone_s_work_goes_to_who_built_least(self):
+        # Every connected worker built part of what is reviewed. The plan still runs.
+        agents = {"codex": "Codex"}
+        build = TaskDivision("Codex", "codex", "Build", task_id="build", role="implementation", owns_files=["a.py"])
+        review = TaskDivision("Codex", "codex", "Check", task_id="check", role="testing",
+                              depends_on=["build"], independent_review=True)
+        prepare_team([build, review], agents, {})
+        self.assertEqual(review.short, "codex")
+
+    def budget_plan(self):
+        """The plan a live planner made for two features with their tests."""
+        T = TaskDivision
+        return [
+            T("Codex", "codex", "Create export.py", task_id="export-impl", owns_files=["export.py"]),
+            T("Claude", "claude", "Create report.py", task_id="report-impl", owns_files=["report.py"]),
+            T("Claude", "claude", "Write test_export.py covering export.py", task_id="export-tests",
+              role="testing", owns_files=["test_export.py"], reads_files=["export.py", "budget.py"], parallel_group=1),
+            T("Codex", "codex", "Write test_report.py for report.py", task_id="report-tests",
+              role="testing", owns_files=["test_report.py"], parallel_group=1),
+            T("Codex", "codex", "Run the full test suite once and report the results", task_id="run-all-tests",
+              role="testing", read_only=True, parallel_group=2),
+        ]
+
+    def test_test_tasks_wait_only_for_the_work_they_test(self):
+        plan = self.budget_plan()
+        prepare_team(plan, {"claude": "Claude", "codex": "Codex"}, {})
+        tasks = {d.task_id: d for d in plan}
+        self.assertEqual(tasks["export-tests"].depends_on, ["export-impl"])
+        self.assertEqual(tasks["report-tests"].depends_on, ["report-impl"])
+        self.assertEqual({d.parallel_group for d in plan}, {0})
+        # The suite run still waits for everything before it.
+        self.assertEqual(len(tasks["run-all-tests"].depends_on), 4)
+
+    def test_a_task_that_only_runs_the_tests_is_left_to_orchestrator(self):
+        from backend.services.orchestrator.team import creates_tests, drop_test_runs
+        plan = self.budget_plan()
+        prepare_team(plan, {"claude": "Claude", "codex": "Codex"}, {})
+        self.assertTrue(creates_tests(plan))
+        dropped = drop_test_runs(plan)
+        self.assertEqual([d.task_id for d in dropped], ["run-all-tests"])
+        self.assertNotIn("run-all-tests", [d.task_id for d in plan])
+        # A read-only review that names tests is kept.
+        review = TaskDivision("Codex", "codex", "Review the tests for missing cases", task_id="check",
+                              role="review", read_only=True, depends_on=["export-tests"])
+        self.assertEqual(drop_test_runs([*plan, review]), [])
+
     def test_rejects_cycle_and_shared_write_paths(self):
         agents = {"codex": "Codex", "gemini": "Antigravity"}
         tasks = [

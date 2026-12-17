@@ -30,7 +30,9 @@ class Policy(BaseModel):
     decisions: str = Field(default="", max_length=3000)
     adapt: bool = True
     quality: Quality = "balanced"
-    isolated: bool = False
+    # Parallel edits. None: automatic, in git worktrees only. True: also single-file copies in
+    # folders without git. False: one edit at a time in the project folder.
+    isolated: bool | None = None
     # Claude Code workers skip the user's global MCP servers and plugins (about 10k
     # tokens on every turn) unless the project needs them.
     worker_mcp: bool = False

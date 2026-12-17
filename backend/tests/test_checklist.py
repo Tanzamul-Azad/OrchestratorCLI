@@ -29,6 +29,14 @@ class WorkerStepsTests(unittest.TestCase):
         self.assertEqual(_format_live_stream(text), "Starting.\n\nAll **good**")
 
 
+class ReportWithChecklistTests(unittest.TestCase):
+    def test_done_marks_next_to_the_report_do_not_break_it(self):
+        from backend.services.orchestrator.workflow import _parse_report
+        report = '{"status":"done","summary":"Added tests"}'
+        for content in (report + "\nDONE 3", "DONE 2, 3\n" + report, "PLAN\n1. a\n2. b\nDONE 1, 2\n" + report):
+            self.assertEqual(_parse_report(content), (True, "Added tests"))
+
+
 class MessageBoundaryTests(unittest.TestCase):
     """Streamed text keeps each message on its own lines, so DONE marks are not glued to text."""
 

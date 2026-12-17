@@ -118,6 +118,14 @@ class WorktreeTests(WorktreeCase):
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(self.state(), before)
 
+    async def test_parallel_edits_are_automatic_in_git_projects_only(self):
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.assertEqual(worktrees.allowed(Policy(), self.repo), "worktree")
+        self.assertIsNone(worktrees.allowed(Policy(), plain))
+        self.assertEqual(worktrees.allowed(Policy(isolated=True), plain), "any")
+        self.assertIsNone(worktrees.allowed(Policy(isolated=False), self.repo))
+
     async def test_dependencies_are_linked_and_survive_cleanup(self):
         (self.repo / ".gitignore").write_text("node_modules/\n.venv/\n")
         self.write("node_modules/lib/index.js", "module.exports = 1;\n")

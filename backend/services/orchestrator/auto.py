@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 
-from . import isolated
+from . import isolated, worktrees
 from .capacity import Capacity, fits, rank_team
 from .messages import OrchestratorPlan, TaskDivision
 from .policy import estimate, worker_history
@@ -168,8 +168,8 @@ def dispatch(text, ctx, roster, capacities, options, *, explicit_selection=False
         parallel = ctx.task_state.get("parallelism", 3)
         available = {s: label for s, label in roster.items()
                      if s not in busy and fits(capacities.get(s, Capacity()), size, "normal")}
-        if not policy.isolated:
-            reason = "Parallel copies are off. One worker avoids serial handoffs."
+        if not worktrees.allowed(policy, ctx.workspace_path):
+            reason = "Parallel edits are off here. One worker avoids serial handoffs."
         elif len(available) < len(parts) or parallel < len(parts):
             reason = "Too few parallel slots or workers with sufficient capacity."
         else:
@@ -245,7 +245,7 @@ def planner_guidance(ctx, capacities, roster, policy):
         "For independent outputs give distinct eligible workers non-overlapping files and the same group. "
         "Do not add a separate planning or final synthesis task. State the deciding reason briefly in content. "
         f"Medium-capacity candidates: {', '.join(eligible) or 'none'}. "
-        f"Parallel slots: {ctx.task_state.get('parallelism', 3)}. Isolated edits: {policy.isolated}. "
+        f"Parallel slots: {ctx.task_state.get('parallelism', 3)}. Isolated edits: {bool(worktrees.allowed(policy, ctx.workspace_path))}. "
         f"Soft budget: {policy.budget or 'unset'}. Typical reservations: small 55k, medium 75k, review 27k."
     )
 

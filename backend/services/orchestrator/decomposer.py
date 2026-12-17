@@ -62,7 +62,8 @@ The backend validates task dependencies, assigns a signed-in worker, and starts 
 - Name files only when reasonably known. List workspace-relative write paths in owns_files, and list inputs
   in reads_files. Two tasks cannot own the same file. A review can test and report defects without changing owned files.
 - Writing a test suite is a normal testing assignment: set independent_review=false and read_only=false,
-  own only the new test file, and list files under test in reads_files. Reserve independent_review=true for
+  own only the new test file, list files under test in reads_files, and depend only on the work it tests.
+  Do not add a task that only runs the test suite: the backend runs the project's tests before the final review. Reserve independent_review=true for
   a separate read-only verification with owns_files=[] and depends_on pointing at the work being checked.
 - Set read_only=true for assignments that must not edit the workspace. When the user requests read-only work,
   set it on every assignment and leave all owns_files lists empty.
