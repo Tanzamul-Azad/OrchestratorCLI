@@ -6,7 +6,7 @@ Native desktop shell for [Orchestrator](../README.md) using Electron and electro
 
 | Layer | Technology |
 |-------|------------|
-| Shell | Electron 34 |
+| Shell | Electron 45 |
 | UI | Existing `frontend/` Vite + React app |
 | API | Existing `backend/` FastAPI app via local Uvicorn child process |
 | Production UI server | Local HTTP on `127.0.0.1:5174` with `/api`, `/health`, and `/ws` proxy |
@@ -91,7 +91,7 @@ npm run desktop:dist:mac
 
 Outputs: an unpacked `AI Orchestrator.app` directory and `AI-Orchestrator-<version>-<arch>.dmg` under `desktop/release/`. macOS packages must be built on macOS.
 
-The installer bundles the Electron app, frontend build, backend source, and shared templates. It does not bundle the Python virtualenv.
+The installer bundles the Electron app, frontend build, backend source, shared templates and a private Python runtime (`resources/python`). Users do not need Python installed. The `backend/venv` steps above are only for development.
 
 ## Local Data
 
@@ -134,7 +134,7 @@ desktop/
 
 | Issue | Fix |
 |-------|-----|
-| Backend failed to start | Ensure Python is on PATH and `backend/venv` has `backend/requirements.txt` installed |
+| Backend failed to start | In development, make sure `backend/venv` has `backend/requirements.txt` installed. In the installed app, reinstall to restore the bundled Python runtime |
 | Blank window in production | Run `npm run desktop:build` before `npm run desktop:dist:dir` or `npm run start` |
 | Port 8000 in use | Stop other `run.py` / Uvicorn instances |
 | Settings/API 503 | Wait for backend health; check Electron console output for `[backend]` logs |

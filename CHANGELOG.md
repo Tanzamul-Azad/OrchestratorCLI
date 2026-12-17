@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- Takeover map. Choose who takes over when Claude, Codex or Antigravity reaches its limit (Team & instructions → Limits). If catching the next agent up would cost more than your threshold, the task pauses and asks: hand off, wait for the reset, or stop.
+- Every agent on a request now starts from the same shared context: project instructions, the request, the team plan and the conversation, with each reply labelled by its model.
+- More accurate routing. How-to questions ("how do I run this?", "eta kivabe run korbo?") go to Ask project instead of starting work, and general yes/no questions get a quick answer. Files cited in answers open in the app instead of showing absolute paths.
 - Faster answers. Claude, Codex and Antigravity each kept working for 1–4 s after the answer was ready. Orchestrator now returns as soon as the answer is final. In tests, a project question took 3.3 s instead of 5.3 s, and a general question 2.4 s instead of 3.7 s.
 - Sign-in checks no longer hold up a message. A recent check is reused while a fresh one runs in the background, and all three checks run when the app starts.
 - Fixed: Ask project and other read-only runs with Antigravity could edit files. Antigravity ignored plan mode when slash commands were turned off. Read-only runs now keep plan mode effective. In a live check, read-only runs with Claude, Codex and Antigravity were each asked to edit a file, and all three left it unchanged.

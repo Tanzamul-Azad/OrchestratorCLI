@@ -19,9 +19,9 @@
       "enabled": true
     },
     "gemini-cli": {
-      "display_name": "Google CLI",
+      "display_name": "Antigravity",
       "auth_type": "subscription_cli",
-      "binary": "gemini",
+      "binary": "agy",
       "default_model": "gemini-2.5-pro",
       "enabled": true
     },
