@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 0.9.2-beta.17 · 18 December 2026
+
+- Checklist steps written as task-list boxes ("1. [ ] Read the storage API") no longer show the box as text, and a step written as checked counts as done.
+- A task running in its own git worktree is labelled "Own worktree" instead of "Parallel copy".
+
 ## 0.9.2-beta.16 · 17 December 2026
 
 - Parallel edits are now automatic in git projects: independent edits run at the same time in their own worktrees. Folders without git run one edit at a time unless you allow single-file copies. On the two-feature task the team finished in 151 s instead of 210 s, with 43 passing tests instead of 21.

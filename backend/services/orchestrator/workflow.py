@@ -46,6 +46,8 @@ _LIVE_STEPS: dict[str, list[dict[str, str]]] = {}
 # checklist as plain lines: a PLAN block with numbered steps, then DONE <n> per step.
 _PLAN_HEADER = re.compile(r"^\s*\**\s*PLAN\s*\**\s*:?\s*\**\s*$", re.IGNORECASE)
 _STEP_LINE = re.compile(r"^\s*(?:[-*]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$")
+# Some workers write their steps as task-list boxes ("1. [ ] Read", "2. [x] Edit").
+_STEP_BOX = re.compile(r"^(?:\[(?P<mark>[ xX✓✔]?)\]|(?P<symbol>[☐☑✅✔]))\s*")
 _DONE_LINE = re.compile(r"^\s*\**\s*DONE\s*\**\s*:?\s*(\d{1,2}(?:\s*,\s*\d{1,2})*)\b", re.IGNORECASE)
 CHECKLIST_RULE = ("Show progress as a checklist. In the same message as your first action, write a line PLAN, "
                   "then 2-6 short numbered steps, one per line. With a later action, write DONE and the number "
@@ -62,7 +64,11 @@ def worker_steps(text: str) -> list[dict[str, str]]:
     for line in lines[start + 1:]:
         match = _STEP_LINE.match(line)
         if match and len(steps) < 12:
-            steps.append({"text": match.group(2).replace("**", "")[:140], "status": "pending"})
+            text = match.group(2).replace("**", "")
+            box = _STEP_BOX.match(text)
+            checked = bool(box and ((box["mark"] or "").strip() or box["symbol"] in ("☑", "✅", "✔")))
+            text = text[box.end():] if box else text
+            steps.append({"text": text[:140], "status": "done" if checked else "pending"})
         elif line.strip() or steps:
             break
     done = {int(n) for line in lines[start:] if (m := _DONE_LINE.match(line))
@@ -160,6 +166,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
             logger.warning("Could not check parallel copies for %s", workspace, exc_info=True)
             modes = [None] * len(divisions)
         candidates = [entry for entry, mode in zip(divisions, modes) if mode]
+        mode_of = {id(entry): mode for entry, mode in zip(divisions, modes) if mode}
     planner_spend = (metadata.get("reported_tokens") or (16000 if metadata.get("provider_id") else 0))
     planner_spend += context.task_state.get("failed_call_reserve", 0)
     planner_spend += sum(p.get("reported_tokens") or 16000 for p in metadata.get("rejected_planners", []))
@@ -168,6 +175,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
             and any(other is not division
                     and division.get("parallel_group") == other.get("parallel_group")
                     and isolated.independent(division, other) for other in candidates))
+        division["isolation"] = mode_of.get(id(division)) if division["isolated"] else None
     rows = []
     for index, division in enumerate(divisions):
         key = f"{PREFIX}{message_id}:{index}"

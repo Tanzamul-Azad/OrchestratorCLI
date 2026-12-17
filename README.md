@@ -4,9 +4,9 @@
 
 One chat for Claude Code, Codex and Antigravity. Ask questions about your project, plan work, and let one or several AI helpers make the changes. Then review the result before you keep it.
 
-**[Download for Windows](https://getorchestrator.tech/)** · [What's new](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.16) · [Report a problem](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
+**[Download for Windows](https://getorchestrator.tech/)** · [What's new](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v0.9.2-beta.17) · [Report a problem](https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new)
 
-`0.9.2-beta.16` · Windows 10 or 11, 64-bit · Beta
+`0.9.2-beta.17` · Windows 10 or 11, 64-bit · Beta
 
 ## What you need
 
@@ -20,7 +20,7 @@ Orchestrator uses your own signed-in accounts. It needs no API keys and adds no 
 
 ## Install and start (2 minutes)
 
-1. **Download and run Setup.** [Get the installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.16/AI-Orchestrator-Setup-0.9.2-beta.16.exe) and [check its fingerprint](https://getorchestrator.tech/#verify). This beta is not code-signed yet, so Windows SmartScreen may say *Windows protected your PC*. If the fingerprint matches, select **More info**, then **Run anyway**. If it does not match, delete the file and download it again.
+1. **Download and run Setup.** [Get the installer](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.17/AI-Orchestrator-Setup-0.9.2-beta.17.exe) and [check its fingerprint](https://getorchestrator.tech/#verify). This beta is not code-signed yet, so Windows SmartScreen may say *Windows protected your PC*. If the fingerprint matches, select **More info**, then **Run anyway**. If it does not match, delete the file and download it again.
 2. **Connect an account.** Choose ChatGPT, Claude or Google and finish the sign-in in the window that opens. You can add more accounts later in **Settings → Providers**.
 3. **Choose a project folder.** For your first try, use a test folder or a copy of a project.
 4. **Click Open Workspace.**

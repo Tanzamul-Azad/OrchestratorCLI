@@ -21,6 +21,14 @@ class WorkerStepsTests(unittest.TestCase):
         self.assertEqual([s["status"] for s in worker_steps(text)], ["done", "done", "pending"])
         self.assertEqual(worker_steps(text)[0]["text"], "c")
 
+    def test_task_list_boxes_are_not_shown_as_text(self):
+        text = "PLAN\n1. [ ] Read the storage API\n2. [x] Write export.py\n3. ☐ Run checks\nDONE 1"
+        self.assertEqual(worker_steps(text), [
+            {"text": "Read the storage API", "status": "done"},
+            {"text": "Write export.py", "status": "done"},
+            {"text": "Run checks", "status": "pending"},
+        ])
+
     def test_no_plan_means_no_steps(self):
         self.assertEqual(worker_steps("Plan: read the file first.\nDONE 1\n1. not a plan"), [])
 

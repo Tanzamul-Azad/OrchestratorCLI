@@ -77,6 +77,7 @@ export type Division = {
   estimate?: number;
   budget?: number;
   isolated?: boolean;
+  isolation?: string | null;
   execution_id?: string;
   output?: string | null;
   live_output?: string | null;
@@ -421,7 +422,7 @@ function DivisionsPanel({
                     </p>
                   )}
                   {d.estimate && <p className="mt-1 break-words text-[11px] text-violet-700 dark:text-violet-300">
-                    {d.route?.model && "Preferred "+d.route.model+" · "}~{d.estimate.toLocaleString()} tokens{d.isolated && " · Parallel copy"}
+                    {d.route?.model && "Preferred "+d.route.model+" · "}~{d.estimate.toLocaleString()} tokens{d.isolated && (d.isolation === "worktree" ? " · Own worktree" : " · Parallel copy")}
                   </p>}
                   {d.wait_reason && (
                     <p className="mt-1 text-[11.5px] text-amber-700 dark:text-amber-300">
@@ -546,7 +547,7 @@ function WorkerSteps({ steps, status }: { steps: { text: string; status: string 
               : index === current ? <LoaderCircle aria-label="In progress" className="mt-px h-3.5 w-3.5 shrink-0 text-violet-500 motion-safe:animate-spin" />
               : <Square aria-label="Not started" className="mt-px h-3.5 w-3.5 shrink-0 text-zinc-400" />}
             <span className={done ? "text-zinc-500 line-through decoration-zinc-400/60" : index === current ? "font-medium text-zinc-900 dark:text-zinc-100" : "text-zinc-600 dark:text-zinc-300"}>
-              {step.text}
+              {step.text.replace(/^\[[ xX]?\]\s*/, "")}
             </span>
           </li>
         );
