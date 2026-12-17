@@ -14,16 +14,16 @@ The suite covers workflow planning, handoffs, permission checks, account selecti
 
 On Windows 10, these passed:
 
-- 168 backend tests, including a 50-prompt routing table in English, Bangla and Banglish
-- 4 frontend tests
+- 190 backend tests, including a 52-prompt routing table in English, Bangla and Banglish
+- 5 frontend tests
 - the type checks and production builds of the app, the desktop shell and the download site
 
-The unsigned installer is 169,534,439 bytes.
+The unsigned installer is 169,540,456 bytes.
 
 SHA-256 for the unsigned 0.9.2-beta.16 installer
 
 ```text
-b6c08c9c1e557d4511d14bdc51d654012eadecb4b759eeebb10a75194a450edf
+b079c622c6a28eaaa9f040552f8a1b4e5f51204c5eb050daa46476bdfb053dc9
 ```
 
 ### Packaged app
@@ -53,6 +53,47 @@ These ran through the development app with Claude Code:
 Before the speed work, a quick question took 3.7 s and a project question 5.3 s.
 
 "Is Rust memory safe? One sentence." used to reach the planner, which opened its answer with routing commentary. It now gets a quick answer. Read-only runs with Claude, Codex and Antigravity were each asked to edit a file, and all three left it unchanged.
+
+### Building a project as a user
+
+A small Python project (a budget tracker CLI) was built from an empty git folder through the development app, in English, Banglish and Bangla. Each problem found was fixed and checked again:
+
+| Step | First result | After the fix |
+| --- | --- | --- |
+| "Build a budget tracker CLI with tests" | Antigravity stopped with no answer: headless mode denied it the command permission | Built in 38 s; 9 tests pass |
+| "Add a --category filter" (Claude) | Edited both files but could not run pytest, so it reported blocked | Claude runs the tests; `git push` stays blocked |
+| Token budget after that edit | 237,694 reported (200,150 cached) tripped the 200,000 budget | Cached input counts at a tenth: 57,559 |
+| Two features plus tests, as a team | Codex's default model was refused by the ChatGPT plan, and all dependent tasks failed | Next listed model used and remembered |
+| Same, second run | Final review "blocked: no evidence". The read-only reviewer could not run the suite | Orchestrator runs the tests (0.5 s) and the reviewer cites "23 passed" |
+| Same, with Parallel copies | Test tasks still ran one after another | 127 s instead of 210 s |
+| Quick question after a team run | Went to Codex (5.1 s, 16,612 tokens): one slow planner call made Claude look slow | Haiku again (2.0 s, 6,909 tokens) |
+| "Python e decorator ki? Short e bolo" | Planner call (5.4 s); after that fix, a Hindi answer | Quick lane, Banglish answer, 3.0 s |
+| Project question after a committed edit | Resumed session cited line numbers from before the edit | Re-reads changed files; correct lines |
+
+### Against Claude Code and Codex used directly
+
+The same request ("add export.py and report.py with tests, don't change budget.py, run all tests and review") ran from the same commit in three copies of the project. Claude Code used the account's default model (Opus 5.5) with permission to run commands; Codex used gpt-6-astra, because this ChatGPT plan refuses the configured default.
+
+| | Orchestrator, Parallel copies on | Orchestrator, default | Claude Code direct | Codex direct |
+| --- | ---: | ---: | ---: | ---: |
+| Time | 127 s | 210 s | 78 s | 112 s |
+| Tests passing at the end (11 before) | 23 | 21 | 32 | 35 |
+| budget.py unchanged | yes | yes | yes | yes |
+| Tokens reported (most of them cached reads) | 621,558 over 3 accounts | 263,053 over 3 accounts | 381,208 | 128,323 |
+
+Everyday requests, timed end to end. Each direct Claude Code and Codex call was a new session, as with `claude -p` and `codex exec`:
+
+| Request | Orchestrator | Claude Code direct | Codex direct |
+| --- | --- | --- | --- |
+| hi | 0.3 s, local, 0 tokens | 12.1 s, 55,848 tokens | 6.5 s, 16,102 tokens |
+| Is Rust memory safe? One sentence. | 2.0 s, Haiku, 6,909 tokens | 10.8 s, 55,811 tokens | 8.4 s, 16,123 tokens |
+| Where is the monthly total calculated? | 3.2 s, Sonnet (resumed), 11,347 tokens | 14.1 s, 172,764 tokens | 18.8 s, 69,678 tokens |
+
+What this shows:
+
+- For questions and small requests, Orchestrator is 4–40× faster and uses far fewer tokens, because it answers greetings locally, sends general questions to Haiku and resumes project sessions.
+- For one mid-sized change in one folder, a single strong agent used directly is faster: 78 s against 127 s. A team pays for planning and handoffs, and its value there is spreading the work over three subscriptions, plus a final check on a fresh test run.
+- Parallel copies make team runs much faster but stay off by default, because copies contain only declared files.
 
 ## 16 December 2026 · Source integration checks
 
