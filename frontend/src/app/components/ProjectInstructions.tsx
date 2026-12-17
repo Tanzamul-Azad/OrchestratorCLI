@@ -178,7 +178,7 @@ function TakeoverSettings({form,setForm}:{form:Setup; setForm:(next:Setup)=>void
   }
   const compact = field.replace(" w-full", "") + " w-36";
   return <section aria-labelledby="takeover-title" className="space-y-2 border-t border-zinc-500/20 pt-4">
-    <h3 id="takeover-title" className="font-medium">When a limit is reached</h3>
+    <h3 id="takeover-title" className="text-sm font-semibold">When a limit is reached</h3>
     <p className="text-xs leading-relaxed">If an agent runs out of quota during a task, another login of the same CLI is offered first. Otherwise the next agent below takes over with the saved progress.</p>
     {Object.keys(agentNames).map(agent=>{
       const [first,second] = order(agent);
