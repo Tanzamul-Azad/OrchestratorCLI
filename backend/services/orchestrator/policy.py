@@ -25,6 +25,9 @@ class Policy(BaseModel):
     decisions: str = Field(default="", max_length=3000)
     adapt: bool = True
     isolated: bool = False
+    # Claude Code workers skip the user's global MCP servers and plugins (about 10k
+    # tokens on every turn) unless the project needs them.
+    worker_mcp: bool = False
     inline_small_files: bool = False
     share_new_sources: bool = False
     # Who takes over a task when a provider's quota runs out, best first.

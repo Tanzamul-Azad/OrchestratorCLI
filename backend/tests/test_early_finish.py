@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from backend.services.providers import cli_llm
@@ -190,6 +191,29 @@ class WorkerShellAccessTests(unittest.TestCase):
             argv = provider._build_argv("claude", None, worker=worker, read_only=read_only)
             self.assertNotIn("--allowedTools", argv)
             self.assertEqual(argv[argv.index("--permission-mode") + 1], "plan")
+
+class WorkerMcpTests(unittest.IsolatedAsyncioTestCase):
+    """Claude workers skip global MCP servers and plugins unless the project allows them."""
+
+    async def argv_for(self, load_mcp):
+        seen = []
+
+        async def run(argv, *args, **kwargs):
+            seen.append(argv)
+            return 0, json.dumps({"type": "result", "subtype": "success", "result": "done",
+                                  "usage": {"input_tokens": 1, "output_tokens": 1}}), ""
+
+        provider = cli_llm.CLAUDE_CLI_PROVIDER
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(provider, "resolve_binary", return_value="claude"), \
+                patch.object(cli_llm, "run_cli", side_effect=run):
+            await provider.run_task("Edit a.py", root, read_only=False, load_mcp=load_mcp, early_finish=False)
+        return seen[0]
+
+    async def test_mcp_is_off_unless_the_project_turns_it_on(self):
+        self.assertIn("--strict-mcp-config", await self.argv_for(False))
+        self.assertNotIn("--strict-mcp-config", await self.argv_for(True))
+
 
 class StopHookTests(unittest.TestCase):
     def test_project_stop_hook_keeps_the_full_wait(self):

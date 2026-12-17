@@ -1309,6 +1309,7 @@ class CLISubscriptionProvider(LLMProvider):
         resume_session_id: Optional[str] = None,
         resume_prompt: Optional[str] = None,
         early_finish: bool = True,
+        load_mcp: bool = True,
     ) -> CompletionResult:
         exe = self.resolve_binary()
         if not exe:
@@ -1357,6 +1358,9 @@ class CLISubscriptionProvider(LLMProvider):
             )
             if self.binary == "claude" and worker and local_tools and read_only:
                 args.extend(["--tools", "Read,Glob,Grep", "--strict-mcp-config"])
+            elif self.binary == "claude" and worker and not load_mcp:
+                # The user's global MCP servers and plugins cost about 10k tokens a turn.
+                args.append("--strict-mcp-config")
             if self.binary == "codex" and local_tools:
                 # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
                 args[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
@@ -1530,6 +1534,7 @@ class CLISubscriptionProvider(LLMProvider):
         resume_session_id: Optional[str] = None,
         resume_prompt: Optional[str] = None,
         early_finish: bool = True,
+        load_mcp: bool = True,
     ) -> CompletionResult:
         if model and not self._resolve_model_override(ProviderConfig(self.provider_id, self.display_name), CompletionRequest(messages=[], model=model)):
             raise RuntimeError(f"Invalid model selection for {self.display_name}.")
@@ -1546,7 +1551,7 @@ class CLISubscriptionProvider(LLMProvider):
                 extra["resume_prompt"] = resume_prompt
         return await self._complete_prompt(
             prompt, model, workspace, worker=True, effort=effort, read_only=read_only, on_activity=on_activity,
-            local_tools=local_tools, early_finish=early_finish, **extra,
+            local_tools=local_tools, early_finish=early_finish, load_mcp=load_mcp, **extra,
         )
 
 

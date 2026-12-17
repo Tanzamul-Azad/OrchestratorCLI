@@ -10,7 +10,7 @@ const roles = {
   implementation: "Implementation", debugging: "Debugging", routine: "Small tasks", testing: "Tests", review: "Final review",
 };
 type Choice = {agent:string; model:string; effort:string};
-type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; instructions:string;
+type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; worker_mcp?:boolean; instructions:string;
   handoff?:Record<string,string[]>; handoff_ask_above?:number};
 const agentNames: Record<string,string> = {claude:"Claude", codex:"Codex", gemini:"Antigravity"};
 const defaultTakeover: Record<string,string[]> = {claude:["codex","gemini"], codex:["claude","gemini"], gemini:["claude","codex"]};
@@ -149,6 +149,11 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             <label className="flex items-start gap-2"><input type="checkbox" checked={form.isolated} onChange={e=>setForm({...form,isolated:e.target.checked})}/>
               <span>Parallel copies
                 <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Run independent edits at the same time. In a git project each gets its own worktree and only its own files are merged back. Elsewhere, single-file edits get a copy.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.worker_mcp} onChange={e=>setForm({...form,worker_mcp:e.target.checked})}/>
+              <span>Workers may use MCP servers
+                <span className="block mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Off: Claude Code workers skip your MCP servers and plugins, which saves about 10,000 tokens on every step. Turn on if this project needs them; Claude Code's own approval rules still apply.</span>
               </span>
             </label>
             <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>

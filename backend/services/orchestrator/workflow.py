@@ -155,6 +155,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
             "worker_models": context.task_state.get("worker_models", {}),
             "critical_models": context.task_state.get("critical_models", {}),
             "worker_efforts": context.task_state.get("worker_efforts", {}),
+            "worker_mcp": bool(policy and policy.worker_mcp),
             "image_paths": list(context.task_state.get("image_paths") or []),
             "auto_failover": context.task_state.get("auto_failover", True),
             "handoff": failover.settings_from(policy),
@@ -787,6 +788,8 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             extra["on_answer_delta"] = on_answer_delta
         if image_paths and _accepts_kwarg(worker.run_task, "image_paths"):
             extra["image_paths"] = image_paths
+        if _accepts_kwarg(worker.run_task, "load_mcp"):
+            extra["load_mcp"] = bool(data.get("worker_mcp"))
         if division.get("isolated") and _accepts_kwarg(worker.run_task, "early_finish"):
             # The worktree or staged copy is deleted after the run, so wait for the CLI to exit.
             extra["early_finish"] = False
