@@ -165,6 +165,8 @@ async def write_agent_context_brief(
         lines.append("## Shared Session Conversation")
         for msg in session_history[-8:]:
             role = str(msg.get("role", "user")).capitalize()
+            if msg.get("author"):
+                role += f" ({msg['author']})"
             body = str(msg.get("content", "")).strip()
             if body:
                 lines.append(f"- **{role}**: {body[:600]}")

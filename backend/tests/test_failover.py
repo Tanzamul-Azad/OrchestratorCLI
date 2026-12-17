@@ -46,7 +46,9 @@ class TakeoverMapTests(unittest.TestCase):
         self.assertIsNone(failover.decide(None, "claude", costly, None, []))
 
 
-class HandoffWorkflowTests(unittest.IsolatedAsyncioTestCase):
+class QueueCase(unittest.IsolatedAsyncioTestCase):
+    """A fresh task queue with all three CLIs enabled."""
+
     async def asyncSetUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -86,6 +88,9 @@ class HandoffWorkflowTests(unittest.IsolatedAsyncioTestCase):
     def done(name):
         return AsyncMock(return_value=CompletionResult('{"status":"done","summary":"ok"}', name, name + "-cli"))
 
+
+
+class HandoffWorkflowTests(QueueCase):
     async def test_costly_takeover_pauses_until_the_user_chooses(self):
         from backend.api.routes.orchestrator import HandoffDecision, handoff_decision, task_activity
 
@@ -169,6 +174,37 @@ class HandoffWorkflowTests(unittest.IsolatedAsyncioTestCase):
         await handoff_decision(row["id"], HandoffDecision(action="stop"), self.db, 1)
         build = (await session_runs(self.db, 1))[0]
         self.assertEqual(build["status"], "failed")
+
+
+
+class SharedContextTests(QueueCase):
+    """Every agent on one request starts from the same context block."""
+
+    async def test_team_members_share_one_opening_block(self):
+        context = SharedContext(session_id=1, workspace_path=str(self.workspace), user_message="Add login and tests")
+        context.append_history("user", "We use FastAPI.")
+        context.append_history("assistant", "Noted: FastAPI with pytest.", "claude-sonnet-5-5")
+        context.task_state["policy"] = Policy()
+        context.task_state["instructions"] = "Rule GT-41: never touch migrations."
+        await enqueue_plan(self.db, 1, 71, {"divisions": [
+            {"short": "codex", "task_id": "api", "task": "Build the login API"},
+            {"short": "gemini", "task_id": "ui", "task": "Build the login form"},
+        ]}, context)
+        await self.db.commit()
+        codex, gemini = self.done("codex"), self.done("gemini")
+        for item in self.patches(codex, self.done("claude"), gemini):
+            item.start()
+            self.addCleanup(item.stop)
+        await run_next(self.db)
+        await run_next(self.db)
+        first, second = codex.await_args.args[0], gemini.await_args.args[0]
+        opening = first.split("YOUR ASSIGNMENT")[0]
+        self.assertTrue(opening.startswith("SHARED CONTEXT"))
+        self.assertEqual(opening, second.split("YOUR ASSIGNMENT")[0])
+        for text in ("GT-41", "Add login and tests", "Build the login form", "claude-sonnet-5-5", "FastAPI"):
+            self.assertIn(text, opening)
+        self.assertEqual(first.count("GT-41"), 1)
+        self.assertIn("Build the login API", first.split("ASSIGNED TASK")[1])
 
 
 if __name__ == "__main__":
