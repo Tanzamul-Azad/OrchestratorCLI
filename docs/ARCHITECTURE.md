@@ -1,163 +1,136 @@
-# AI Orchestrator — Architecture
+# Architecture
 
-Production-oriented multi-agent AI orchestration platform. The **orchestrator** is the central intelligence layer; **CLI agents** execute work in parallel PTY terminals; **LLM providers** (Grok, DeepSeek, Gemini) power planning and routing.
+Orchestrator is one project chat in front of the AI CLIs you are already signed in to: Claude Code, Codex and Antigravity. For each message it decides who should handle it, runs that CLI and shows the result.
 
-## System overview
+This page describes how the code works today. For the target design, read [ORCHESTRATION_PLAN.md](ORCHESTRATION_PLAN.md). For where files live, read [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                     Frontend (React + Vite)                      │
-│  Chat · Processes/PTY · Settings · Onboarding · Command palette  │
-└────────────────────────────┬────────────────────────────────────┘
-                             │ REST / WebSocket
-┌────────────────────────────▼────────────────────────────────────┐
-│                   FastAPI Backend (/api)                         │
-│  ┌──────────────┐  ┌─────────────┐  ┌──────────────────────────┐ │
-│  │ Orchestrator │  │   Agents    │  │  Providers / Runtimes    │ │
-│  │   Engine     │  │  Registry   │  │  PTY · Workspace · WS    │ │
-│  └──────┬───────┘  └──────┬──────┘  └──────────────────────────┘ │
-│         │                 │                                        │
-│  ┌──────▼───────┐  ┌──────▼──────┐  ┌──────────────────────────┐ │
-│  │ LLM Router   │  │   A2A Bus   │  │  MCP Tool Registry       │ │
-│  │ Grok/Gemini/ │  │  messaging  │  │  workspace.list_files…   │ │
-│  │  DeepSeek    │  └─────────────┘  └──────────────────────────┘ │
-└────────────────────────────┬────────────────────────────────────┘
-                             │
-                    SQLite (storage/data/orchestrator.db)
+## The pieces
+
+```text
+Electron shell                desktop/
+  starts the backend, serves the UI
+                │
+React UI                      frontend/
+                │  HTTP, SSE, WebSocket
+FastAPI backend               backend/
+  ├─ chat endpoint            api/routes/orchestrator.py
+  ├─ router and planner       services/orchestrator/core.py
+  ├─ task_queue workers       services/orchestrator/workflow.py
+  ├─ CLI runner               services/providers/cli_llm.py
+  └─ SQLite                   chats, messages, queued tasks, accounts
+                │  subprocess
+claude  ·  codex  ·  agy      the user's own CLIs
 ```
 
-## Layer responsibilities
+You don't need Electron to develop. `python run.py` starts the backend and a Vite dev server, and you use the UI in a browser.
 
-| Layer | Location | Responsibility |
-|-------|----------|----------------|
-| **Orchestrator** | `backend/services/orchestrator/` | Task decomposition, LLM routing, fallback, response aggregation, shared context |
-| **Providers** | `backend/services/providers/` | Extensible LLM API adapters (OpenAI-compatible + Gemini) |
-| **Agents** | `backend/services/agents/` | CLI agent registration, A2A message bus, PTY adapters |
-| **Tools** | `backend/services/tools/` | MCP-style tool registry and invocation |
-| **Transport** | `backend/api/routes/`, `backend/api/websockets/` | REST + WebSocket APIs |
-| **Persistence** | `backend/database/` | Sessions, messages, credentials, routing history |
+## The three CLIs
 
-## Orchestration flow
+By default, every model call is a headless run of one of these, started by [`cli_llm.py`](../backend/services/providers/cli_llm.py).
 
-1. User sends a message → `POST /api/orchestrator/chat`
-2. **OrchestratorEngine** loads:
-   - Orchestrator LLM credentials (Grok / Gemini / DeepSeek) from DB or env
-   - Enabled CLI agents (Claude, Gemini CLI, Codex, …)
-3. **ProviderRouter** calls LLMs in priority order with retries and fallback
-4. LLM returns JSON plan: `content`, `thinking`, `divisions[]`, `artifacts[]`
-5. If all LLMs fail → **local router** assigns tasks deterministically to enabled agents
-6. Plan persisted to session messages + `workspace/shared/divisions.md`
-7. UI shows divisions; user opens **Processes** → spawns PTY per agent via `/api/runtimes/spawn`
+| Product | Name in the code | Command |
+| --- | --- | --- |
+| Claude Code | `claude`, `claude-cli` | `claude -p --output-format stream-json` |
+| Codex | `codex`, `codex-cli` | `codex exec --json` |
+| Antigravity | `gemini`, `gemini-cli` | `agy --input-format stream-json --output-format stream-json` |
 
-## Provider system
+Note the last row: **Antigravity is called `gemini`** in the code, the database and the API.
 
-### Supported orchestrator LLMs
+The CLI uses the user's subscription login. API-key variables such as `ANTHROPIC_API_KEY` are removed from its environment first. What it can touch depends on the job:
 
-| Provider ID | API | Config |
-|-------------|-----|--------|
-| `grok` | xAI OpenAI-compatible | `GROK_API_KEY` or Settings → Providers |
-| `gemini-api` | Google Generative Language API | `GEMINI_API_KEY` |
-| `deepseek-api` | DeepSeek OpenAI-compatible | `DEEPSEEK_API_KEY` |
+- **Planner and general answers** run in a temporary folder, away from the project.
+- **Ask project** runs in the project folder, read-only.
+- **Workers** run in the project folder and can edit files, unless their task is read-only. With isolated edits turned on, parallel workers can edit in a temporary copy instead.
 
-### Routing behavior
+There are also API-key adapters for Grok, DeepSeek and the Gemini API. They are opt-in, used only when the user selects one, and none of them is a default planner.
 
-- **Priority**: lower `priority` in provider `config_schema` / DB wins (default: Grok → Gemini → DeepSeek)
-- **Health checks**: `GET /api/orchestrator/providers/health`
-- **Fallback**: on auth/timeout/error, next provider is tried (`max_retries` per provider with backoff)
-- **Cost-aware**: `cost_per_1k_tokens` in provider config (optional)
+## How a message is handled
 
-### Adding a new LLM provider
+Every message goes to `POST /api/orchestrator/chat`, in [`routes/orchestrator.py`](../backend/api/routes/orchestrator.py).
 
-1. Implement `LLMProvider` in `backend/services/providers/your_provider.py`
-2. Register in `backend/services/providers/registry.py`
-3. Seed provider row in `init_db.py` + migration SQL
-4. Add frontend entry in `store.tsx` if user-configurable
+1. `_prepare_chat_context` saves the message and collects what a model will need: project folder, recent history, project instructions, attachments.
+2. `_stream_chat_events` streams progress and answer text back over SSE.
+3. `_plan_chat_request` picks a route, mostly with local rules (see below).
+4. If the route produced worker tasks (the code calls them *divisions*), they are inserted into the `task_queue` table together with the reply. The request ends and the workers take over.
 
-## Agent lifecycle
+In **Auto** mode, the routes are tried in this order:
 
-1. **Discovery** — `GET /api/agents` merges DB providers + live PTY sessions
-2. **Registration** — `AgentRegistry` tracks descriptors (in-memory; DB is source of truth for config)
-3. **Spawn** — `POST /api/runtimes/spawn` starts PowerShell PTY bound to provider
-4. **Assignment** — orchestrator `divisions[]` → UI dispatches task text to terminal WebSocket
-5. **A2A** — agents exchange messages via `POST /api/agents/a2a/send`, inbox at `/api/agents/a2a/inbox/{id}`
-6. **Handoff** — `CLIAgentAdapter.handoff()` for structured agent-to-agent delegation
+| Route | Example | What runs | Decided in |
+| --- | --- | --- | --- |
+| 1. Local reply | `hi`, `/status`, `repo link` | No model at all | [`intent.py`](../backend/services/orchestrator/intent.py), [`core.py`](../backend/services/orchestrator/core.py) |
+| 2. Direct mention | `@codex fix the failing test` | That CLI as a worker, no planner | [`routes/orchestrator.py`](../backend/api/routes/orchestrator.py) |
+| 3. Ask | `Where is login handled?` | One read-only CLI call in the project | [`intent.py`](../backend/services/orchestrator/intent.py) |
+| 4. Answer | `What is a closure?` | One CLI call without project access | [`intent.py`](../backend/services/orchestrator/intent.py) |
+| 5. Auto single worker | `Add a reset button to the timer widget` | One worker, no planner | [`auto.py`](../backend/services/orchestrator/auto.py) |
+| 6. Planner | `Add user accounts with email invites` | One planning call, then the workers it asks for | [`core.py`](../backend/services/orchestrator/core.py), [`team.py`](../backend/services/orchestrator/team.py) |
 
-## A2A (Agent-to-Agent) design
+Route 5 is for small, clearly scoped work with nothing risky in it. It can also start two or three parallel workers, but only when the message lists independent files and isolated edits are on. Anything it is unsure about goes to the planner.
 
-- **Transport**: in-process `A2ABus` (swap for Redis/NATS in production)
-- **Envelope**: `from_agent`, `to_agent`, `content`, `message_type`, `session_id`
-- **Types**: `request`, `response`, `broadcast`, `handoff`
-- **History**: `GET /api/agents/a2a/history?session_id=`
+The planner returns a list of tasks, each with a role, a CLI, its files and the tasks it depends on. `team.py` validates the plan, and a plan with more than one task gets a final reviewer. If there is no valid plan after one retry, nothing is queued and the user is told.
 
-## MCP integration
+The other modes in the UI skip some of this:
 
-- **Registry**: `backend/services/tools/mcp.py`
-- **List tools**: `GET /api/tools/mcp`
-- **Invoke**: `POST /api/tools/mcp/{name}/invoke`
-- Built-in tools: `echo`, `workspace.list_files`
-- Extend by calling `get_mcp_registry().register(MCPToolDescriptor(...))`
+- **Ask project** always takes route 3.
+- **Plan only** returns a written plan. Nothing is queued.
+- **Team workflow** always goes to the planner and always adds the reviewer.
 
-## Environment variables
+## Workers
 
-See `backend/.env.example`. Key orchestrator vars:
+`work_loop` in [`workflow.py`](../backend/services/orchestrator/workflow.py) starts with the backend and works through the `task_queue` table.
 
-```env
-GROK_API_KEY=
-DEEPSEEK_API_KEY=
-GEMINI_API_KEY=
-DEFAULT_ORCHESTRATOR_MODEL=grok-3
-ORCHESTRATOR_PROVIDER_PRIORITY=grok,gemini-api,deepseek-api
-ENCRYPTION_KEY=          # Fernet key for stored provider credentials
-```
+- A task starts once the tasks it depends on are done. If one of them fails, it fails too.
+- Up to three tasks run at once, at most one per CLI. Two tasks in the same project run together only if both are read-only, or both are isolated edits that don't touch each other's files.
+- [`capacity.py`](../backend/services/orchestrator/capacity.py) decides whether a CLI has enough quota for the task. [`policy.py`](../backend/services/orchestrator/policy.py) holds the project's role preferences and token budget, and a task that would go over the budget waits for approval.
+- A worker reports `done`, `blocked` or `needs_input`. `needs_input` pauses the task and shows its question in the chat.
+- The UI polls `GET /api/orchestrator/sessions/{id}/runs` for progress.
+- Only one backend works the queue at a time, using a lock file next to the database. Tasks that were running when it stopped are marked failed on the next start.
 
-## Development setup
+## Context between turns
 
-```bash
-cd OrchestratorCLI
-python run.py --no-reload
-# Frontend: http://localhost:5173
-# API docs: http://localhost:8000/docs
-```
+Each CLI stores its own conversations, so we resume them instead of sending the history again (`--resume` for Claude Code and Antigravity, `exec resume` for Codex). [`native_sessions.py`](../backend/services/orchestrator/native_sessions.py) keeps the CLI's session id per chat, CLI, account, project and mode.
 
-Initialize DB (fresh install):
+- Resume is used for Ask project, and for a worker that is the only task in its plan.
+- A resumed session only remembers its own turns. So `catch_up` puts the turns it missed in front of the new request, for example an answer another model gave. It is capped at 8 messages and 6,000 characters, and adds nothing if nothing was missed.
+- If a resume fails, the call is retried once as a new session.
 
-```bash
-python -m backend.database.init_db --force
-```
+Everything else starts cold, with a bounded slice of the chat history: the planner, tasks in a team, and the first turn on a new CLI or account.
 
-Apply migration for existing DBs:
+## Accounts and quota
 
-```bash
-sqlite3 storage/data/orchestrator.db < migrations/002_orchestrator_providers.sql
-```
+A user can add more than one Claude or Codex login. [`accounts.py`](../backend/services/providers/accounts.py) points the CLI at the right one.
 
-## Deployment
+When a CLI reports a usage or rate limit:
 
-- **Dev**: `python run.py`
-- **Production**: `python run.py --no-reload` behind reverse proxy; set `DEBUG=false`, strong `SECRET_KEY` + `ENCRYPTION_KEY`
-- **Bundled desktop**: `release/installer/` (PyInstaller + Inno Setup); set `ORCHESTRATOR_BUNDLED=1`
+1. That login gets a cooldown, until the reset time if the CLI gave one.
+2. If the user has another login for the same CLI, the app asks before using it ([`switching.py`](../backend/services/orchestrator/switching.py)). Saying no stops the work.
+3. If there is no other login, Auto moves to another CLI that has capacity, or a queued task waits for the limit to reset. Work sent to a CLI with `@` is never moved to a different CLI.
 
-## Extension guidelines
+## Data
 
-| Extend | Steps |
-|--------|-------|
-| **New LLM** | Subclass `LLMProvider` or `OpenAICompatibleProvider`, register, seed DB |
-| **New CLI agent** | Add provider seed, frontend `DEFAULT_PROVIDERS`, installer `cli_registry.json` |
-| **New MCP tool** | Register handler in `mcp.py` or plugin module |
-| **New transport** | Implement adapter matching `A2ABus` interface |
+One SQLite database. The schema is [`schema.sql`](../backend/database/schema.sql) plus the files in [`migrations/`](../migrations/README.md), applied when the backend starts.
 
-## API summary
+| How you run it | Database file |
+| --- | --- |
+| `python run.py` | `storage/data/orchestrator.db`, unless `DATABASE_PATH` says otherwise |
+| `npm run desktop:dev` | `data/orchestrator.db` |
+| Installed app | `data/orchestrator.db` in Electron's user-data folder |
 
-| Endpoint | Purpose |
-|----------|---------|
-| `POST /api/orchestrator/chat` | Main orchestrator conversation |
-| `GET /api/orchestrator/providers/health` | LLM provider health |
-| `GET /api/agents` | Agent discovery |
-| `POST /api/agents/a2a/send` | A2A messaging |
-| `GET /api/tools/mcp` | MCP tool catalog |
-| `POST /api/runtimes/spawn` | Start CLI PTY |
-| `WS /ws/terminals/{id}` | Terminal I/O + ask |
+The tables you will meet first are `sessions` (chats), `messages`, `task_queue` (worker tasks) and `cli_native_sessions` (resume ids).
 
----
+## The desktop app
 
-*The `downloader_page/` module is intentionally excluded from this architecture and remains unchanged.*
+`desktop/` is an Electron shell around the same backend and UI. In the installed app:
+
+- [`backend-manager.ts`](../desktop/src/backend-manager.ts) starts the backend on a free local port, using the Python bundled from `desktop/resources/python`.
+- [`static-server.ts`](../desktop/src/static-server.ts) serves the built UI and proxies `/api`, `/health` and `/ws` to the backend.
+- Requests carry a key created at launch, and the backend rejects any without it ([`desktop_session.py`](../backend/desktop_session.py)).
+
+electron-builder makes the NSIS installer for Windows. [`afterPack.js`](../desktop/scripts/afterPack.js) fails the build if backend files or the bundled Python are missing. Build steps are in [packaging/README.md](../packaging/README.md).
+
+## Not part of the chat flow
+
+These live in the backend too, but the flow above doesn't use them:
+
+- **Terminals.** Interactive shells in the UI: [`runtimes.py`](../backend/api/routes/runtimes.py), [`pty_service.py`](../backend/services/pty_service.py), [`terminals.py`](../backend/api/websockets/terminals.py).
+- **Tool registry.** [`mcp.py`](../backend/services/tools/mcp.py), served at `/api/tools/mcp`. It has `echo`, `workspace.list_files` and six `cli.*` tools that drive a terminal. It is an in-process registry, not an MCP server.
+- **A2A bus.** [`a2a.py`](../backend/services/agents/a2a.py), an in-memory message bus served at `/api/agents/a2a`.
