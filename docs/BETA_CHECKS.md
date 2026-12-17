@@ -18,12 +18,12 @@ On Windows 10, these passed:
 - 5 frontend tests
 - the type checks and production builds of the app, the desktop shell and the download site
 
-The unsigned installer is 169,559,006 bytes.
+The unsigned installer is 169,558,906 bytes.
 
 SHA-256 for the unsigned 0.9.2-beta.16 installer
 
 ```text
-baa6a0cbff165533bcf27ad52f5a8dfa2b9383ff0d1c5285fd1fb6627d3c837b
+345a8482d3c863530d4b6a04e67b0262d3ddea84ac5548bdd2281c721aeae90b
 ```
 
 ### Packaged app
