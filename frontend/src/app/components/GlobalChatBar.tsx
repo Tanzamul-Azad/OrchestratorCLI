@@ -4,6 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { VoiceButton } from "./VoiceButton";
 import { apiFetch } from "../lib/api";
+import { formatShortcut } from "../lib/shortcuts";
+import { Button, buttonClass } from "./ui/button";
+import { Kbd } from "./ui/badge";
+import { NativeSelect } from "./ui/field";
+import { Spinner } from "./ui/surface";
+import { cn } from "./ui/utils";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -236,36 +242,37 @@ export function GlobalChatBar({
       : `Send directly to @${selectedTarget} with shared session context…`;
 
   return (
-    <div className="shrink-0 border-t border-zinc-200 bg-white px-3 py-2.5 dark:border-zinc-800/80 dark:bg-[#0E1014] sm:px-4">
-      <div className="mx-auto w-full max-w-3xl">
+    <div className="shrink-0 border-t border-line bg-surface-panel px-3 pb-3 pt-2.5 sm:px-4">
+      <div className="@container mx-auto w-full max-w-3xl">
         {/* Target routing bar + active brain indicator */}
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+        <div className="mb-2 flex flex-col gap-1.5">
           <div className="flex w-full flex-wrap items-center gap-1.5">
-            <select aria-label="Route to" value={selectedTarget} onChange={e=>onSelectTarget?.(e.target.value)}
-              className="max-w-full rounded-md border border-zinc-500/20 bg-zinc-50 px-2 py-1 text-xs dark:bg-zinc-900">
+            <NativeSelect aria-label="Route to" value={selectedTarget} onChange={e=>onSelectTarget?.(e.target.value)}
+              wrapperClassName="max-w-[11rem]">
               <option value="auto">Orchestrator</option>
               {agents.map(a=><option key={a.id} value={a.id}>@{a.id}{a.id==="gemini"?" (Antigravity)":""}</option>)}
               {agents.length>1 && <option value="all">All agents</option>}
-            </select>
+            </NativeSelect>
             {selectedTarget === "auto" && (
-              <select
+              <NativeSelect
                 aria-label="Chat mode"
+                tone="accent"
                 value={mode}
                 onChange={(event) => onModeChange(event.target.value as ChatMode)}
-                className="rounded-md border border-violet-500/25 bg-violet-50 px-2 py-1 text-xs font-medium text-violet-800 dark:bg-violet-950 dark:text-violet-200"
               >
                 <option value="auto">Auto</option>
                 <option value="ask">Ask project</option>
                 <option value="plan">Plan only</option>
                 <option value="team">Team workflow</option>
-              </select>
+              </NativeSelect>
             )}
             {selectedTarget !== "all" && (
-              <select
+              <NativeSelect
                 aria-label={selectedTarget === "auto" ? mode === "ask" ? "Project model" : "Planner model" : "Worker model"}
                 value={modelChoice}
                 onChange={(event) => onModelChange(event.target.value)}
-                className="max-w-[15rem] rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] dark:border-zinc-800 dark:bg-zinc-900"
+                wrapperClassName="max-w-[9.5rem] @lg:max-w-[14rem]"
+                title={modelChoice ? modelChoice.split("|").filter(Boolean).join(" · ") : "Model · Auto"}
               >
                 <option value="">Model · Auto</option>
                 {modelGroups.map((group) => (
@@ -279,37 +286,37 @@ export function GlobalChatBar({
                 {modelChoice && !modelGroups.some((group) =>
                   modelChoice === group.provider + "|" || group.models.some((model) => modelChoice === group.provider + "|" + model),
                 ) && <option value={modelChoice}>{modelChoice.split("|")[1] || modelChoice.split("|")[0]}</option>}
-              </select>
+              </NativeSelect>
             )}
             {effortOptions.length > 0 && (
-              <select
+              <NativeSelect
                 aria-label="Reasoning effort"
                 value={effort}
                 onChange={(event) => onEffortChange(event.target.value)}
-                className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] capitalize dark:border-zinc-800 dark:bg-zinc-900"
+                className="capitalize"
               >
                 <option value="">Effort · Default</option>
                 {effortOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-              </select>
+              </NativeSelect>
             )}
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant={selectedSkills.length ? "accent" : "secondary"}
               aria-expanded={skillsOpen}
               onClick={() => void toggleSkills()}
-              className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] dark:border-zinc-800 dark:bg-zinc-900"
             >
               Skills{selectedSkills.length ? " (" + selectedSkills.length + ")" : ""}
-            </button>
+            </Button>
             {projectId && <ProjectInstructions key={projectId} id={projectId} groups={teamGroups ?? modelGroups} draft={value} mode={mode} target={selectedTarget}/>}
           </div>
           {selectedTarget === "auto" && (
-            <p className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-subtle">
               {mode === "auto" ? (projectId ? "Auto can read, edit and run commands in this project." : "Open a project to start.")
                 : mode === "plan" ? "Draft from chat and attachments. No project inspection or edits."
                 : mode === "team" ? "Assign work to agents that can edit files and run commands."
                 : "Read-only. Ask about files in the open project."}
               {projectId && (mode === "auto" || mode === "ask") && (
-                <button type="button" className="font-medium text-violet-700 underline dark:text-violet-300"
+                <button type="button" className={buttonClass("link", "xs", "text-xs font-semibold")}
                   onClick={() => onModeChange(mode === "ask" ? "auto" : "ask")}>
                   {mode === "ask" ? "Allow edits in Auto" : "Ask without editing"}
                 </button>
@@ -319,10 +326,11 @@ export function GlobalChatBar({
         </div>
 
         {skillsOpen && (
-          <div className="mb-2 max-h-40 space-y-1 overflow-auto rounded-lg border border-zinc-200 p-2 text-[11px] dark:border-zinc-800">
-            {skillsLoading ? "Checking workspace skills…" : skillsError ? "Could not load workspace skills." :
-              skills.length === 0 ? "No SKILL.md files found in this workspace." : skills.map((skill) => (
-              <label key={skill.path} className="flex items-start gap-2 py-0.5">
+          <div role="group" aria-label="Workspace skills" className="mb-2 max-h-40 space-y-0.5 overflow-auto rounded-lg border border-line bg-surface-raised p-1.5 text-xs">
+            {skillsLoading ? <p role="status" className="flex items-center gap-2 px-1.5 py-1 text-fg-subtle"><Spinner className="size-3" /> Checking workspace skills…</p>
+              : skillsError ? <p role="alert" className="px-1.5 py-1 text-rose-700 dark:text-rose-300">Could not load workspace skills.</p> :
+              skills.length === 0 ? <p className="px-1.5 py-1 text-fg-subtle">No SKILL.md files found in this workspace.</p> : skills.map((skill) => (
+              <label key={skill.path} className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 font-normal hover:bg-surface-hover">
                 <input
                   type="checkbox"
                   checked={selectedSkills.includes(skill.path)}
@@ -330,8 +338,9 @@ export function GlobalChatBar({
                     ? [...selectedSkills, skill.path]
                     : selectedSkills.filter((path) => path !== skill.path))}
                   disabled={selectedSkills.length >= 5 && !selectedSkills.includes(skill.path)}
+                  className="mt-0.5 accent-[var(--accent-solid)]"
                 />
-                <span>{skill.name}<span className="ml-2 text-zinc-500">{skill.path}</span></span>
+                <span className="min-w-0"><span className="font-medium text-fg">{skill.name}</span><span className="ml-2 break-all text-fg-subtle">{skill.path}</span></span>
               </label>
             ))}
           </div>
@@ -346,10 +355,11 @@ export function GlobalChatBar({
               return (
                 <span
                   key={fp}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 font-mono text-[10px] text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                  title={fp}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-raised pl-1.5 pr-1 font-mono text-2xs text-fg-muted"
                 >
                   {previewUrl ? (
-                    <img src={previewUrl} alt={fp} className="h-7 w-7 rounded object-cover" />
+                    <img src={previewUrl} alt={fp} className="size-5 rounded-xs object-cover" />
                   ) : isImg ? (
                     <ImageIcon className="h-3.5 w-3.5 text-violet-500" />
                   ) : null}
@@ -358,9 +368,10 @@ export function GlobalChatBar({
                     <button
                       type="button"
                       onClick={() => onRemoveAttachment(fp)}
-                      className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      aria-label={"Remove " + fp}
+                      className="inline-flex size-5 items-center justify-center rounded-xs text-fg-subtle hover:bg-surface-hover hover:text-fg"
                     >
-                      <X className="h-2.5 w-2.5" />
+                      <X className="size-3" />
                     </button>
                   )}
                 </span>
@@ -393,9 +404,10 @@ export function GlobalChatBar({
           }}
           className="flex items-end gap-2"
         >
-          <div className={`flex-1 overflow-hidden rounded-xl border bg-zinc-50/70 transition focus-within:border-violet-500 focus-within:ring-2 focus-within:ring-violet-500/15 focus-within:bg-white dark:bg-[#13161C] dark:focus-within:border-violet-500 ${
-            dragging ? "border-violet-500 ring-2 ring-violet-500/20" : "border-zinc-300 dark:border-zinc-800"
-          }`}>
+          <div className={cn(
+            "flex-1 overflow-hidden rounded-xl border bg-surface-raised shadow-xs transition-[border-color,box-shadow] focus-ring-within",
+            dragging ? "border-focus-ring ring-2 ring-focus-ring/25" : "border-line-strong",
+          )}>
             <textarea
               ref={inputRef}
               value={value}
@@ -413,9 +425,10 @@ export function GlobalChatBar({
               placeholder={targetPlaceholder}
               rows={2}
               disabled={disabled && !allowDraftWhileBusy}
-              className="scrollbar-hide block max-h-36 w-full resize-none bg-transparent px-3.5 pt-2.5 text-[13.5px] leading-relaxed text-zinc-900 outline-none placeholder:text-zinc-400 disabled:opacity-60 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+              aria-label="Message"
+              className="scrollbar-hide block max-h-36 w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle disabled:opacity-60"
             />
-            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
               <div className="flex items-center gap-1.5">
                 <input
                   ref={fileRef}
@@ -430,13 +443,15 @@ export function GlobalChatBar({
                   onClick={() => fileRef.current?.click()}
                   disabled={uploading}
                   title="Attach files or screenshots (or paste with Ctrl+V)"
-                  className="flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className={buttonClass("ghost", "sm")}
                 >
-                  <Paperclip className={`h-3 w-3 ${uploading ? "animate-spin" : ""}`} />
+                  {uploading ? <Spinner className="size-3" /> : <Paperclip className="size-3.5" />}
                   {uploading ? "Uploading…" : "Attach"}
                 </button>
-                <span className="hidden items-center gap-1 font-mono text-[10px] text-zinc-400 lg:flex">
-                  <CornerDownLeft className="h-2.5 w-2.5" /> Enter · Ctrl+V image
+                <span className="hidden items-center gap-1 whitespace-nowrap text-2xs text-fg-subtle @2xl:flex">
+                  <Kbd><CornerDownLeft className="size-2.5" /></Kbd> send
+                  <Kbd className="ml-1.5">Shift+Enter</Kbd> new line
+                  <Kbd className="ml-1.5">{formatShortcut("⌘ V")}</Kbd> image
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -452,18 +467,18 @@ export function GlobalChatBar({
                     type="button"
                     onClick={onCancel}
                     title="Stop current request"
-                    className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-600 px-3 py-1.5 text-[12px] font-medium text-white transition hover:bg-rose-500"
+                    className={buttonClass("primary", "md", "bg-rose-600 hover:bg-rose-700")}
                   >
-                    <Square className="h-3 w-3 fill-current" />
+                    <Square className="size-3 fill-current" />
                     Stop
                   </button>
                 ) : (
                   <button
                     type="submit"
                     disabled={sendDisabled}
-                    className="flex items-center gap-1.5 rounded-lg bg-violet-700 px-3 py-1.5 text-[12px] font-medium text-white transition hover:bg-violet-600 disabled:opacity-40"
+                    className={buttonClass("primary", "md", "disabled:opacity-40")}
                   >
-                    <ArrowUp className="h-3.5 w-3.5" />
+                    {disabled && !uploading ? <Spinner className="size-3" /> : <ArrowUp className="size-3.5" />}
                     {uploading ? "Uploading…" : disabled ? (busyLabel ?? "Working…") : mode==="plan" && selectedTarget==="auto" ? "Draft plan" : "Send"}
                   </button>
                 )}

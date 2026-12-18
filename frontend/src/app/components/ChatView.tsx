@@ -5,6 +5,12 @@ import { isolationLabel } from "../lib/isolation";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { memo, useEffect, useRef, useState } from "react";
+import { Badge, type BadgeTone } from "./ui/badge";
+import { Button, buttonClass } from "./ui/button";
+import { fieldClass } from "./ui/field";
+import { Spinner } from "./ui/surface";
+import { Truncate } from "./ui/tooltip";
+import { cn } from "./ui/utils";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,6 +26,7 @@ import {
   GitBranch,
   Layers,
   ListChecks,
+  MessageSquareText,
   Square,
   Terminal,
   Wrench,
@@ -137,42 +144,39 @@ const STARTERS = [
   {
     icon: Layers,
     title: "Plan a feature",
+    hint: "Implementation plan with acceptance checks",
     prompt: "Draft an implementation plan with acceptance checks for the following feature. Do not edit files yet.\n\n",
   },
   {
     icon: Wrench,
     title: "Investigate a bug",
+    hint: "Find the root cause, then split the fix",
     prompt: "Investigate the current workspace errors, isolate root cause, and split the fix cleanly without file conflicts.",
   },
   {
     icon: Terminal,
     title: "Codebase audit",
+    hint: "Dead code, fragile error handling, missing tests",
     prompt: "Audit this repository for dead code, fragile error handling, and missing tests, and propose concrete improvements.",
   },
   {
     icon: GitBranch,
     title: "Review uncommitted diff",
+    hint: "Edge cases and improvements in current changes",
     prompt: "Review our current git changes across the workspace, flag edge cases, and suggest improvements.",
   },
 ];
 
 function StatusPill({ s }: { s: Division["status"] }) {
-  const map: Record<Division["status"], string> = {
-    queued: "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400",
-    waiting: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-    running: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-    done: "border-zinc-300 bg-zinc-900 text-white dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900",
-    failed: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  const tone: Record<Division["status"], BadgeTone> = {
+    queued: "neutral", waiting: "warning", running: "accent", done: "success", failed: "danger",
   };
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider ${
-        map[s] ?? map.queued
-      }`}
-    >
-      {s === "done" && <CheckCircle2 className="h-2.5 w-2.5" />}
+    <Badge tone={tone[s] ?? "neutral"} className="capitalize">
+      {s === "done" && <CheckCircle2 />}
+      {s === "running" && <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />}
       {s}
-    </span>
+    </Badge>
   );
 }
 
@@ -186,7 +190,7 @@ function MarkdownBody({
   onOpenFile?: (relPath: string) => void;
 }) {
   return (
-    <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-zinc-500/10 [&_code]:px-1 [&_code]:text-[0.92em] [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-zinc-100 [&_pre_code]:bg-transparent [&_blockquote]:border-l-2 [&_blockquote]:border-violet-400 [&_blockquote]:pl-3 [&_td]:border [&_td]:border-zinc-500/25 [&_td]:p-2 [&_th]:border [&_th]:border-zinc-500/25 [&_th]:p-2">
+    <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h3]:text-sm [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_li]:my-1 [&_li]:marker:text-fg-subtle [&_code]:rounded-xs [&_code]:bg-surface-sunken [&_code]:px-1 [&_code]:py-px [&_code]:text-[0.9em] [&_code]:ring-1 [&_code]:ring-line [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-zinc-800 [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre]:leading-relaxed [&_pre]:text-zinc-100 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:ring-0 [&_blockquote]:border-l-2 [&_blockquote]:border-accent-line [&_blockquote]:pl-3 [&_blockquote]:text-fg-muted [&_table]:text-ui [&_td]:border [&_td]:border-line [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-line [&_th]:bg-surface-sunken [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_hr]:border-line">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -196,7 +200,7 @@ function MarkdownBody({
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-violet-700 underline dark:text-violet-300"
+                className="text-accent-fg underline underline-offset-2 hover:decoration-2"
               >
                 {children}
               </a>
@@ -218,7 +222,7 @@ function MarkdownBody({
                   type="button"
                   onClick={() => onOpenFile(raw)}
                   title={`Open ${raw} in inline editor`}
-                  className="inline rounded bg-violet-500/10 px-1 font-mono text-[0.92em] text-violet-700 underline decoration-violet-400/50 underline-offset-2 hover:bg-violet-500/20 dark:text-violet-300"
+                  className="inline rounded-xs bg-accent-soft px-1 py-px font-mono text-[0.9em] text-accent-fg underline decoration-accent-line underline-offset-2 hover:decoration-current"
                 >
                   {raw}
                 </button>
@@ -265,10 +269,10 @@ function QuestionPromptCard({
   };
 
   return (
-    <div className="mt-3 rounded-lg border border-violet-500/35 bg-violet-50/70 p-3 text-xs dark:border-violet-500/30 dark:bg-violet-950/30">
-      <div className="font-semibold text-violet-900 dark:text-violet-200">{question}</div>
+    <div className="mt-3 rounded-lg border border-accent-line bg-accent-soft p-3.5 text-ui">
+      <div className="font-semibold text-fg">{question}</div>
       {summary && summary !== question && (
-        <p className="mt-1 leading-relaxed text-zinc-600 dark:text-zinc-300">{summary}</p>
+        <p className="mt-1 leading-relaxed text-fg-muted">{summary}</p>
       )}
       {options.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -278,7 +282,7 @@ function QuestionPromptCard({
               type="button"
               disabled={sending}
               onClick={() => void sendAnswer(opt)}
-              className="rounded-md border border-violet-500/30 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-violet-900 transition hover:bg-violet-100 disabled:opacity-50 dark:bg-zinc-900 dark:text-violet-200 dark:hover:bg-violet-900/50"
+              className={buttonClass("secondary", "sm")}
             >
               {opt}
             </button>
@@ -290,19 +294,20 @@ function QuestionPromptCard({
           e.preventDefault();
           void sendAnswer(reply);
         }}
-        className="mt-2.5 flex items-center gap-1.5"
+        className="mt-3 flex items-center gap-1.5"
       >
         <input
           value={reply}
           onChange={(e) => setReply(e.target.value)}
           disabled={sending}
           placeholder="Or type your answer to continue…"
-          className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+          aria-label="Your answer"
+          className={cn(fieldClass, "h-8 flex-1 py-0 text-xs")}
         />
         <button
           type="submit"
           disabled={!reply.trim() || sending}
-          className="rounded-md bg-violet-700 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-violet-600 disabled:opacity-40"
+          className={buttonClass("primary", "md")}
         >
           {sending ? "Resuming…" : "Continue"}
         </button>
@@ -330,40 +335,40 @@ function DivisionsPanel({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/80 dark:border-zinc-800 dark:bg-[#111318]">
+    <div className="overflow-hidden rounded-lg border border-line bg-surface-raised">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left"
+        className="flex w-full items-center justify-between gap-2 rounded-t-lg px-3 py-2.5 text-left hover:bg-surface-hover"
       >
         <div className="flex items-center gap-2">
-          <Layers className="h-3.5 w-3.5 text-zinc-500" />
-          <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
+          <Layers className="h-3.5 w-3.5 text-fg-subtle" />
+          <span className="text-ui font-semibold text-fg">
             {divs.length === 1 ? "Plan" : "Team plan"}
           </span>
-          <span className="font-mono text-[10px] text-zinc-500">
+          <span className="text-xs tabular-nums text-fg-subtle">
             {divs.some((d) => d.execution_id)
               ? divs.filter((d) => d.status === "done").length + "/" + divs.length + " complete"
               : "Preview"}
             {divs.some((d) => d.status === "failed") && (
-              <span className="text-rose-600 dark:text-rose-400">
+              <span className="text-rose-700 dark:text-rose-300">
                 {" · " + divs.filter((d) => d.status === "failed").length + " failed"}
               </span>
             )}
           </span>
         </div>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-zinc-400 transition ${open ? "rotate-180" : ""}`}
+          className={`size-4 text-fg-subtle transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
       {divs.some(d => d.execution_id) && <div className="mx-3 mb-2 flex gap-1" aria-hidden>
         {divs.map((d,i) => <span key={i} className={"h-1 flex-1 rounded-full " + ({
-          done:"bg-teal-500", failed:"bg-rose-500", waiting:"bg-amber-500", running:"bg-violet-500 motion-safe:animate-pulse", queued:"bg-zinc-200 dark:bg-zinc-700",
+          done:"bg-teal-500", failed:"bg-rose-500", waiting:"bg-amber-500", running:"bg-violet-500 motion-safe:animate-pulse", queued:"bg-line-strong",
         }[d.status])}/>)}
       </div>}
       {open && (
-        <div className="space-y-1.5 border-t border-zinc-200 p-2.5 dark:border-zinc-800">
+        <div className="space-y-1.5 border-t border-line bg-surface-sunken/50 p-2">
           {divs.map((d, i) => {
             const slug = d.active_agent ?? d.short.toLowerCase();
             const activeAttempt = d.attempts?.slice(-1)[0];
@@ -386,8 +391,8 @@ function DivisionsPanel({
                 }}
                 className={`flex items-start gap-2.5 rounded-md border px-2.5 py-2 transition ${
                   disabled
-                    ? "border-zinc-200/60 bg-zinc-100/50 opacity-50 dark:border-zinc-800/50 dark:bg-zinc-900/30"
-                    : "cursor-pointer border-zinc-200 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-[#161922] dark:hover:border-zinc-700"
+                    ? "border-line bg-surface-sunken opacity-60"
+                    : "cursor-pointer border-line bg-surface-raised hover:border-line-strong"
                 }`}
               >
                 {d.execution_id ? <StepState status={d.status} className="mt-0.5 h-3.5 w-3.5"/> : <span
@@ -397,58 +402,58 @@ function DivisionsPanel({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {d.execution_id && <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: d.color }}/>}
-                    <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
+                    <span className="text-ui font-semibold text-fg">
                       {WORKER_NAMES[slug] ?? d.agent}
                     </span>
-                    {d.role && <span className="text-[10px] capitalize text-zinc-500">{d.task_id === "leader-review" ? "Final check" : d.role}</span>}
+                    {d.role && <span className="text-2xs capitalize text-fg-subtle">{d.task_id === "leader-review" ? "Final check" : d.role}</span>}
                     {d.priority === "critical" && (
-                      <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                      <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-2xs font-medium text-amber-700 dark:text-amber-300">
                         Critical
                       </span>
                     )}
-                    {d.independent_review && <span className="text-[10px] text-zinc-500">Independent verification</span>}
+                    {d.independent_review && <span className="text-2xs text-fg-subtle">Independent verification</span>}
                     {Boolean(d.depends_on?.length) && (
-                      <span className="text-[10px] text-zinc-500">
+                      <span className="text-2xs text-fg-subtle">
                         After {d.depends_on?.join(", ")}
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-300">
+                  <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
                     {d.task_id === "leader-review" ? "Verify each result against the request and report any gaps." : d.task}
                   </p>
                   {d.task_id && (
-                    <p className="mt-1 text-[10.5px] text-zinc-500">
+                    <p className="mt-1 text-2xs text-fg-subtle">
                       {d.task_id}{d.effort ? " · " + d.effort : ""}
                       {d.assignment_reason ? " · " + d.assignment_reason : ""}
                     </p>
                   )}
-                  {d.estimate && <p className="mt-1 break-words text-[11px] text-violet-700 dark:text-violet-300">
+                  {d.estimate && <p className="mt-1 break-words text-xs text-accent-fg">
                     {d.route?.model && "Preferred "+d.route.model+" · "}~{d.estimate.toLocaleString()} tokens{d.isolated && " · " + isolationLabel(d)}
                   </p>}
                   {d.wait_reason && (
-                    <p className="mt-1 text-[11.5px] text-amber-700 dark:text-amber-300">
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                       {d.wait_reason}
                       {d.wait_until ? " Next check " + new Date(d.wait_until * 1000).toLocaleString() + "." : ""}
                     </p>
                   )}
                   {Boolean(activeAttempt?.steps?.length) && <WorkerSteps steps={activeAttempt!.steps!} status={d.status}/>}
                   {d.status === "running" && (
-                    <div role="log" aria-label="Live agent activity" className="mt-2 space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+                    <div role="log" aria-label="Live agent activity" className="mt-2 space-y-1 text-xs text-fg-muted">
                       {activity.length ? activity.map((event, index) => {
                         const current = index === activity.length - 1;
-                        return <div key={event.timestamp} className={"flex items-center gap-1.5 " + (current ? "text-zinc-800 dark:text-zinc-100" : "text-zinc-500")}>
-                          {current ? <LoaderCircle aria-hidden className="h-3 w-3 shrink-0 text-violet-500 motion-safe:animate-spin"/> : <span aria-hidden className="w-3 shrink-0 text-center">⎿</span>}
+                        return <div key={event.timestamp} className={"flex items-center gap-1.5 " + (current ? "text-fg" : "text-fg-subtle")}>
+                          {current ? <LoaderCircle aria-hidden className="h-3 w-3 shrink-0 text-accent-fg motion-safe:animate-spin"/> : <span aria-hidden className="w-3 shrink-0 text-center">⎿</span>}
                           <span className="min-w-0 truncate">{event.label}</span>
-                          <time dateTime={event.timestamp} className="ml-auto shrink-0 tabular-nums text-[10px] text-zinc-400">
+                          <time dateTime={event.timestamp} className="ml-auto shrink-0 tabular-nums text-[11px] text-fg-subtle">
                             {new Date(event.timestamp).toLocaleTimeString()}
                           </time>
                         </div>;
-                      }) : <p className="flex items-center gap-1.5"><LoaderCircle aria-hidden className="h-3 w-3 text-violet-500 motion-safe:animate-spin"/>Preparing the worker</p>}
+                      }) : <p className="flex items-center gap-1.5"><LoaderCircle aria-hidden className="h-3 w-3 text-accent-fg motion-safe:animate-spin"/>Preparing the worker</p>}
                     </div>
                   )}
                   {(Boolean(d.acceptance?.length) || Boolean(d.attempts?.length)) && (
-                    <details className="mt-2 text-[11.5px] text-zinc-600 dark:text-zinc-300">
-                      <summary className="cursor-pointer">Checks and attempts</summary>
+                    <details className="mt-2 text-xs text-fg-muted">
+                      <summary className="w-fit rounded-xs font-medium text-fg-subtle hover:text-fg">Checks and attempts</summary>
                       {d.acceptance?.map((check) => <p key={check} className="mt-1">Check · {check}</p>)}
                       {d.attempts?.map((attempt, index) => (
                         <div key={index} className="mt-1">
@@ -470,29 +475,29 @@ function DivisionsPanel({
                             {!!attempt.file_check.other_metadata_changes && ` · ${attempt.file_check.other_metadata_changes} other changes detected`}
                           </p>}
                           {attempt.status !== "running" && attempt.activity?.length ? (
-                            <p className="mt-0.5 text-zinc-500">{attempt.activity.map((event) => event.label).join(" → ")}</p>
+                            <p className="mt-0.5 text-fg-subtle">{attempt.activity.map((event) => event.label).join(" → ")}</p>
                           ) : null}
                         </div>
                       ))}
                     </details>
                   )}
                   {d.error && (
-                    <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-rose-600 dark:text-rose-300">
+                    <p className="mt-1 whitespace-pre-wrap text-xs text-rose-600 dark:text-rose-300">
                       {d.error}
                     </p>
                   )}
                   {d.status === "running" && d.live_output && !hidePrimaryOutput && (
-                    <div className="mt-2 rounded-md border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-[12.5px] leading-relaxed text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-200">
+                    <div className="mt-2 rounded-md border border-line bg-surface-sunken p-2.5 text-ui leading-relaxed text-fg">
                       <MarkdownBody text={d.live_output} onOpenFile={onOpenFile} />
                     </div>
                   )}
                   {d.output && !hidePrimaryOutput && (
-                    <details className="mt-2 text-[12px]" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
-                      <summary className="cursor-pointer text-zinc-600 dark:text-zinc-300">
+                    <details className="mt-2 text-xs" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
+                      <summary className="w-fit rounded-xs font-medium text-fg-muted hover:text-fg">
                         {d.task_id === "leader-review" ? (d.status === "done" ? "Final answer" : "Review blocked") : "Output"}{d.model ? " · " + d.model : ""}
                         {d.reported_tokens ? " · " + d.reported_tokens.toLocaleString() + " CLI tokens" : ""}
                       </summary>
-                      <div className="mt-2 max-h-[28rem] overflow-y-auto break-words text-[13px] leading-6 text-zinc-800 dark:text-zinc-200">
+                      <div className="mt-2 max-h-[28rem] overflow-y-auto break-words text-ui leading-6 text-fg">
                         <MarkdownBody text={d.output} onOpenFile={onOpenFile} />
                       </div>
                     </details>
@@ -507,9 +512,9 @@ function DivisionsPanel({
                         onCancelRun(d.execution_id!);
                       }}
                       title="Stop this worker task"
-                      className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
+                      className={buttonClass("danger", "xs")}
                     >
-                      <Square className="h-2.5 w-2.5 fill-current" />
+                      <Square className="size-2.5 fill-current" />
                       Stop
                     </button>
                   )}
@@ -528,10 +533,10 @@ function StepState({ status, className = "" }: { status: Division["status"]; cla
   const label = { done: "Done", running: "In progress", queued: "Queued", waiting: "Waiting", failed: "Failed" }[status];
   const props = { role: "img", "aria-label": label, className: "shrink-0 " + className };
   if (status === "done") return <CheckCircle2 {...props} className={props.className + " text-teal-500"} />;
-  if (status === "running") return <LoaderCircle {...props} className={props.className + " text-violet-500 motion-safe:animate-spin"} />;
+  if (status === "running") return <LoaderCircle {...props} className={props.className + " text-accent-fg motion-safe:animate-spin"} />;
   if (status === "waiting") return <PauseCircle {...props} className={props.className + " text-amber-500"} />;
   if (status === "failed") return <XCircle {...props} className={props.className + " text-rose-500"} />;
-  return <Circle {...props} className={props.className + " text-zinc-400"} />;
+  return <Circle {...props} className={props.className + " text-fg-subtle"} />;
 }
 
 /** The worker's own checklist, shown the way Claude Code and Codex show their to-do lists. */
@@ -548,9 +553,9 @@ function WorkerSteps({ steps, status }: { steps: { text: string; status: string 
           <li key={index} className="flex items-start gap-1.5">
             {done ? <SquareCheck aria-label="Done" className="mt-px h-3.5 w-3.5 shrink-0 text-teal-500" />
               : skipped ? <Square aria-label="Not done" className="mt-px h-3.5 w-3.5 shrink-0 text-amber-500" />
-              : index === current ? <LoaderCircle aria-label="In progress" className="mt-px h-3.5 w-3.5 shrink-0 text-violet-500 motion-safe:animate-spin" />
-              : <Square aria-label="Not started" className="mt-px h-3.5 w-3.5 shrink-0 text-zinc-400" />}
-            <span className={done ? "text-zinc-500 line-through decoration-zinc-400/60" : index === current ? "font-medium text-zinc-900 dark:text-zinc-100" : "text-zinc-600 dark:text-zinc-300"}>
+              : index === current ? <LoaderCircle aria-label="In progress" className="mt-px h-3.5 w-3.5 shrink-0 text-accent-fg motion-safe:animate-spin" />
+              : <Square aria-label="Not started" className="mt-px h-3.5 w-3.5 shrink-0 text-fg-subtle" />}
+            <span className={done ? "text-fg-subtle line-through decoration-line-strong" : index === current ? "font-medium text-fg" : "text-fg-muted"}>
               {step.text.replace(/^\[[ xX]?\]\s*/, "")}
             </span>
           </li>
@@ -564,24 +569,25 @@ function ThinkingPanel({ items }: { items: string[] }) {
   const [open, setOpen] = useState(false);
   if (!items.length) return null;
   return (
-    <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800/80 dark:bg-[#0F1116]">
+    <div className="overflow-hidden rounded-lg border border-line bg-surface-raised">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between px-3 py-1.5 text-left"
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-hover"
       >
-        <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+        <span className="text-xs font-medium text-fg-subtle">
           Planning details
         </span>
         <ChevronRight
-          className={`h-3 w-3 text-zinc-400 transition ${open ? "rotate-90" : ""}`}
+          className={`h-3 w-3 text-fg-subtle transition ${open ? "rotate-90" : ""}`}
         />
       </button>
       {open && (
-        <ol className="space-y-1 border-t border-zinc-200 px-3 py-2 font-mono text-[10.5px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+        <ol className="space-y-1 border-t border-line px-3 py-2 font-mono text-2xs text-fg-muted">
           {items.map((it, i) => (
             <li key={i} className="flex gap-2">
-              <span className="tabular-nums text-zinc-400">
+              <span className="tabular-nums text-fg-subtle">
                 {String(i + 1).padStart(2, "0")}
               </span>
               <span>{it}</span>
@@ -595,9 +601,9 @@ function ThinkingPanel({ items }: { items: string[] }) {
 
 function ArtifactChip({ name }: { name: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
-      <FileText className="h-2.5 w-2.5 text-zinc-400" />
-      {name}
+    <span className="inline-flex h-6 max-w-[16rem] items-center gap-1 rounded-sm border border-line bg-surface-sunken px-1.5 font-mono text-2xs text-fg-muted" title={name}>
+      <FileText className="size-3 shrink-0 text-fg-subtle" />
+      <span className="truncate">{name}</span>
     </span>
   );
 }
@@ -647,39 +653,62 @@ export function ChatView({
           const el = event.currentTarget;
           followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
         }}
-        className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+        className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-6 [scrollbar-gutter:stable] sm:px-6"
       >
         {loading ? (
-          <p role="status" className="mt-4 text-sm text-zinc-500">Loading conversation…</p>
+          <div role="status" aria-label="Loading conversation" className="space-y-6 pt-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className={cn("space-y-2", i === 1 && "flex flex-col items-end")}>
+                <div className="h-3 w-28 rounded-xs bg-surface-hover motion-safe:animate-pulse" />
+                <div className={cn("h-3 rounded-xs bg-surface-hover motion-safe:animate-pulse", i === 1 ? "w-2/5" : "w-11/12")} />
+                {i !== 1 && <div className="h-3 w-3/5 rounded-xs bg-surface-hover motion-safe:animate-pulse" />}
+              </div>
+            ))}
+            <span className="sr-only">Loading conversation…</span>
+          </div>
         ) : msgs.length === 0 ? (
-          <div className="pt-[clamp(1rem,12vh,8rem)]">
-            <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
-              <div className="mb-4 flex items-center gap-2 text-xs font-semibold text-violet-700 dark:text-violet-300"><OrchestratorLogo size={26} /> Project chat</div>
-              <h1 className="break-words text-[clamp(1.55rem,3vw,2.35rem)] font-semibold tracking-tight text-zinc-950 dark:text-zinc-100">
-                {workspaceName || "Workspace"}
-              </h1>
-              <p className="mt-2 max-w-lg text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                Ask about this project, plan a change or give your team a task.
-              </p>
-              {activeAgents.length > 0 && (
-                <p className="mt-3 text-xs text-violet-700 dark:text-violet-300">
-                  {activeAgents.map((agent) => agent.name).join(" · ")}
-                </p>
-              )}
+          <div className="flex min-h-full flex-col justify-center py-6">
+            <div className="flex items-center gap-2 text-xs font-semibold text-accent-fg">
+              <OrchestratorLogo size={22} /> New chat
             </div>
-            <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2">
+            <h1 className="mt-3 break-words text-[clamp(1.5rem,2.6vw,2rem)] font-semibold tracking-tight text-fg">
+              {workspaceName || "Workspace"}
+            </h1>
+            <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-fg-muted">
+              Ask about this project, plan a change or give your team a task.
+            </p>
+            {activeAgents.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Connected agents">
+                {activeAgents.map((agent) => (
+                  <Badge key={agent.id} tone="neutral" className="h-6 px-2 text-xs">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    {agent.name}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            <p className="mt-7 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">Suggested first tasks</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {STARTERS.map((starter) => (
                 <button key={starter.title} type="button"
                   onClick={() => onSuggest(starter.prompt)}
-                  className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-600 hover:text-violet-800 focus-visible:outline-violet-500 dark:text-zinc-300 dark:hover:text-violet-200">
-                  <starter.icon className="h-3.5 w-3.5" />
-                  {starter.title}
+                  className="group flex items-start gap-3 rounded-lg border border-line bg-surface-raised p-3 text-left transition-colors hover:border-accent-line hover:bg-accent-soft">
+                  <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface-sunken text-fg-subtle group-hover:border-accent-line group-hover:text-accent-fg">
+                    <starter.icon className="size-3.5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-ui font-semibold text-fg">{starter.title}</span>
+                    <span className="mt-0.5 block text-xs leading-snug text-fg-subtle">{starter.hint}</span>
+                  </span>
                 </button>
               ))}
             </div>
+            <p className="mt-4 flex items-center gap-1.5 text-xs text-fg-subtle">
+              <MessageSquareText className="size-3.5" /> A suggestion fills the message box below so you can edit it before sending.
+            </p>
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-6">
             {msgs.map((m) => (
               <MessageBubble
                 key={m.id}
@@ -739,7 +768,7 @@ const MessageBubble = memo(function MessageBubble({
     const imgAttachments = (m.attachments ?? []).filter((a) => a.is_image && a.context_file_id);
     return (
       <div className="flex justify-end">
-        <div className="max-w-[88%] rounded-xl border border-zinc-200 bg-zinc-900 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900">
+        <div className="max-w-[85%] rounded-xl rounded-br-sm border border-line bg-surface-sunken px-3.5 py-2.5 text-sm leading-relaxed text-fg dark:bg-surface-raised">
           {imgAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
               {imgAttachments.map((att) => (
@@ -748,7 +777,7 @@ const MessageBubble = memo(function MessageBubble({
                   href={apiPath(`/workspace/context/${att.context_file_id}/content`)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block overflow-hidden rounded-lg border border-white/20 dark:border-zinc-300"
+                  className="block overflow-hidden rounded-md border border-line"
                 >
                   <img
                     src={apiPath(`/workspace/context/${att.context_file_id}/content`)}
@@ -760,7 +789,7 @@ const MessageBubble = memo(function MessageBubble({
             </div>
           )}
           <div className="whitespace-pre-wrap">{m.content}</div>
-          <div className="mt-1 text-right font-mono text-[9.5px] opacity-60">{m.ts}</div>
+          <div className="mt-1 text-right text-2xs tabular-nums text-fg-subtle">{m.ts}</div>
         </div>
       </div>
     );
@@ -780,51 +809,56 @@ const MessageBubble = memo(function MessageBubble({
   );
 
   return (
-    <div className="min-w-0 py-2 [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <div className="flex items-center gap-2">
+        <span aria-hidden className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-surface-raised">
+          <OrchestratorLogo size={15} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-ui font-semibold text-fg">
             {m.mode==="plan" ? "Plan · No changes" : m.divisions?.length && m.provider_id ? "Team lead" : "Orchestrator"}
           </span>
-          {m.pending && <span className="inline-flex items-center gap-1.5 text-[11px] tabular-nums text-indigo-600 dark:text-indigo-300">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> Working{elapsedSec > 0 ? ` · ${elapsedSec}s` : ""}
+          {m.pending && <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-accent-fg">
+            <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" /> Working{elapsedSec > 0 ? ` · ${elapsedSec}s` : ""}
           </span>}
-          {m.provider_id && (
-            <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-              {({ "claude-cli": "Claude Code", "codex-cli": "Codex CLI", "gemini-cli": "Antigravity CLI" } as Record<string, string>)[m.provider_id] ?? m.provider_id}
-              {m.model && m.model !== "CLI default" ? " · " + m.model : ""}
-              {m.effort ? " · Effort " + m.effort : ""}
-              {m.account && " · " + m.account}
-              {m.reported_tokens ? " · " + m.reported_tokens.toLocaleString() + " CLI tokens" : ""}
-            </span>
+          {m.auto_decision && (
+            <Badge tone="accent">
+              Auto · {m.auto_decision.strategy === "ask" ? "Direct read" : m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
+            </Badge>
           )}
           {m.resumed && (
-            <span
-              title="Resumed native CLI session with full prior context"
-              className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300"
-            >
+            <Badge tone="success" title="Resumed native CLI session with full prior context">
               Session resumed
-            </span>
+            </Badge>
           )}
-          {m.model === "local-reply" && <span className="text-[10px] text-zinc-500">Local reply</span>}
-          {m.model === "direct-mention" && <span className="text-[10px] text-zinc-500">Direct assignment</span>}
-          {m.auto_decision && (
-            <span className="text-[11px] font-medium text-violet-700 dark:text-violet-300">
-              Auto · {m.auto_decision.strategy === "ask" ? "Direct read" : m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
-            </span>
-          )}
-          {!m.auto_decision && m.model === "local-dispatch" && <span className="text-[10px] text-zinc-500">Workspace routing</span>}
+          {m.model === "local-reply" && <Badge>Local reply</Badge>}
+          {m.model === "direct-mention" && <Badge>Direct assignment</Badge>}
+          {!m.auto_decision && m.model === "local-dispatch" && <Badge>Workspace routing</Badge>}
           {m.plan_quality === "degraded" && (
-            <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
-              <AlertTriangle className="h-2.5 w-2.5" />
+            <Badge tone="warning" title={m.plan_quality_reason || "local router"}>
+              <AlertTriangle />
               Fallback ({m.plan_quality_reason || "local router"})
-            </span>
+            </Badge>
           )}
         </div>
-        <span className="font-mono text-[10px] tabular-nums text-zinc-400">{m.ts}</span>
+        {m.ts && <time className="shrink-0 text-2xs tabular-nums text-fg-subtle">{m.ts}</time>}
       </div>
+      {m.provider_id && (() => {
+        const meta = [
+          ({ "claude-cli": "Claude Code", "codex-cli": "Codex CLI", "gemini-cli": "Antigravity CLI" } as Record<string, string>)[m.provider_id] ?? m.provider_id,
+          m.model && m.model !== "CLI default" ? m.model : "",
+          m.effort ? "Effort " + m.effort : "",
+          m.account || "",
+          m.reported_tokens ? m.reported_tokens.toLocaleString() + " CLI tokens" : "",
+        ].filter(Boolean).join(" · ");
+        return (
+          <div className="mt-1 flex min-w-0 pl-8">
+            <Truncate className="text-xs text-fg-subtle" title={meta}>{meta}</Truncate>
+          </div>
+        );
+      })()}
 
-      <div role={m.pending ? "status" : undefined} className="mt-2 text-[14px] leading-6 text-zinc-800 dark:text-zinc-200">
+      <div role={m.pending ? "status" : undefined} className={cn("mt-2 pl-8 text-sm leading-6 text-fg", m.pending && "text-fg-muted")}>
         {m.pending ? (
           <span className="whitespace-pre-wrap">{m.content}</span>
         ) : (
@@ -832,13 +866,13 @@ const MessageBubble = memo(function MessageBubble({
         )}
       </div>
       {promotedText && primaryDivision && (
-        <div className="mt-3 border-l-2 border-violet-500/40 pl-3.5 text-[14px] leading-6 text-zinc-800 dark:text-zinc-200">
-          <div className="mb-1 flex items-center gap-2 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+        <div className="ml-8 mt-3 border-l-2 border-accent-line pl-3.5 text-sm leading-6 text-fg">
+          <div className="mb-1 flex min-w-0 items-center gap-2 text-xs font-medium text-fg-subtle">
             <span>{WORKER_NAMES[primaryDivision.active_agent ?? primaryDivision.short.toLowerCase()] ?? primaryDivision.agent}</span>
             {primaryDivision.model && primaryDivision.model !== "CLI default" && <span>· {primaryDivision.model}</span>}
             {primaryDivision.status === "running" && (
-              <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-300">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> Streaming
+              <span className="inline-flex items-center gap-1 text-accent-fg">
+                <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" /> Streaming
               </span>
             )}
           </div>
@@ -857,25 +891,25 @@ const MessageBubble = memo(function MessageBubble({
         ) : null,
       )}
       {m.auto_decision && (
-        <details className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
-          <summary className="cursor-pointer">Why this route?</summary>
+        <details className="ml-8 mt-2 text-xs text-fg-muted">
+          <summary className="w-fit rounded-xs font-medium text-fg-subtle hover:text-fg">Why this route?</summary>
           <p className="mt-1 leading-5">{m.auto_decision.reason}</p>
           <p className="mt-1">{m.auto_decision.method === "local" ? "Local decision · no planner call" : "Model-assisted decision"}</p>
         </details>
       )}
       {m.repo_url && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(m.repo_url) && (
         <a href={m.repo_url} target="_blank" rel="noopener noreferrer"
-          className="mt-2 inline-flex text-[13px] font-medium text-blue-700 underline underline-offset-4 dark:text-blue-300">
+          className="ml-8 mt-2 inline-flex text-ui font-medium text-accent-fg underline underline-offset-4">
           {m.repo_url.slice("https://".length)}
         </a>
       )}
       {m.auth_source === "chatgpt" && (
-        <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+        <p className="ml-8 mt-2 text-xs text-fg-subtle">
           ChatGPT sign-in verified{cliUsageText(m.cli_usage) ? " · " + cliUsageText(m.cli_usage) : ""}
         </p>
       )}
 
-      <div className="mt-3 space-y-2.5">
+      <div className="ml-8 mt-3 space-y-2.5 empty:hidden">
         {m.thinking && m.thinking.length > 0 && m.plan_quality === "degraded" && <ThinkingPanel items={m.thinking} />}
         {(m.divisions?.some(d => d.execution_id) || !!m.rejected_planners?.length) && <RunLedger message={m}/>}
         {m.divisions && m.divisions.length > 0 && (
@@ -894,7 +928,7 @@ const MessageBubble = memo(function MessageBubble({
 
         {m.artifacts && m.artifacts.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-[10px] text-zinc-500">Artifacts:</span>
+            <span className="text-xs font-medium text-fg-subtle">Artifacts</span>
             {m.artifacts.map((a) => (
               <ArtifactChip key={a.name} name={a.name} />
             ))}
@@ -906,9 +940,9 @@ const MessageBubble = memo(function MessageBubble({
             <button
               type="button"
               onClick={() => onOpenProcesses(m.divisions)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className={buttonClass("secondary", "sm")}
             >
-              <Columns2 className="h-3 w-3" />
+              <Columns2 className="size-3.5" />
               Focus Panels
             </button>
             {onReviewOutputs && !m.divisions.some(d => d.task_id === "leader-review") && m.divisions.some((d) => d.execution_id && (d.status === "done" || d.status === "failed")) && (
@@ -916,9 +950,9 @@ const MessageBubble = memo(function MessageBubble({
                 type="button"
                 onClick={onReviewOutputs}
                 disabled={reviewing}
-                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-900 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                className={buttonClass("inverse", "sm")}
               >
-                <ListChecks className="h-3 w-3" />
+                <ListChecks className="size-3.5" />
                 {reviewing ? "Reviewing…" : "Review & Synthesize"}
               </button>
             )}

@@ -93,16 +93,16 @@ export function PreviewPanel() {
           }}
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 focus-within:border-violet-500 focus-within:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:focus-within:bg-zinc-950"
         >
-          <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <Globe className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
           <input
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="http://localhost:3000"
-            className="min-w-0 flex-1 bg-transparent font-mono text-[11.5px] text-zinc-800 outline-none dark:text-zinc-200"
+            className="min-w-0 flex-1 bg-transparent font-mono text-xs text-zinc-800 outline-none dark:text-zinc-200"
           />
           <button
             type="submit"
-            className="rounded bg-zinc-900 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900"
+            className="rounded bg-zinc-900 px-2 py-0.5 text-2xs font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900"
           >
             Go
           </button>
@@ -124,7 +124,7 @@ export function PreviewPanel() {
               className={`rounded p-1 transition ${
                 viewport === id
                   ? "bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100"
-                  : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  : "text-fg-subtle hover:text-zinc-700 dark:hover:text-zinc-200"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -139,7 +139,7 @@ export function PreviewPanel() {
             void scanPorts(false);
             if (activeUrl) setReloadNonce((n) => n + 1);
           }}
-          className="rounded border border-zinc-200 bg-white p-1.5 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:text-zinc-100"
+          className="rounded border border-zinc-200 bg-white p-1.5 text-fg-subtle hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:text-zinc-100"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
         </button>
@@ -150,7 +150,7 @@ export function PreviewPanel() {
             target="_blank"
             rel="noopener noreferrer"
             title="Open in external browser"
-            className="rounded border border-zinc-200 bg-white p-1.5 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:text-zinc-100"
+            className="rounded border border-zinc-200 bg-white p-1.5 text-fg-subtle hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:text-zinc-100"
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
@@ -159,14 +159,14 @@ export function PreviewPanel() {
 
       {/* Detected running local servers */}
       {ports.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-200 bg-zinc-50/60 px-3 py-1.5 text-[11px] dark:border-zinc-800 dark:bg-[#111318]">
-          <span className="text-zinc-500">Detected:</span>
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-200 bg-zinc-50/60 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-[#111318]">
+          <span className="text-fg-subtle">Detected:</span>
           {ports.map((p) => (
             <button
               key={p.port}
               type="button"
               onClick={() => navigate(p.url)}
-              className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition ${
+              className={`rounded-md border px-2 py-0.5 font-mono text-2xs transition ${
                 activeUrl === p.url
                   ? "border-violet-500/40 bg-violet-500/12 font-medium text-violet-700 dark:text-violet-300"
                   : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
@@ -179,7 +179,7 @@ export function PreviewPanel() {
       )}
 
       {error && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11.5px] text-amber-800 dark:text-amber-300">
+        <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
           {error}
         </div>
       )}
@@ -196,9 +196,9 @@ export function PreviewPanel() {
             className="h-full border-0 bg-white shadow-sm transition-all"
           />
         ) : (
-          <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-zinc-500">
-            <Globe className="mb-2 h-5 w-5 text-zinc-400" />
-            <p className="font-medium text-zinc-800 dark:text-zinc-200">No local dev server detected</p>
+          <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
+            <Globe className="mb-2 h-5 w-5 text-fg-subtle" />
+            <p className="font-medium text-fg">No local dev server detected</p>
             <p className="mt-1 max-w-xs">
               Start your app in the Terminals tab (e.g. <code className="rounded bg-zinc-200/70 px-1 dark:bg-zinc-800">npm run dev</code>) or enter a <code className="rounded bg-zinc-200/70 px-1 dark:bg-zinc-800">localhost</code> URL above.
             </p>

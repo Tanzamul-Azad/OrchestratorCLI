@@ -58,12 +58,12 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
   );
 
   if (loading) {
-    return <p className="text-[11px] text-zinc-500">Loading artifacts…</p>;
+    return <p className="text-xs text-fg-subtle">Loading artifacts…</p>;
   }
 
   if (!artifacts.length) {
     return (
-      <p className="text-[11px] text-zinc-500">
+      <p className="text-xs text-fg-subtle">
         No session artifacts yet. They appear when agents write outputs to the workspace.
       </p>
     );
@@ -96,12 +96,12 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
     <div className="space-y-4">
       {artifactDir && (
         <div className="flex items-center justify-between border-b border-zinc-200/50 pb-2 dark:border-white/[0.05]">
-          <span className="font-mono text-[10px] text-zinc-500 truncate max-w-[70%]">
+          <span className="font-mono text-2xs text-fg-subtle truncate max-w-[70%]">
             Dir: {artifactDir}
           </span>
           <button
             onClick={handleOpenFolder}
-            className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-[10px] text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.04]"
+            className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-2xs text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.04]"
           >
             <Folder className="h-3 w-3" />
             Copy Path
@@ -111,24 +111,24 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
 
       {Object.entries(grouped).map(([agent, files]) => (
         <div key={agent} className="space-y-1.5 rounded-xl border border-zinc-200/60 bg-zinc-50/50 p-3 dark:border-white/[0.05] dark:bg-white/[0.01]">
-          <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-wider text-zinc-500">
-            <User className="h-3 w-3 text-indigo-500" />
+          <div className="font-medium flex items-center gap-1.5 text-2xs text-fg-subtle">
+            <User className="h-3 w-3 text-violet-500" />
             <span>Agent: {agent}</span>
           </div>
           <ul className="space-y-1">
             {files.map((a) => (
               <li
                 key={a.relative_path}
-                className="flex items-center justify-between rounded-md bg-white px-2 py-1 text-[11px] border border-zinc-100 dark:bg-zinc-900/50 dark:border-white/[0.03]"
+                className="flex items-center justify-between rounded-md bg-white px-2 py-1 text-xs border border-zinc-100 dark:bg-zinc-900/50 dark:border-white/[0.03]"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <FileText className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <FileText className="h-3 w-3 shrink-0 text-fg-subtle" />
                   <span className="truncate font-mono">{a.name}</span>
                 </span>
                 <a
                   href={apiPath(`/workspace/artifacts/session/${activeSessionId}/${a.relative_path}`)}
                   download={a.name}
-                  className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  className="flex shrink-0 items-center gap-0.5 text-2xs text-fg-subtle hover:text-zinc-800 dark:hover:text-zinc-200"
                   title="Download artifact"
                 >
                   <Download className="h-3 w-3" />
@@ -141,7 +141,7 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
 
       {unowned.length > 0 && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-wider text-zinc-500">
+          <div className="font-medium flex items-center gap-1.5 text-2xs text-fg-subtle">
             <FileText className="h-3 w-3" />
             <span>Shared / Unassigned</span>
           </div>
@@ -149,16 +149,16 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
             {unowned.map((a) => (
               <li
                 key={a.relative_path}
-                className="flex items-center justify-between rounded-md border border-zinc-200/60 px-2 py-1 text-[11px] dark:border-white/[0.06]"
+                className="flex items-center justify-between rounded-md border border-zinc-200/60 px-2 py-1 text-xs dark:border-white/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <FileText className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <FileText className="h-3 w-3 shrink-0 text-fg-subtle" />
                   <span className="truncate font-mono">{a.name}</span>
                 </span>
                 <a
                   href={apiPath(`/workspace/artifacts/session/${activeSessionId}/${a.relative_path}`)}
                   download={a.name}
-                  className="flex shrink-0 items-center gap-0.5 text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  className="flex shrink-0 items-center gap-0.5 text-2xs text-fg-subtle hover:text-zinc-800 dark:hover:text-zinc-200"
                   title="Download artifact"
                 >
                   <Download className="h-3 w-3" />

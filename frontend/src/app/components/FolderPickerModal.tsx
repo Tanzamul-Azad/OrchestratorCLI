@@ -71,7 +71,7 @@ export function FolderPickerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onClick={onClose}
     >
       <div
@@ -83,10 +83,10 @@ export function FolderPickerModal({
       >
         <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
           <div>
-            <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
+            <h3 className="text-ui font-semibold text-fg">
               Choose project folder
             </h3>
-            <p className="mt-0.5 truncate font-mono text-[10.5px] text-zinc-500">
+            <p className="mt-0.5 truncate font-mono text-2xs text-fg-subtle">
               {data?.current || "Loading…"}
             </p>
           </div>
@@ -94,7 +94,7 @@ export function FolderPickerModal({
             type="button"
             onClick={onClose}
             aria-label="Close folder picker"
-            className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="rounded-md p-1 text-fg-subtle hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -106,7 +106,7 @@ export function FolderPickerModal({
             <button
               type="button"
               onClick={() => void loadDir(data.parent!)}
-              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
             >
               <ArrowUp className="h-3 w-3" />
               Up
@@ -117,7 +117,7 @@ export function FolderPickerModal({
               key={q.path}
               type="button"
               onClick={() => void loadDir(q.path)}
-              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
             >
               {q.label}
             </button>
@@ -128,7 +128,7 @@ export function FolderPickerModal({
                 key={root}
                 type="button"
                 onClick={() => void loadDir(root)}
-                className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-[10.5px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-2xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
               >
                 <HardDrive className="h-2.5 w-2.5" />
                 {root.replace(/\\$/, "")}
@@ -142,23 +142,23 @@ export function FolderPickerModal({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter folders in current directory…"
-            className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[12px] text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
           />
         </div>
 
         {/* Subdirectory list */}
         <div className="min-h-[240px] flex-1 overflow-y-auto px-2 py-2">
           {loading ? (
-            <div className="flex items-center justify-center gap-2 py-12 font-mono text-[11.5px] text-zinc-500">
+            <div className="flex items-center justify-center gap-2 py-12 font-mono text-xs text-fg-subtle">
               <Loader2 className="h-4 w-4 animate-spin" />
               Reading folders…
             </div>
           ) : error ? (
-            <div className="px-3 py-6 text-center text-[12px] text-rose-600 dark:text-rose-300">
+            <div className="px-3 py-6 text-center text-xs text-rose-600 dark:text-rose-300">
               {error}
             </div>
           ) : visibleDirs.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[12px] text-zinc-500">
+            <div className="px-3 py-8 text-center text-xs text-fg-subtle">
               No subfolders here — click &ldquo;Use this folder&rdquo; to select it.
             </div>
           ) : (
@@ -171,16 +171,16 @@ export function FolderPickerModal({
                   <button
                     type="button"
                     onClick={() => void loadDir(dir.path)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12.5px] text-zinc-800 dark:text-zinc-200"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-ui text-fg"
                   >
                     {dir.is_git ? (
                       <FolderGit2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                     ) : (
-                      <Folder className="h-4 w-4 shrink-0 text-zinc-400" />
+                      <Folder className="h-4 w-4 shrink-0 text-fg-subtle" />
                     )}
                     <span className="truncate">{dir.name}</span>
                     {dir.is_git && (
-                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300">
+                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:text-emerald-300">
                         git
                       </span>
                     )}
@@ -191,7 +191,7 @@ export function FolderPickerModal({
                       onSelect(dir.path);
                       onClose();
                     }}
-                    className="ml-2 shrink-0 rounded border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 opacity-0 transition hover:bg-zinc-900 hover:text-white group-hover:opacity-100 focus:opacity-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-100 dark:hover:text-zinc-900"
+                    className="ml-2 shrink-0 rounded border border-zinc-200 bg-white px-2 py-0.5 text-xs font-medium text-zinc-700 opacity-0 transition hover:bg-zinc-900 hover:text-white group-hover:opacity-100 focus:opacity-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-100 dark:hover:text-zinc-900"
                   >
                     Select
                   </button>
@@ -203,9 +203,9 @@ export function FolderPickerModal({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-zinc-200 bg-zinc-50/70 px-4 py-3 dark:border-zinc-800 dark:bg-[#0E1016]">
-          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-zinc-500">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg-subtle">
             {data?.is_git && (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:text-emerald-300">
                 <Check className="h-3 w-3" />
                 Git repo
               </span>
@@ -216,7 +216,7 @@ export function FolderPickerModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-zinc-200 px-3 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className="rounded-md border border-zinc-200 px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               Cancel
             </button>
@@ -229,7 +229,7 @@ export function FolderPickerModal({
                   onClose();
                 }
               }}
-              className="rounded-md bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+              className="rounded-md bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
             >
               Use this folder
             </button>

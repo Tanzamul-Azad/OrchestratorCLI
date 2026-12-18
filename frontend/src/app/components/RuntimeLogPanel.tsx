@@ -63,7 +63,7 @@ export function RuntimeLogPanel({ runtimeId }: { runtimeId?: number }) {
         <select
           value={selected ?? ""}
           onChange={(e) => setSelected(Number(e.target.value))}
-          className="w-full rounded-md border border-zinc-200/70 bg-white px-2 py-1 font-mono text-[10px] dark:border-white/[0.08] dark:bg-zinc-950"
+          className="w-full rounded-md border border-zinc-200/70 bg-white px-2 py-1 font-mono text-2xs dark:border-white/[0.08] dark:bg-zinc-950"
         >
           {runtimes.map((r) => (
             <option key={r.id} value={r.id}>
@@ -72,7 +72,7 @@ export function RuntimeLogPanel({ runtimeId }: { runtimeId?: number }) {
           ))}
         </select>
       )}
-      <pre className="max-h-48 overflow-auto rounded-md border border-zinc-200/60 bg-zinc-950 p-2 font-mono text-[10px] text-zinc-300 dark:border-white/[0.06]">
+      <pre className="max-h-48 overflow-auto rounded-md border border-zinc-200/60 bg-zinc-950 p-2 font-mono text-2xs text-zinc-300 dark:border-white/[0.06]">
         {logs.length ? logs.join("\n") : "No runtime logs yet."}
       </pre>
     </div>

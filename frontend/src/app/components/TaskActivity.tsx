@@ -3,6 +3,8 @@ import { ArrowRight, LoaderCircle, PauseCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
 import { usePolling } from "../lib/usePolling";
+import { buttonClass } from "./ui/button";
+import { Spinner } from "./ui/surface";
 
 type Ticket = {
   id: string; slug: string; source: string; project: string; title: string; task: string;
@@ -81,19 +83,19 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
   }
   const running = data.jobs.filter(j=>j.status==="running").length;
   if (!monitor && !data.approvals.length && !data.jobs.length) return null;
-  return <div className="max-h-[38vh] shrink-0 overflow-y-auto border-b border-zinc-200 text-xs dark:border-white/10">
-    {data.jobs.map(j=>j.hold && <section key={j.id} aria-label="Budget approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
+  return <div className="max-h-[38vh] shrink-0 overflow-y-auto border-b border-line text-xs">
+    {data.jobs.map(j=>j.hold && <section key={j.id} aria-label="Budget approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 text-amber-950 dark:bg-amber-400/10 dark:text-amber-50">
       <h3 className="font-semibold">{j.reason}</h3>
       <p className="my-1">{j.project} / {j.title} · {j.task}</p>
       {j.hold.next!=null && <p>Reported or reserved {j.hold.used?.toLocaleString()} · Next estimate {j.hold.next.toLocaleString()} · Token budget {j.hold.cap.toLocaleString()}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button disabled={!!saving||offline} className="rounded-md bg-violet-700 px-3 py-2 text-white" onClick={()=>void decideBudget(j,true)}>
+        <button disabled={!!saving||offline} className={buttonClass("primary", "sm")} onClick={()=>void decideBudget(j,true)}>
           {j.hold.proposed>j.hold.cap?"Raise to "+j.hold.proposed.toLocaleString()+" for this run":"Resume this run"}
         </button>
-        <button disabled={!!saving||offline} className="rounded-md border border-zinc-400 px-3 py-2" onClick={()=>void decideBudget(j,false)}>Stop pending work</button>
+        <button disabled={!!saving||offline} className={buttonClass("secondary", "sm")} onClick={()=>void decideBudget(j,false)}>Stop pending work</button>
       </div>
     </section>)}
-    {data.jobs.map(j=>j.handoff && <section key={"handoff-"+j.id} aria-label="Quota handoff" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
+    {data.jobs.map(j=>j.handoff && <section key={"handoff-"+j.id} aria-label="Quota handoff" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10 text-amber-950 dark:text-amber-50">
       <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {names[j.handoff.from]} reached its limit</h3>
       <p className="mt-1 break-words">{j.project} / {j.title} · {j.task}</p>
       <p className="mt-1 leading-5 text-zinc-600 dark:text-zinc-300">
@@ -112,30 +114,30 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
         {saving==="handoff-"+j.id && <LoaderCircle className="animate-spin self-center" size={14}/>}
       </div>
     </section>)}
-    {data.approvals.map(t=><section key={t.id} aria-label="Account approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10">
+    {data.approvals.map(t=><section key={t.id} aria-label="Account approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 text-amber-950 dark:bg-amber-400/10 dark:text-amber-50">
       <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {names[t.slug]} reached its limit · {t.source}</h3>
       <p className="mt-1 break-words">{t.project} / {t.title} · {t.task}</p>
-      <p className="mt-1 leading-5 text-zinc-600 dark:text-zinc-300">Share this task’s context and use another login’s quota once. Your default stays selected.
+      <p className="mt-1 leading-5 opacity-85">Share this task’s context and use another login’s quota once. Your default stays selected.
         {t.kind==="chat" && " Chat approvals expire after 90 seconds."}</p>
       <div className="mt-2 flex flex-wrap gap-2">{t.options.map(o=><button type="button" key={o.profile} disabled={!!saving || offline}
-        className="flex items-center gap-1 rounded-md bg-violet-700 px-3 py-2 font-medium text-white hover:bg-violet-600 disabled:opacity-60"
-        onClick={()=>void decide(t,o.profile)}>Resume with {o.label} · {o.account} <ArrowRight size={14}/></button>)}
-        <button className="rounded-md border border-zinc-400/60 px-3 py-2" disabled={!!saving || offline} onClick={()=>void decide(t,null)}>Stop task</button>
-        {saving===t.id && <LoaderCircle className="animate-spin self-center" size={14}/>}
+        className={buttonClass("primary", "sm", "max-w-full")}
+        onClick={()=>void decide(t,o.profile)}><span className="truncate">Resume with {o.label} · {o.account}</span> <ArrowRight size={14}/></button>)}
+        <button className={buttonClass("secondary", "sm")} disabled={!!saving || offline} onClick={()=>void decide(t,null)}>Stop task</button>
+        {saving===t.id && <Spinner className="self-center"/>}
       </div>
     </section>)}
-    {(monitor || data.jobs.length>0) && <div className="bg-white px-5 py-2 dark:bg-[#101217]">
+    {(monitor || data.jobs.length>0) && <div className="bg-surface-panel px-5 py-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{offline ? "Reconnecting to task monitor…" : data.jobs.length ? running+" running · "+(data.jobs.length-running)+" queued or waiting" : "No background tasks"}</span>
-        {!monitor && <button onClick={openMonitor} className="font-medium text-violet-700 dark:text-violet-300">Open monitor →</button>}
+        <span role="status" className="font-medium text-fg-muted">{offline ? "Reconnecting to task monitor…" : data.jobs.length ? running+" running · "+(data.jobs.length-running)+" queued or waiting" : "No background tasks"}</span>
+        {!monitor && <button type="button" onClick={openMonitor} className={buttonClass("link", "xs", "text-xs")}>Open monitor →</button>}
       </div>
-      {monitor && data.jobs.map((j,i)=><div key={i} className="mt-2 flex flex-wrap items-center gap-x-3 border-t border-zinc-500/15 pt-2">
-        <span className="font-medium text-violet-700 dark:text-violet-300">{names[j.agent]}</span>
+      {monitor && data.jobs.map((j,i)=><div key={i} className="mt-2 flex flex-wrap items-center gap-x-3 border-t border-line pt-2">
+        <span className="font-semibold text-accent-fg">{names[j.agent]}</span>
         <span className="min-w-0 grow truncate">{j.project} / {j.title} · {j.task || "Assignment"}</span>
         <span>{j.reason || j.status}</span>
         {j.execution_id && <button type="button" disabled={!!saving || offline}
           onClick={()=>void stopJob(j)}
-          className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300">
+          className={buttonClass("danger", "xs")}>
           Stop
         </button>}
       </div>)}
@@ -156,7 +158,7 @@ export function AccountMonitor() {
   },15000);
   return <section aria-label="Quota monitor">
     <h2 className="text-base font-semibold">Account usage</h2>
-    <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Completed calls on this device · CLI tokens can include cached input. Remaining quota comes from the selected login when available.</p>
+    <p className="mt-1 text-xs text-fg-subtle dark:text-zinc-400">Completed calls on this device · CLI tokens can include cached input. Remaining quota comes from the selected login when available.</p>
     {failed ? <p role="status">Usage unavailable. Reconnecting…</p> : !data ? <p role="status">Checking accounts…</p> :
       <div className="mt-3 divide-y divide-zinc-500/15 text-xs">
         {data.profiles.map(p=>{
@@ -166,8 +168,8 @@ export function AccountMonitor() {
           const pct=p.remaining == null ? null : Math.round(p.remaining*100);
           return <div key={p.slug+p.profile} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-2.5">
             <div className="min-w-44 flex-1"><span className="font-medium">{names[p.slug]} · {p.label}</span>
-              {!!p.active && <span className="ml-2 text-violet-600 dark:text-violet-300">Selected</span>}
-              {p.account && <div className="mt-0.5 text-zinc-500 dark:text-zinc-400">{p.account}</div>}</div>
+              {!!p.active && <span className="ml-2 text-accent-fg">Selected</span>}
+              {p.account && <div className="mt-0.5 truncate text-fg-subtle" title={p.account}>{p.account}</div>}</div>
             <span className="tabular-nums">{calls} {calls===1?"call":"calls"}{tokens ? " · "+tokens.toLocaleString()+" tokens" : ""}</span>
             <div className="w-32 text-right tabular-nums">
               {pct==null ? (p.active?"No estimate":"Inactive") : <>{pct}% remaining<div className="mt-1 h-1 overflow-hidden rounded-full bg-zinc-500/20">

@@ -64,7 +64,7 @@ export const ProcessesView = forwardRef<
       <div className="mx-auto max-w-[1440px] space-y-3 p-3 sm:p-5">
         <header className="px-1 pb-2">
           <h2 className="text-base font-semibold">Project activity</h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">Check task routing, account usage and terminal output while you stay in chat.</p>
+          <p className="text-xs text-fg-subtle dark:text-zinc-400">Check task routing, account usage and terminal output while you stay in chat.</p>
         </header>
 
         <Section
@@ -85,7 +85,7 @@ export const ProcessesView = forwardRef<
           onToggle={() => setTermsOpen((o) => !o)}
           right={
             <div className="flex items-center gap-1">
-              <Filter className="h-3 w-3 text-zinc-400" />
+              <Filter className="h-3 w-3 text-fg-subtle" />
               {(
                 [
                   ["all", "All"],
@@ -101,10 +101,10 @@ export const ProcessesView = forwardRef<
                     e.stopPropagation();
                     setTab(k);
                   }}
-                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] transition ${
+                  className={`rounded-md px-2 py-0.5 font-mono text-2xs transition ${
                     tab === k
                       ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                      : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/5"
+                      : "text-fg-subtle hover:bg-surface-hover"
                   }`}
                 >
                   {l}
@@ -143,7 +143,7 @@ export const ProcessesView = forwardRef<
               );
             })}
             {filtered.length === 0 && (
-              <div className="col-span-full rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/50 px-6 py-10 text-center text-[12px] text-zinc-500 dark:border-white/10 dark:bg-white/[0.02]">
+              <div className="col-span-full rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/50 px-6 py-10 text-center text-xs text-fg-subtle dark:border-white/10 dark:bg-white/[0.02]">
                 {clis.length === 0
                   ? "No agents enabled yet. Pick CLIs in onboarding or Settings."
                   : "No agents match this filter."}
@@ -223,7 +223,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-zinc-200/70 bg-white/40 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950/30">
+    <section className="overflow-hidden rounded-xl border border-line bg-surface-panel">
       <div
         role="button"
         tabIndex={0}
@@ -237,13 +237,13 @@ function Section({
         className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left sm:px-5"
       >
         <div className="min-w-0">
-          <div className="text-[13px] tracking-tight text-zinc-900 dark:text-white">{title}</div>
-          <div className="truncate font-mono text-[10px] text-zinc-500">{sub}</div>
+          <div className="text-ui tracking-tight text-fg">{title}</div>
+          <div className="truncate font-mono text-2xs text-fg-subtle">{sub}</div>
         </div>
         <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
           {right}
           <ChevronDown
-            className={`h-3.5 w-3.5 text-zinc-400 transition ${open ? "rotate-180" : ""}`}
+            className={`h-3.5 w-3.5 text-fg-subtle transition ${open ? "rotate-180" : ""}`}
           />
         </div>
       </div>

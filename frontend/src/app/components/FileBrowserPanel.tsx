@@ -209,7 +209,7 @@ export function FileBrowserPanel({
               disabled={saving}
               onClick={() => (entry.is_dir ? toggleDir(entry.path) : void openFile(entry.path))}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
-              className={`flex w-full items-center gap-1.5 py-1 pr-2 text-left text-[11.5px] transition ${
+              className={`flex w-full items-center gap-1.5 py-1 pr-2 text-left text-xs transition ${
                 isSelected
                   ? "bg-violet-500/12 font-medium text-violet-800 dark:text-violet-200"
                   : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-900"
@@ -217,13 +217,13 @@ export function FileBrowserPanel({
             >
               {entry.is_dir ? (
                 <>
-                  {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-zinc-400" /> : <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" />}
-                  {isOpen ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-500/80" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
+                  {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-fg-subtle" /> : <ChevronRight className="h-3 w-3 shrink-0 text-fg-subtle" />}
+                  {isOpen ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-500/80" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />}
                 </>
               ) : (
                 <>
                   <span className="w-3 shrink-0" />
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
                 </>
               )}
               <span className="truncate">{entry.name}</span>
@@ -238,27 +238,27 @@ export function FileBrowserPanel({
   return (
     <div className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0E1014] lg:flex-row">
       {/* File explorer sidebar */}
-      <div className="flex max-h-48 shrink-0 flex-col border-b border-zinc-200 dark:border-zinc-800 lg:max-h-none lg:w-56 lg:border-b-0 lg:border-r">
+      <div className="flex max-h-48 shrink-0 flex-col border-b border-line lg:max-h-none lg:w-56 lg:border-b-0 lg:border-r">
         <div className="flex items-center gap-1.5 border-b border-zinc-200 px-2 py-1.5 dark:border-zinc-800">
-          <Search className="h-3 w-3 shrink-0 text-zinc-400" />
+          <Search className="h-3 w-3 shrink-0 text-fg-subtle" />
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter files…"
-            className="min-w-0 flex-1 bg-transparent text-[11.5px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
+            className="min-w-0 flex-1 bg-transparent text-xs text-zinc-800 outline-none placeholder:text-fg-subtle dark:text-zinc-200"
           />
           <button
             type="button"
             onClick={() => void loadFolder("")}
             title="Refresh explorer"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="rounded p-1 text-fg-subtle hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
           >
             <RefreshCw className={`h-3 w-3 ${treeLoading ? "animate-spin" : ""}`} />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto py-1">
           {(treeMap[""] ?? []).length === 0 && !treeLoading ? (
-            <p className="px-3 py-4 text-[11px] text-zinc-500">No files found.</p>
+            <p className="px-3 py-4 text-xs text-fg-subtle">No files found.</p>
           ) : (
             renderEntries("", 0)
           )}
@@ -269,9 +269,9 @@ export function FileBrowserPanel({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {activePath ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-[11px] dark:border-zinc-800 dark:bg-[#111318]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-[#111318]">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-mono text-zinc-800 dark:text-zinc-200">{activePath}</span>
+                <span className="truncate font-mono text-fg">{activePath}</span>
                 {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" title="Unsaved changes" />}
               </div>
               <div className="flex items-center gap-1.5">
@@ -279,7 +279,7 @@ export function FileBrowserPanel({
                   <button
                     type="button"
                     onClick={() => onAskAboutFile(activePath)}
-                    className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                    className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-2xs text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
                   >
                     <MessageSquarePlus className="h-3 w-3" /> Ask AI
                   </button>
@@ -289,7 +289,7 @@ export function FileBrowserPanel({
                     type="button"
                     disabled={loadingFile || saving}
                     onClick={() => void openFile(activePath, true)}
-                    className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+                    className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-2xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
                   >
                     <RotateCcw className="h-3 w-3" /> Reload
                   </button>
@@ -298,7 +298,7 @@ export function FileBrowserPanel({
                   type="button"
                   disabled={!dirty || saving || loadingFile || conflict}
                   onClick={() => void saveFile()}
-                  className="inline-flex items-center gap-1 rounded bg-violet-700 px-2.5 py-0.5 text-[10.5px] font-medium text-white hover:bg-violet-600 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded bg-violet-700 px-2.5 py-0.5 text-2xs font-medium text-white hover:bg-violet-600 disabled:opacity-40"
                 >
                   <Save className="h-3 w-3" /> {saving ? "Saving…" : "Save"}
                 </button>
@@ -311,17 +311,17 @@ export function FileBrowserPanel({
               </div>
             )}
             {loadingFile ? (
-              <div className="p-4 text-xs text-zinc-500">Loading file…</div>
+              <div className="p-4 text-xs text-fg-subtle">Loading file…</div>
             ) : fileMeta?.binary ? (
-              <div className="p-4 text-xs text-zinc-500">Binary file ({fileMeta.size_bytes.toLocaleString()} bytes) — text editing unavailable.</div>
+              <div className="p-4 text-xs text-fg-subtle">Binary file ({fileMeta.size_bytes.toLocaleString()} bytes) — text editing unavailable.</div>
             ) : fileMeta?.too_large ? (
-              <div className="p-4 text-xs text-zinc-500">File is larger than 512 KB ({fileMeta.size_bytes.toLocaleString()} bytes).</div>
+              <div className="p-4 text-xs text-fg-subtle">File is larger than 512 KB ({fileMeta.size_bytes.toLocaleString()} bytes).</div>
             ) : (
-              <div className="flex min-h-0 flex-1 overflow-hidden font-mono text-[12px] leading-5">
+              <div className="flex min-h-0 flex-1 overflow-hidden font-mono text-xs leading-5">
                 <div
                   ref={gutterRef}
                   aria-hidden
-                  className="select-none overflow-hidden border-r border-zinc-200 bg-zinc-50 px-2.5 py-3 text-right text-[11px] tabular-nums text-zinc-400 dark:border-zinc-800 dark:bg-[#0B0D11] dark:text-zinc-600"
+                  className="select-none overflow-hidden border-r border-zinc-200 bg-zinc-50 px-2.5 py-3 text-right text-xs tabular-nums text-fg-subtle dark:border-zinc-800 dark:bg-[#0B0D11] dark:text-zinc-600"
                 >
                   {Array.from({ length: lineCount }, (_, idx) => (
                     <div key={idx}>{idx + 1}</div>
@@ -358,9 +358,9 @@ export function FileBrowserPanel({
             )}
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-zinc-500">
-            <FileCode2 className="mb-2 h-5 w-5 text-zinc-400" />
-            <p className="font-medium text-zinc-800 dark:text-zinc-200">Select a file to view or edit</p>
+          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
+            <FileCode2 className="mb-2 h-5 w-5 text-fg-subtle" />
+            <p className="font-medium text-fg">Select a file to view or edit</p>
             <p className="mt-1 max-w-xs">Click any file in the explorer, in Git Changes, or in an agent answer to open it inline (`Ctrl+S` to save).</p>
           </div>
         )}

@@ -279,7 +279,6 @@
 
   dialog::backdrop {
     background: rgb(9 9 11 / 0.55);
-    backdrop-filter: blur(2px);
   }
 }
 

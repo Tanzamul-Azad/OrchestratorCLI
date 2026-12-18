@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
+import { buttonClass } from "./ui/button";
+import { fieldClass } from "./ui/field";
 import { gitStatusPoller } from "../lib/appPollers";
 
 type ChangedFile = {
@@ -197,9 +199,9 @@ export function GitChangesPanel({
 
   if (!isRepo) {
     return (
-      <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-zinc-500">
-        <GitBranch className="mb-2 h-5 w-5 text-zinc-400" />
-        <p className="font-medium text-zinc-700 dark:text-zinc-300">Not a Git repository</p>
+      <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
+        <GitBranch className="mb-2 h-5 w-5 text-fg-subtle" />
+        <p className="font-medium text-fg-muted">Not a Git repository</p>
         <p className="mt-1 max-w-xs">Initialize git in this folder to review diffs, revert agent edits, and commit changes.</p>
       </div>
     );
@@ -210,9 +212,9 @@ export function GitChangesPanel({
       {/* Compact toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
         <div className="flex items-center gap-2 text-xs">
-          <GitBranch className="h-3.5 w-3.5 text-zinc-400" />
-          <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">{branch || "main"}</span>
-          <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400">
+          <GitBranch className="h-3.5 w-3.5 text-fg-subtle" />
+          <span className="font-mono font-medium text-fg">{branch || "main"}</span>
+          <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-2xs text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400">
             {files.length} {files.length === 1 ? "change" : "changes"}
           </span>
         </div>
@@ -223,7 +225,7 @@ export function GitChangesPanel({
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void stageFiles([], false, true)}
-                className="rounded border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className={buttonClass("secondary", "sm")}
               >
                 Stage all
               </button>
@@ -232,7 +234,7 @@ export function GitChangesPanel({
                   type="button"
                   disabled={busy !== null}
                   onClick={() => void stageFiles([], true, true)}
-                  className="rounded border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+                  className={buttonClass("secondary", "sm")}
                 >
                   Unstage all
                 </button>
@@ -243,9 +245,10 @@ export function GitChangesPanel({
             type="button"
             onClick={() => void loadChanges()}
             title="Refresh git status"
-            className="rounded border border-zinc-200 bg-white p-1 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:text-zinc-100"
+            aria-label="Refresh git status"
+            className={buttonClass("secondary", "icon-sm")}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`size-3.5 ${loading ? "motion-safe:animate-spin" : ""}`} />
           </button>
         </div>
       </div>
@@ -267,13 +270,13 @@ export function GitChangesPanel({
                 ? `Commit message (${stagedCount} staged)…`
                 : "Commit message (will stage all changes)…"
             }
-            className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+            className={fieldClass + " h-8 min-w-0 flex-1 text-xs"}
           />
           <button
             type="button"
             disabled={!commitMsg.trim() || busy !== null}
             onClick={() => void handleCommit()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+            className={buttonClass("inverse", "md", "shrink-0 text-xs")}
           >
             <GitCommitHorizontal className="h-3.5 w-3.5" />
             {busy === "commit" ? "Committing…" : stagedCount > 0 ? "Commit" : "Stage & commit"}
@@ -282,15 +285,15 @@ export function GitChangesPanel({
       )}
 
       {files.length === 0 && !loading ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-zinc-500">
-          <Check className="mb-2 h-5 w-5 text-emerald-500" />
-          <p className="font-medium text-zinc-800 dark:text-zinc-200">Working tree clean</p>
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
+          <Check className="mb-2 h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+          <p className="font-medium text-fg">Working tree clean</p>
           <p className="mt-1">Any files edited by your agents will appear here with line-by-line diffs.</p>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           {/* File list */}
-          <div className="max-h-48 shrink-0 overflow-y-auto border-b border-zinc-200 dark:border-zinc-800 lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r">
+          <div className="max-h-48 shrink-0 overflow-y-auto border-b border-line lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r">
             {files.map((f) => {
               const badge = statusBadge(f);
               const { dir, name } = splitPath(f.path);
@@ -308,25 +311,25 @@ export function GitChangesPanel({
                       : "text-zinc-700 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-900/60"
                   }`}
                 >
-                  <span className={`w-3 shrink-0 font-mono text-[10.5px] font-bold ${badge.cls}`}>
+                  <span className={`w-3 shrink-0 font-mono text-2xs font-bold ${badge.cls}`}>
                     {badge.label}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">{name}</div>
-                    {dir && <div className="truncate font-mono text-[10px] text-zinc-400">{dir}</div>}
+                    {dir && <div className="truncate font-mono text-2xs text-fg-subtle">{dir}</div>}
                   </div>
                   {f.staged && (
-                    <span className="rounded bg-emerald-500/15 px-1 font-mono text-[9px] text-emerald-700 dark:text-emerald-300">
+                    <span className="rounded bg-emerald-500/15 px-1 font-mono text-2xs text-emerald-700 dark:text-emerald-300">
                       staged
                     </span>
                   )}
                   {(f.additions > 0 || f.deletions > 0) && (
-                    <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                    <span className="shrink-0 font-mono text-2xs tabular-nums">
                       {f.additions > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{f.additions}</span>}
                       {f.deletions > 0 && <span className="ml-1 text-rose-600 dark:text-rose-400">-{f.deletions}</span>}
                     </span>
                   )}
-                  <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                     <button
                       type="button"
                       title={f.staged && !f.unstaged ? "Unstage file" : "Stage file"}
@@ -334,7 +337,7 @@ export function GitChangesPanel({
                         e.stopPropagation();
                         void stageFiles([f.path], f.staged && !f.unstaged);
                       }}
-                      className="rounded p-1 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                      className="rounded-sm p-1 text-fg-subtle hover:bg-surface-hover hover:text-fg"
                     >
                       {f.staged && !f.unstaged ? <Minus className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                     </button>
@@ -345,7 +348,7 @@ export function GitChangesPanel({
                         e.stopPropagation();
                         void revertFile(f);
                       }}
-                      className="rounded p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400"
+                      className="rounded p-1 text-fg-subtle hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <Undo2 className="h-3 w-3" />
                     </button>
@@ -358,22 +361,22 @@ export function GitChangesPanel({
           {/* Unified diff viewer */}
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {selectedFile && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-[11px] dark:border-zinc-800 dark:bg-[#111318]">
-                <span className="truncate font-mono text-zinc-800 dark:text-zinc-200">{selectedFile.path}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-[#111318]">
+                <span className="truncate font-mono text-fg">{selectedFile.path}</span>
                 <div className="flex items-center gap-1.5">
                   {selectedFile.staged && selectedFile.unstaged && (
-                    <div className="flex rounded border border-zinc-200 bg-white p-0.5 text-[10px] dark:border-zinc-800 dark:bg-zinc-900">
+                    <div className="flex rounded border border-zinc-200 bg-white p-0.5 text-2xs dark:border-zinc-800 dark:bg-zinc-900">
                       <button
                         type="button"
                         onClick={() => setViewStaged(false)}
-                        className={`rounded px-1.5 py-0.5 ${!viewStaged ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "text-zinc-500"}`}
+                        className={`rounded px-1.5 py-0.5 ${!viewStaged ? "bg-surface-selected font-medium text-accent-fg" : "text-fg-subtle hover:text-fg"}`}
                       >
                         Unstaged
                       </button>
                       <button
                         type="button"
                         onClick={() => setViewStaged(true)}
-                        className={`rounded px-1.5 py-0.5 ${viewStaged ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "text-zinc-500"}`}
+                        className={`rounded px-1.5 py-0.5 ${viewStaged ? "bg-surface-selected font-medium text-accent-fg" : "text-fg-subtle hover:text-fg"}`}
                       >
                         Staged
                       </button>
@@ -383,7 +386,7 @@ export function GitChangesPanel({
                     <button
                       type="button"
                       onClick={() => onOpenFile(selectedFile.path)}
-                      className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                      className={buttonClass("secondary", "xs")}
                     >
                       <FileCode2 className="h-3 w-3" /> Edit
                     </button>
@@ -392,7 +395,7 @@ export function GitChangesPanel({
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void stageFiles([selectedFile.path], selectedFile.staged && !selectedFile.unstaged)}
-                    className="rounded border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                    className={buttonClass("secondary", "xs")}
                   >
                     {selectedFile.staged && !selectedFile.unstaged ? "Unstage" : "Stage"}
                   </button>
@@ -400,7 +403,7 @@ export function GitChangesPanel({
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void revertFile(selectedFile)}
-                    className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10.5px] text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                    className={buttonClass("danger", "xs")}
                   >
                     <RotateCcw className="h-3 w-3" />
                     {selectedFile.untracked ? "Delete" : "Revert"}
@@ -408,15 +411,15 @@ export function GitChangesPanel({
                 </div>
               </div>
             )}
-            <div className="flex-1 overflow-auto font-mono text-[11.5px] leading-5">
+            <div className="flex-1 overflow-auto font-mono text-xs leading-5">
               {diffLoading ? (
-                <div className="p-4 text-xs text-zinc-500">Loading diff…</div>
+                <div className="p-4 text-xs text-fg-subtle">Loading diff…</div>
               ) : !diffData ? (
-                <div className="p-4 text-xs text-zinc-500">Select a file to inspect its changes.</div>
+                <div className="p-4 text-xs text-fg-subtle">Select a file to inspect its changes.</div>
               ) : diffData.binary ? (
-                <div className="p-4 text-xs text-zinc-500">Binary file changed — preview unavailable.</div>
+                <div className="p-4 text-xs text-fg-subtle">Binary file changed — preview unavailable.</div>
               ) : !diffData.diff.trim() ? (
-                <div className="p-4 text-xs text-zinc-500">No textual diff in this view.</div>
+                <div className="p-4 text-xs text-fg-subtle">No textual diff in this view.</div>
               ) : (
                 <pre className="min-w-max py-2">
                   {diffData.diff.split("\n").map((line, i) => {
@@ -431,8 +434,8 @@ export function GitChangesPanel({
                       : isHunk
                       ? "bg-violet-500/10 text-violet-700 dark:text-violet-300"
                       : isMeta
-                      ? "text-zinc-400"
-                      : "text-zinc-700 dark:text-zinc-300";
+                      ? "text-fg-subtle"
+                      : "text-fg-muted";
                     return (
                       <div key={i} className={`px-3 ${cls}`}>
                         {line || " "}
@@ -442,7 +445,7 @@ export function GitChangesPanel({
                 </pre>
               )}
               {diffData?.truncated && (
-                <div className="border-t border-zinc-200 px-3 py-2 text-[11px] text-amber-600 dark:border-zinc-800 dark:text-amber-400">
+                <div className="border-t border-zinc-200 px-3 py-2 text-xs text-amber-600 dark:border-zinc-800 dark:text-amber-400">
                   Diff truncated at 250 KB for responsiveness.
                 </div>
               )}

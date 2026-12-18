@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { apiFetch, healthCheckUrl } from "../lib/api";
 import { formatShortcut } from "../lib/shortcuts";
 import { useTheme } from "./theme";
+import { Kbd } from "./ui/badge";
 
 export type Cmd = {
   id: string;
@@ -108,33 +109,35 @@ export function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-zinc-900/30 px-4 pt-[18vh] backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-start justify-center bg-zinc-950/50 px-4 pt-[16vh]"
         >
           <motion.div
             initial={{ opacity: 0, y: -10, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.98 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: 0.14 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Command palette"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_30px_80px_-30px_rgba(0,0,0,0.35)] dark:border-white/10 dark:bg-zinc-950"
+            className="w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface-raised shadow-dialog"
           >
-            <div className="flex items-center gap-2 border-b border-zinc-200 px-4 dark:border-white/[0.06]">
-              <Search className="h-3.5 w-3.5 text-zinc-400" />
+            <div className="flex items-center gap-2.5 border-b border-line px-4">
+              <Search className="size-4 text-fg-subtle" />
               <input
                 ref={inputRef}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Type a command or search…"
-                className="flex-1 bg-transparent py-3 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
+                aria-label="Search commands"
+                className="h-12 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-subtle"
               />
-              <kbd className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500 dark:border-white/10 dark:bg-white/[0.04]">
-                esc
-              </kbd>
+              <Kbd>Esc</Kbd>
             </div>
             <div className="max-h-[60vh] overflow-y-auto p-2 scrollbar-thin">
               {Object.entries(groups).map(([g, items]) => (
                 <div key={g} className="mb-1">
-                  <div className="px-2 py-1 font-mono text-[9px] uppercase tracking-[0.22em] text-zinc-400">
+                  <div className="px-2 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
                     {g}
                   </div>
                   {items.map((c) => (
@@ -145,26 +148,23 @@ export function CommandPalette({
                         onClose();
                       }}
                       onMouseEnter={() => setSelected(ordered.indexOf(c))}
-                      className={`flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-[13px] text-zinc-800 transition dark:text-zinc-200 ${
+                      aria-current={ordered.indexOf(c) === selected ? "true" : undefined}
+                      className={`flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-ui text-fg transition-colors ${
                         ordered.indexOf(c) === selected
-                          ? "bg-zinc-100 dark:bg-white/[0.07]"
-                          : "hover:bg-zinc-100 dark:hover:bg-white/[0.05]"
+                          ? "bg-surface-selected"
+                          : "hover:bg-surface-hover"
                       }`}
                     >
-                      <c.icon className="h-3.5 w-3.5 text-zinc-500" />
+                      <c.icon className="size-4 text-fg-subtle" />
                       <span className="flex-1">{c.label}</span>
-                      {c.hint && (
-                        <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500 dark:border-white/10 dark:bg-white/[0.04]">
-                          {c.hint}
-                        </kbd>
-                      )}
-                      <ArrowRight className="h-3 w-3 text-zinc-400" />
+                      {c.hint && <Kbd>{c.hint}</Kbd>}
+                      <ArrowRight className={`size-3.5 text-fg-subtle ${ordered.indexOf(c) === selected ? "opacity-100" : "opacity-0"}`} />
                     </button>
                   ))}
                 </div>
               ))}
               {filtered.length === 0 && (
-                <div className="px-3 py-8 text-center text-[12px] text-zinc-500">
+                <div role="status" className="px-3 py-10 text-center text-ui text-fg-subtle">
                   No matches for “{q}”
                 </div>
               )}

@@ -150,18 +150,18 @@ export function AgentPanelsPane({
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {clis.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300 bg-white p-8 text-center dark:border-zinc-800 dark:bg-[#111318]">
-            <TerminalIcon className="h-6 w-6 text-zinc-400" />
-            <p className="mt-2.5 text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+            <TerminalIcon className="h-6 w-6 text-fg-subtle" />
+            <p className="mt-2.5 text-ui font-medium text-fg">
               Connect your first agent
             </p>
-            <p className="mt-1 max-w-xs text-[12px] text-zinc-500">
+            <p className="mt-1 max-w-xs text-xs text-fg-subtle">
               Choose a CLI in Settings → Providers. Open a shell here whenever you need to run a command.
             </p>
             {onOpenSettings && (
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Open settings
