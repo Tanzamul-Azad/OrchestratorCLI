@@ -406,6 +406,30 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("not signed in", plan.content)
             self.assertEqual(complete.await_count, calls)
 
+    async def test_one_lead_turn_at_a_time_per_project(self):
+        import asyncio
+        from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.orchestrator.router import RoutingDecision
+        from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
+        engine = OrchestratorEngine()
+        running, overlap = [0], [False]
+
+        async def slow(configs, messages, **kwargs):
+            running[0] += 1
+            overlap[0] |= running[0] > 1
+            await asyncio.sleep(0.2)
+            running[0] -= 1
+            return (CompletionResult("ok", "gpt-6-astra", "codex-cli", tokens_used=1),
+                    RoutingDecision("codex-cli", "gpt-6-astra", "primary provider"))
+
+        with (patch.object(engine.router, "health_check_all",
+                           return_value=[ProviderHealth("codex-cli", ProviderHealthStatus.HEALTHY)]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback", side_effect=slow)):
+            first, second = SharedContext(1, str(self.root), "fix the footer"), SharedContext(1, str(self.root), "also add a link")
+            await asyncio.gather(engine.run(self.db, 1, first), engine.run(self.db, 1, second))
+        self.assertFalse(overlap[0])
+
     async def test_no_signed_in_agent_says_how_to_continue(self):
         from backend.services.orchestrator.core import OrchestratorEngine
         engine = OrchestratorEngine()

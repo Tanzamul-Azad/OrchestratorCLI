@@ -1553,9 +1553,8 @@ async def review_agent_outputs(
         )
 
     review_prompt = (
-        "Review and synthesize the recorded CLI runs below.\n"
-        "Respond in JSON with no_delegation=true and no divisions, "
-        "summarizing: (1) what each agent accomplished, (2) any errors, conflicts, or gaps, "
+        "Review and synthesize the recorded CLI runs below. Do not run anything; only summarize: "
+        "(1) what each agent accomplished, (2) any errors, conflicts, or gaps, "
         "and (3) concrete next steps.\n"
         + (f"\nUser review note: {req.note.strip()}\n" if req.note else "")
         + "\n\n"
@@ -1572,11 +1571,13 @@ async def review_agent_outputs(
         ctx.append_history(msg["role"], msg["content"], msg.get("author"))
 
     engine = get_orchestrator_engine()
+    # A summary of recorded runs: answer from the text, never start an agent in the folder.
     plan = await engine.run(
         db,
         user_id,
         ctx,
         model=req.model_name,
+        mode="answer",
     )
     metadata = plan.to_metadata_dict()
     metadata["review_of"] = collected_agents

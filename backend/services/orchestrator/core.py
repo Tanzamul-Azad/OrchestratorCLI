@@ -384,6 +384,17 @@ class OrchestratorEngine:
         turn = lead.LeadTurn(user_id=user_id, session_id=ctx.session_id, workspace=ctx.workspace_path,
                              lead=leader.provider_id, on_activity=ctx.on_activity)
         language = reply_language_rule(task)
+        # One lead at a time per project folder: two agents editing the same files at once gave
+        # contradicting results. A new message waits, then resumes the same session.
+        folder_lock = lead.folder_lock(ctx.workspace_path)
+        if folder_lock.locked() and ctx.on_activity:
+            ctx.on_activity("Waiting for the current request in this project to finish")
+        async with folder_lock:
+            return await self._lead_turn(db, user_id, ctx, task, turn, candidates, leader, teammates, strict,
+                                         preferred, model, effort, image_paths, panels_block, policy, language)
+
+    async def _lead_turn(self, db, user_id, ctx, task, turn, candidates, leader, teammates, strict, preferred,
+                         model, effort, image_paths, panels_block, policy, language) -> OrchestratorPlan:
         with lead.lead_turn(turn) as token:
             def prompt_for(provider_id: str) -> str:
                 return lead.system_prompt(teammates=teammates, has_tools=provider_id in lead.TOOL_CLIS,

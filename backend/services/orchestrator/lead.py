@@ -40,6 +40,16 @@ class LeadTurn:
 
 
 _turns: Dict[str, LeadTurn] = {}
+_folder_locks: Dict[str, "asyncio.Lock"] = {}
+
+
+def folder_lock(workspace: str):
+    import asyncio
+    import os
+    key = os.path.normcase(os.path.abspath(workspace))
+    if key not in _folder_locks:
+        _folder_locks[key] = asyncio.Lock()
+    return _folder_locks[key]
 
 
 def turn_for(token: str) -> Optional[LeadTurn]:
