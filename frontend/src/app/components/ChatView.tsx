@@ -32,6 +32,8 @@ import {
   Wrench,
 } from "lucide-react";
 
+const leadNames: Record<string,string> = {"claude-cli":"Claude Code","codex-cli":"Codex","gemini-cli":"Antigravity"};
+
 export type CliUsage = { input_tokens?: number; cached_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number };
 
 function cliUsageText(usage?: CliUsage | null) {
@@ -117,7 +119,7 @@ export type Msg = {
   effort?: string | null;
   rejected_planners?: { provider_id: string; reported_tokens?: number | null; cli_usage?: CliUsage | null }[];
   auto_decision?: {
-    strategy: "ask" | "single" | "team";
+    strategy: "ask" | "single" | "team" | "lead" | "run";
     method: "local" | "planner";
     reason: string;
     assignments: number;
@@ -816,14 +818,14 @@ const MessageBubble = memo(function MessageBubble({
         </span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-ui font-semibold text-fg">
-            {m.mode==="plan" ? "Plan · No changes" : m.divisions?.length && m.provider_id ? "Team lead" : "Orchestrator"}
+            {m.mode==="plan" ? "Plan · No changes" : m.mode==="lead" && m.provider_id ? (leadNames[m.provider_id] ?? "Lead agent") + " · lead" : m.divisions?.length && m.provider_id ? "Team lead" : "Orchestrator"}
           </span>
           {m.pending && <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-accent-fg">
             <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" /> Working{elapsedSec > 0 ? ` · ${elapsedSec}s` : ""}
           </span>}
           {m.auto_decision && (
             <Badge tone="accent">
-              Auto · {m.auto_decision.strategy === "ask" ? "Direct read" : m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
+              Auto · {m.auto_decision.strategy === "lead" ? "Lead agent" : m.auto_decision.strategy === "ask" ? "Direct read" : m.auto_decision.strategy === "single" ? "Single worker" : "Team"}
             </Badge>
           )}
           {m.resumed && (

@@ -205,6 +205,37 @@ def build_subscription_env(binary: str, profile=None) -> Dict[str, str]:
 APP_ONLY_ENV = ("PORT", "API_PORT", "HOST")
 
 
+def _lead_args(binary: str, args: List[str], mcp_servers: Optional[Dict[str, Dict[str, object]]]) -> List[str]:
+    """Options for the lead agent: the CLI as the user runs it, plus the team tools.
+
+    Codex's workspace sandbox blocks the network by default, so `npm install` or a
+    package download failed. The lead may use the network, as Claude Code does.
+    """
+    args = list(args)
+    if binary == "codex":
+        # ChatGPT apps (connectors) add about 85k tokens of tool definitions to every model call,
+        # and a lead turn makes many calls. Project instructions, skills and MCP servers stay.
+        args[1:1] = ["-c", "sandbox_workspace_write.network_access=true", "-c", "features.apps=false"]
+        for name, server in (mcp_servers or {}).items():
+            args[1:1] = ["-c", f"mcp_servers.{name}.command={json.dumps(server['command'])}",
+                         "-c", f"mcp_servers.{name}.args={json.dumps(server.get('args', []))}",
+                         "-c", f"mcp_servers.{name}.tool_timeout_sec=1800",
+                         # Headless Codex runs with approvals off and then refuses MCP tools that
+                         # would ask. Orchestrator's own tools are pre-approved; others still ask.
+                         "-c", f'mcp_servers.{name}.default_tools_approval_mode="approve"']
+            for key, value in (server.get("env") or {}).items():
+                args[1:1] = ["-c", f"mcp_servers.{name}.env.{key}={json.dumps(value)}"]
+    elif binary == "claude" and mcp_servers:
+        args.extend(["--mcp-config", json.dumps({"mcpServers": mcp_servers}, separators=(",", ":"))])
+        tools = ",".join(f"mcp__{name}" for name in mcp_servers)
+        if "--allowedTools" in args:
+            at = args.index("--allowedTools") + 1
+            args[at] = args[at] + "," + tools
+        else:
+            args.extend(["--allowedTools", tools])
+    return args
+
+
 def strip_app_env(env: Dict[str, str]) -> None:
     for key in APP_ONLY_ENV:
         env.pop(key, None)
@@ -1362,6 +1393,8 @@ class CLISubscriptionProvider(LLMProvider):
         early_finish: bool = True,
         load_mcp: bool = True,
         coding_tools: bool = False,
+        lead: bool = False,
+        mcp_servers: Optional[Dict[str, Dict[str, object]]] = None,
     ) -> CompletionResult:
         exe = self.resolve_binary()
         if not exe:
@@ -1417,6 +1450,8 @@ class CLISubscriptionProvider(LLMProvider):
                 # Every turn re-sends the definitions of all built-in tools. A coding task
                 # needs only the file and shell tools: no subagents, web, to-do or notebook tools.
                 args.extend(["--tools", CLAUDE_CODING_TOOLS])
+            if lead:
+                args = _lead_args(self.binary, args, mcp_servers)
             if self.binary == "codex" and local_tools:
                 # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
                 args[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
@@ -1555,6 +1590,9 @@ class CLISubscriptionProvider(LLMProvider):
         if self.binary in ("codex", "claude") and not effort and is_fast_tier:
             effort = "low"
         workspace = request.metadata.get("read_workspace")
+        lead = bool(request.metadata.get("lead")) and bool(workspace)
+        if lead and not request.metadata.get("effort"):
+            effort = None  # The lead works at the CLI's own effort, as when used directly.
         image_paths = request.metadata.get("image_paths") or ()
         persist_session = bool(request.metadata.get("persist_session"))
         resume_session_id = request.metadata.get("resume_session_id")
@@ -1574,6 +1612,14 @@ class CLISubscriptionProvider(LLMProvider):
                 options["resume_prompt"] = resume_prompt
         prompt = _format_messages_for_cli(request)
         model = self._resolve_model_override(config, request)
+        if lead:
+            options["local_tools"] = False
+            if request.metadata.get("mcp_servers"):
+                options["mcp_servers"] = request.metadata["mcp_servers"]
+            if options["on_activity"]:
+                options["on_activity"](f"{self.display_name} is leading in the project folder")
+            return await self._complete_prompt(prompt, model, workspace, worker=True, read_only=False,
+                                               lead=True, **options)
         if workspace:
             if options["on_activity"]:
                 options["on_activity"]("Opening the project in read-only mode")

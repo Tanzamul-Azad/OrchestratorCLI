@@ -1,9 +1,9 @@
-"""Start the project's dev server in a terminal panel, as Claude Code keeps a background shell.
+"""Start long-running commands in a project terminal panel, as Claude Code keeps a background shell.
 
-A worker's processes end with the worker, so "run my portfolio" used to start a server that
-died at once, and a read-only worker could not start it at all. Orchestrator now types the
-project's own dev command into one of the project's terminal panels, keeps that shell alive,
-and reads its output for the local URL, an error or a prompt waiting for input.
+An agent's processes end with its turn, so a dev server it starts dies at once. The lead
+agent's run_in_terminal tool types the command into one of the project's terminal panels,
+keeps that shell alive, and reads its output for the local URL, an error or a prompt
+waiting for input.
 """
 
 from __future__ import annotations
@@ -19,14 +19,6 @@ from pathlib import Path
 
 from .terminal_context import clean
 
-_RUN_REQUEST = re.compile(
-    r"(?i)^(?:please |pls |can you |could you |would you |now |ok |okay )*"
-    r"(?:run|start|launch|serve|boot|open|spin up|bring up)\b.{0,40}"
-    r"\b(?:project|app|site|website|portfolio|server|dev server|it|this|locally|in local|local|localhost|frontend|backend)\b"
-    r"|^(?:npm|pnpm|yarn|bun)(?:\.cmd)? (?:run )?(?:dev|start)\b"
-    r"|\b(?:run|chalao|chalaw|chaliye dao|run kore dao|run koro|start koro|start kore dao)\b.{0,30}$"
-    r"|(?:চালাও|চালু করো|রান করো|রান করে দাও)")
-_NOT_RUN = re.compile(r"(?i)\b(?:tests?|lint|typecheck|build|migration|script \S+\.py|benchmark)\b|\?\s*$")
 _URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[\w.-]+\.local)(?::\d+)?[^\s'\"<>)]*")
 _PROMPT_LINE = re.compile(r"^(?:PS [^\n>]*>|[A-Za-z]:\\[^\n>]*>|[\w.@-]*[$#])\s*$")
 _FAILURE = re.compile(
@@ -44,13 +36,6 @@ class Started:
     url: str = ""
     state: str = "starting"  # starting, ready, failed, waiting, already
     output: str = ""
-
-
-def is_run_request(text: str) -> bool:
-    value = " ".join((text or "").split())
-    if not value or len(value) > 160 or _NOT_RUN.search(value):
-        return False
-    return bool(_RUN_REQUEST.search(value))
 
 
 def _tool(name: str) -> str:

@@ -102,13 +102,6 @@ if __name__ == "__main__":
 
 
 class RunProjectTests(unittest.TestCase):
-    def test_run_requests(self):
-        from backend.services.orchestrator.run_project import is_run_request
-        for text in ("run my portfolio in local", "start the dev server", "npm run dev", "amar project chalao"):
-            self.assertTrue(is_run_request(text), text)
-        for text in ("run the tests", "how do I run this?", "add a footer", "build the site"):
-            self.assertFalse(is_run_request(text), text)
-
     def test_dev_command_comes_from_the_project(self):
         import json
         import tempfile
@@ -133,3 +126,57 @@ class RunProjectTests(unittest.TestCase):
         self.assertEqual(read_state("> next dev\n")[0], "starting")
         shown = tidy(" nnpm.cmnpm.cmd npm.cmd run dev\n> predev\n\\\n\\\u25b2 Next.js 16", "npm.cmd run dev")
         self.assertEqual(shown, "> predev\n\u25b2 Next.js 16")
+
+
+class LeadAgentTests(unittest.TestCase):
+    def test_lead_order_puts_the_choice_first_then_the_strongest(self):
+        from backend.services.orchestrator.lead import order
+        from backend.services.providers.base import ProviderConfig
+        configs = [ProviderConfig(p, p) for p in ("gemini-cli", "codex-cli", "claude-cli")]
+        self.assertEqual([c.provider_id for c in order(configs)], ["claude-cli", "codex-cli", "gemini-cli"])
+        self.assertEqual([c.provider_id for c in order(configs, "gemini-cli")][0], "gemini-cli")
+
+    def test_lead_cli_options(self):
+        import json
+        from backend.services.providers.cli_llm import _lead_args
+        servers = {"orchestrator": {"command": "C:/py.exe", "args": ["-I", "x.py"], "env": {"T": "1"}}}
+        codex = _lead_args("codex", ["codex", "exec"], servers)
+        joined = " ".join(codex)
+        self.assertIn("sandbox_workspace_write.network_access=true", joined)
+        self.assertIn('mcp_servers.orchestrator.default_tools_approval_mode="approve"', joined)
+        self.assertIn("features.apps=false", joined)
+        claude = _lead_args("claude", ["claude", "-p", "--allowedTools", "Bash,PowerShell"], servers)
+        self.assertEqual(claude[claude.index("--allowedTools") + 1], "Bash,PowerShell,mcp__orchestrator")
+        self.assertEqual(json.loads(claude[claude.index("--mcp-config") + 1])["mcpServers"], servers)
+
+    def test_terminal_keys_are_limited(self):
+        from backend.services.orchestrator.lead import _terminal_input
+        self.assertEqual(_terminal_input(["down", "enter"]), "\x1b[B\r")
+        self.assertIsNone(_terminal_input(["rm -rf .\r\n"]))
+        self.assertIsNone(_terminal_input(["x"] * 21))
+
+    def test_lead_tool_tokens_live_only_during_the_turn(self):
+        from backend.services.orchestrator import lead
+        turn = lead.LeadTurn(user_id=1, session_id=2, workspace="C:/p", lead="codex-cli")
+        with lead.lead_turn(turn) as token:
+            self.assertIs(lead.turn_for(token), turn)
+            self.assertIsNone(lead.turn_for("guess"))
+        self.assertIsNone(lead.turn_for(token))
+
+    def test_team_mcp_server_lists_its_tools(self):
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        script = Path(__file__).resolve().parents[1] / "services" / "orchestrator" / "team_mcp.py"
+        requests = "\n".join(json.dumps(m) for m in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        )) + "\n"
+        out = subprocess.run([sys.executable, "-I", str(script)], input=requests, capture_output=True,
+                             text=True, timeout=30).stdout.splitlines()
+        replies = [json.loads(line) for line in out]
+        self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]},
+                         {"run_in_terminal", "read_terminals", "answer_terminal", "delegate"})

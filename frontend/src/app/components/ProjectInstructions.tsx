@@ -8,9 +8,9 @@ import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
 import type { ChatModelGroup } from "./GlobalChatBar";
 
-const lanes = {quick: "Quick answers", ask: "Project questions"};
+const lanes = {planner: "Lead agent", quick: "Quick answers", ask: "Ask mode"};
 const roles = {
-  planner: "Team lead", requirements: "Requirements", architecture: "Architecture", design: "UI & design",
+  requirements: "Requirements", architecture: "Architecture", design: "UI & design",
   implementation: "Implementation", debugging: "Debugging", routine: "Small tasks", testing: "Tests", review: "Final review",
 };
 type Choice = {agent:string; model:string; effort:string};
@@ -114,6 +114,9 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
               </div>
               <p className="text-xs text-fg-muted">{qualities.find(q=>q[0]===(form.quality||"balanced"))?.[2]} A model you choose below always wins.</p>
             </fieldset>
+            <p className="rounded-lg border border-line px-3 py-2 text-xs leading-relaxed text-fg-muted">
+              <span className="font-semibold text-fg">Lead agent</span> handles every Auto request in this project: it reads, edits and runs commands itself, and can hand work to the other agents. On Auto, the strongest signed-in agent leads: Claude Code, then Codex, then Antigravity. If the lead is signed out or out of quota, the next one takes over. A model picked in the chat always wins. The other roles apply to Team workflow.
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
               <span>Choose a model per role. Auto uses eligible agents.</span>
               <button type="button" onClick={example} disabled={!choices.length} className={buttonClass("link", "xs", "text-xs font-semibold")}>Fill available examples</button>

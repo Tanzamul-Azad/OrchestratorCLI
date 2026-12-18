@@ -3,6 +3,8 @@ from hmac import compare_digest
 
 from starlette.responses import PlainTextResponse
 
+LEAD_TOOLS = "/api/orchestrator/lead-tools/"
+
 
 class DesktopSession:
     def __init__(self, app, key: str):
@@ -10,7 +12,10 @@ class DesktopSession:
         self.key = key.encode()
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] in {"http", "websocket"}:
+        # The lead agent's team tools carry the token of a running lead turn instead
+        # (see backend/services/orchestrator/lead.py); the route checks it.
+        lead_tools = scope["type"] == "http" and scope.get("path", "").startswith(LEAD_TOOLS)
+        if scope["type"] in {"http", "websocket"} and not lead_tools:
             headers = scope.get("headers", [])
             name = b"x-orchestrator-session"
             keys = [v for k, v in headers if k.lower() == name]

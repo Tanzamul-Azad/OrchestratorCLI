@@ -14,13 +14,13 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
-from . import auto, project_checks, run_project, terminal_context, worktrees
+from . import auto, lead, project_checks, terminal_context, worktrees
 from .capacity import Capacity, schedule_capacity_refresh, worker_capacities
 from .team import InvalidTeamPlan, prepare_team, add_final_review, allow_commands, creates_tests, drop_test_runs
 from ..providers.base import ChatMessage, ProviderConfig
 from ..providers.registry import get_provider_registry
 from .context import SharedContext
-from .policy import Policy, history as project_history, narrow_edit
+from .policy import Policy, history as project_history
 from .economy import narrow_read
 from .intent import is_broad_ui_request, is_quick_question, reply_language_rule, resolve_follow_up
 from .decomposer import (
@@ -359,6 +359,89 @@ class OrchestratorEngine:
             for row in await cur.fetchall()
         ]
 
+    async def _run_lead(
+        self, db: aiosqlite.Connection, user_id: int, ctx: SharedContext, task: str, *,
+        cli_configs: List[ProviderConfig], verified: set, preferred: Optional[str], strict: bool,
+        model: Optional[str], effort: Optional[str], image_paths: List[str], panels_block: str, policy: Policy,
+    ) -> Optional[OrchestratorPlan]:
+        """One signed-in agent leads the turn in the project folder. None when no agent can."""
+        signed_in = [cfg for cfg in cli_configs if cfg.provider_id in verified]
+        if strict:
+            signed_in = [cfg for cfg in signed_in if cfg.provider_id == preferred]
+            if not signed_in:
+                name = lead.NAMES.get(preferred or "", "The chosen agent")
+                return OrchestratorPlan(
+                    content=f"{name} is not signed in or has no quota left. Sign in, or choose Auto in the "
+                            "model picker so another agent can lead.", model="local-reply")
+        if not signed_in:
+            return None
+        candidates = lead.order(signed_in, preferred)
+        leader = candidates[0]
+        if preferred and leader.provider_id != preferred and ctx.on_activity:
+            ctx.on_activity(f"{lead.NAMES.get(preferred, preferred)} is not available, so "
+                            f"{lead.NAMES.get(leader.provider_id)} is leading")
+        teammates = [cfg.provider_id.removesuffix("-cli") for cfg in signed_in]
+        turn = lead.LeadTurn(user_id=user_id, session_id=ctx.session_id, workspace=ctx.workspace_path,
+                             lead=leader.provider_id, on_activity=ctx.on_activity)
+        language = reply_language_rule(task)
+        with lead.lead_turn(turn) as token:
+            def prompt_for(provider_id: str) -> str:
+                return lead.system_prompt(teammates=teammates, has_tools=provider_id in lead.TOOL_CLIS,
+                                          decisions=policy.decisions, language_rule=language)
+            messages = [
+                ChatMessage(role="system", content=prompt_for(leader.provider_id)),
+                *([ChatMessage(role="system", content=panels_block.strip())] if panels_block else []),
+                *ctx.brief(8),
+            ]
+            # A resumed session already holds the conversation: send what it missed and the request.
+            resume_prompts: Dict[str, str] = {}
+            for cfg in candidates:
+                seen = await last_ask_reply_id(db, ctx.session_id, cfg.provider_id, mode="lead")
+                resume_prompts[cfg.provider_id] = (
+                    await catch_up(db, session_id=ctx.session_id, after_id=seen)
+                    + (panels_block.strip() + "\n\n" if panels_block else "")
+                    + "Continue as the lead agent in this project." + language + "\n\nUser:\n" + task
+                )
+            # A model belongs to one CLI: never hand Claude's model name to Codex after a takeover.
+            # The router passes it only to the leader, so a teammate that takes over uses its own default.
+            owner = _infer_preferred_provider_from_model(model)
+            chosen = leader.provider_id == preferred and (strict or ctx.task_state.get("project_planner"))
+            lead_model = model if model and model not in ("auto", "codex-cli", "claude-cli", "gemini-cli") and (
+                owner == leader.provider_id or (owner is None and chosen)) else None
+            call: Dict[str, Any] = dict(
+                model=lead_model, session_id=ctx.session_id, routing_strategy="lead", preferred_provider_id=leader.provider_id,
+                user_id=user_id, db=db, effort=effort, on_activity=ctx.on_activity, on_answer_delta=ctx.on_answer_delta,
+                read_workspace=ctx.workspace_path, persist_session=bool(ctx.session_id), session_mode="lead",
+                resume_prompt=resume_prompts, lead=True, mcp_servers=lead.mcp_servers(token), max_tokens=8192,
+            )
+            if image_paths:
+                call["image_paths"] = image_paths
+            try:
+                result, decision = await self.router.complete_with_fallback(candidates, messages, **call)
+            except Exception as exc:
+                logger.warning("Lead turn failed", exc_info=True)
+                return OrchestratorPlan(
+                    content=f"The lead agent could not finish: {exc}", model="local-router",
+                    metadata={"mode": "lead", "plan_quality": "degraded"})
+        raw = result.raw or {}
+        reason = (f"{lead.NAMES.get(result.provider_id, result.provider_id)} led this request in the project "
+                  "folder and decided what it needed.")
+        if decision.fallbacks_used:
+            reason += " Took over after: " + ", ".join(lead.NAMES.get(p, p) for p in decision.fallbacks_used) + "."
+        return OrchestratorPlan(
+            content=relative_file_links(result.content, ctx.workspace_path) or "Done.",
+            model=result.model, provider_id=result.provider_id,
+            tokens_used=result.tokens_used, cost_estimate=result.cost_estimate,
+            metadata={
+                "mode": "lead", "fallbacks": decision.fallbacks_used,
+                "reported_tokens": raw.get("reported_tokens"), "account": raw.get("account"),
+                "auth_source": raw.get("auth_source"), "cli_usage": raw.get("cli_usage"),
+                "effort": raw.get("effort"), "resumed": bool(raw.get("resumed")),
+                "auto_decision": {"strategy": "lead", "method": "agent", "assignments": 0,
+                                  "providers": [result.provider_id.removesuffix("-cli")], "reason": reason},
+            },
+        )
+
     async def run(
         self,
         db: aiosqlite.Connection,
@@ -384,7 +467,10 @@ class OrchestratorEngine:
             mode = "answer"
         task = resolve_follow_up(ctx)
         if task is None:
-            return OrchestratorPlan(content="Which task or link would you like me to check?", model="local-reply")
+            if mode == "auto" and ctx.workspace_path and Path(ctx.workspace_path).is_dir():
+                task = ctx.user_message  # The lead's session holds the conversation it refers to.
+            else:
+                return OrchestratorPlan(content="Which task or link would you like me to check?", model="local-reply")
         from .intent import is_project_question
         from .workspace_digest import build_workspace_digest, changed_since
 
@@ -396,8 +482,11 @@ class OrchestratorEngine:
         panels_block = terminal_context.prompt_block(ctx.task_state.get("terminal_output", ""))
         image_paths: List[str] = list(ctx.task_state.get("image_paths") or [])
         non_image_attachments = bool(ctx.task_state.get("attachments")) and not (image_paths and not ctx.task_state.get("text_attachments"))
+        # Auto in a project: one capable agent leads and decides what the message needs.
+        lead_mode = mode == "auto" and has_workspace_dir
         if (
-            mode == "auto"
+            not lead_mode
+            and mode == "auto"
             and has_workspace_dir
             and not narrow_read(task)
             and not is_broad_ui_request(task)
@@ -407,7 +496,7 @@ class OrchestratorEngine:
             ask_project = True
             auto_ask = True
             mode = "answer"
-        elif mode == "auto" and is_quick_question(task) and not narrow_read(task) and not non_image_attachments:
+        elif not lead_mode and mode == "auto" and is_quick_question(task) and not narrow_read(task) and not non_image_attachments:
             mode = "answer"
         orch_cfg = await self.load_orchestrator_config(db, user_id)
         strategy = routing_strategy or orch_cfg.get("routing_strategy") or "auto"
@@ -467,6 +556,27 @@ class OrchestratorEngine:
         if preferred_llm and (preferred_provider_key or not ctx.task_state["auto_failover"]):
             llm_configs = [cfg for cfg in llm_configs if cfg.provider_id == preferred_llm]
 
+        if lead_mode:
+            led = await self._run_lead(
+                db, user_id, ctx, task, cli_configs=cli_configs, verified=verified,
+                preferred=preferred_llm, strict=bool(preferred_provider_key or preferred_provider_db_id)
+                and not ctx.task_state.get("project_planner"),
+                model=model, effort=effort, image_paths=image_paths, panels_block=panels_block, policy=ctx.task_state.get("policy", Policy()),
+            )
+            if led is not None:
+                return led
+            # No agent is signed in, so none can work in the folder. An API key can still answer.
+            api_configs = [cfg for cfg in await self.load_llm_configs(db, user_id, workspace_path=ctx.workspace_path)
+                           if cfg.enabled and not cfg.extra.get("cli_subscription") and cfg.api_key]
+            if not api_configs:
+                return OrchestratorPlan(content=NO_LEAD_MESSAGE, model="local-reply",
+                                        metadata={"auto_decision": {"strategy": "lead", "method": "none",
+                                                                    "assignments": 0, "providers": [],
+                                                                    "reason": "No agent is signed in."}})
+            llm_configs = api_configs
+            preferred_llm = None
+            mode = "answer"
+            ctx.task_state["no_lead"] = True
         if ask_project:
             llm_configs = [cfg for cfg in llm_configs if cfg.enabled and cfg.extra.get("cli_subscription")]
             if not llm_configs:
@@ -482,59 +592,6 @@ class OrchestratorEngine:
             models={slug: WORKERS[slug].default_models for slug in roster if slug in WORKERS},
             stats=await project_history(db, ctx.workspace_path, user_id) if policy.adapt and roster else {},
         )
-        if mode == "auto" and roster and ctx.workspace_path and not ctx.task_state.get("attachments"):
-            edit = narrow_edit(task) if not auto.guarded_instructions(ctx) else None
-            read = narrow_read(task)
-            if (read or (edit and not auto.guarded(task))) and (not preferred_provider_key or preferred_provider_key.removesuffix("-cli") in roster) and not (model and not preferred_provider_key and model not in {"auto","codex-cli","claude-cli","gemini-cli"}):
-                target = (preferred_provider_key.removesuffix("-cli")
-                          if preferred_provider_key and not ctx.task_state.get("project_planner") else "auto")
-                if read:
-                    d = TaskDivision(agent="", short=target, task=task, task_id="single-read", role="testing",
-                                     effort="small", read_only=True, reads_files=[read])
-                else:
-                    d = TaskDivision(agent="", short=target, task=task, task_id="single-edit", role=edit[1],
-                                     effort="small", owns_files=[edit[0]], acceptance=["Respect the requested scope and report test results."])
-                if target != "auto":
-                    d.route = {"agent": target, "model": model if model and model != preferred_provider_key else "", "effort": effort or ""}
-                prepare_team([d], roster, capacities, **{**options, "policy": None if d.route else policy})
-                if read:
-                    description = f"{d.agent} will inspect {read} without editing files."
-                    reason = "The request needs local file reads."
-                else:
-                    description = f"One scoped edit · {d.agent} will edit {edit[0]} and report checks."
-                    reason = "A single named file is enough for this request."
-                return auto.describe(OrchestratorPlan(content=description, model="local-dispatch", divisions=[d]),
-                                     reason)
-            explicit = bool(preferred_provider_key or preferred_provider_db_id or
-                            model not in (None, "", "auto", "codex-cli", "gemini-cli", "claude-cli"))
-            from ..providers import accounts
-            local = auto.dispatch(task, ctx, roster, capacities, options,
-                                  busy={s for s, count in accounts.busy.items() if count},
-                                  explicit_selection=explicit and not ctx.task_state.get("project_planner"))
-            if local:
-                if ctx.on_activity:
-                    ctx.on_activity(local.metadata["auto_decision"]["reason"])
-                return local
-        if (mode == "auto" and has_workspace_dir and not ctx.task_state.get("attachments")
-                and not (preferred_provider_key or preferred_provider_db_id)
-                and run_project.is_run_request(task) and project_checks.commands_allowed(ctx.user_message)):
-            command = await asyncio.to_thread(run_project.dev_command, ctx.workspace_path)
-            if command:
-                try:
-                    started = await run_project.start(db, user_id, ctx.session_id, ctx.workspace_path, command,
-                                                      on_activity=ctx.on_activity)
-                except Exception:
-                    logger.warning("Could not start the dev server in a terminal panel", exc_info=True)
-                    started = None
-                if started is not None:
-                    return OrchestratorPlan(
-                        content=run_project.reply(started), model="local-run",
-                        metadata={"auto_decision": {
-                            "strategy": "run", "method": "local", "assignments": 0, "providers": [],
-                            "reason": "Started the project's own dev command in a terminal panel, so it keeps "
-                                      "running after this reply. A worker's processes end with the worker.",
-                        }},
-                    )
         planner_estimate = 16000 + (len(task) + sum(len(m.content) for m in ctx.brief(10, exclude_request=True))) // 3
         allowance = {"remaining": policy.budget, "estimate": planner_estimate, "reserved": 0} if policy.budget else None
         if policy.budget and planner_estimate > policy.budget:
@@ -649,6 +706,8 @@ class OrchestratorEngine:
                         "providers": [result.provider_id.removesuffix("-cli")] if result.provider_id else [],
                     }
                 content = relative_file_links(result.content, ctx.workspace_path) if ask_project else result.content
+                if ctx.task_state.get("no_lead"):
+                    content = NO_LEAD_NOTE + content
                 return OrchestratorPlan(
                     content=content, model=result.model, provider_id=result.provider_id,
                     tokens_used=result.tokens_used, cost_estimate=result.cost_estimate,
@@ -862,6 +921,15 @@ class OrchestratorEngine:
             plan.metadata["plan_quality_reason"] = "exception"
             plan.metadata["rejected_planners"] = rejected_planners
             return plan
+
+
+NO_LEAD_MESSAGE = (
+    "No agent is signed in, so nobody can work in this project yet. Sign in to Claude Code, Codex or "
+    "Antigravity in Settings → Providers. Antigravity works with a free Google account. An API key "
+    "(Grok, Gemini or DeepSeek) lets me answer general questions, without access to your files."
+)
+NO_LEAD_NOTE = ("*No agent is signed in, so this answer comes from an API model without access to your files. "
+                "Sign in to Claude Code, Codex or Antigravity in Settings → Providers to work in the project.*\n\n")
 
 
 _engine: Optional[OrchestratorEngine] = None

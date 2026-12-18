@@ -78,7 +78,11 @@ class LaneLatencyTests(unittest.TestCase):
         configs = [ProviderConfig(pid, pid, extra={"cli_subscription": True})
                    for pid in ("claude-cli", "codex-cli", "gemini-cli")]
         saved = dict(router_module._response_times)
-        self.addCleanup(lambda: (router_module._response_times.clear(), router_module._response_times.update(saved)))
+        health = dict(router_module._provider_health_cache)
+        self.addCleanup(lambda: (router_module._response_times.clear(), router_module._response_times.update(saved),
+                                 router_module._provider_health_cache.clear(),
+                                 router_module._provider_health_cache.update(health)))
+        router_module._provider_health_cache.clear()
         router_module._response_times.clear()
         router_module._response_times.update({("claude-cli", "plan"): 31000.0, ("codex-cli", "plan"): 9000.0,
                                               ("claude-cli", "quick"): 2500.0, ("codex-cli", "quick"): 5100.0})

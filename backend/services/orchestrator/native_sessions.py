@@ -87,17 +87,18 @@ async def save_native_session(
         logger.debug("cli_native_sessions save skipped", exc_info=True)
 
 
-async def last_ask_reply_id(db: Optional[aiosqlite.Connection], session_id: Optional[int], provider_id: str) -> int:
-    """Message id of this provider's latest Ask-project reply in the chat, or 0."""
+async def last_ask_reply_id(db: Optional[aiosqlite.Connection], session_id: Optional[int], provider_id: str,
+                            mode: str = "ask") -> int:
+    """Message id of this provider's latest reply in the chat in this mode (ask or lead), or 0."""
     if db is None or session_id is None:
         return 0
     try:
         async with db.execute(
             """SELECT id FROM messages WHERE session_id = ? AND role = 'assistant'
-                 AND json_extract(metadata, '$.mode') = 'ask'
+                 AND json_extract(metadata, '$.mode') = ?
                  AND json_extract(metadata, '$.provider_id') = ?
                ORDER BY id DESC LIMIT 1""",
-            (int(session_id), provider_id),
+            (int(session_id), mode, provider_id),
         ) as cur:
             row = await cur.fetchone()
     except (aiosqlite.Error, ValueError):

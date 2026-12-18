@@ -7,9 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
-- "Run my project" starts the project's own dev command (from package.json, or Django's runserver) in one of the project's terminal panels, as Claude Code keeps a background shell. The server keeps running after the reply, which gives the local URL, an error, or the question the server is waiting on (such as Next.js offering an upgrade). A server already running in a panel is not started twice. Before, a worker started it in a read-only sandbox or the server ended with the worker.
-- Questions about the terminal ("can you see the terminal?", "what is it asking?") include the recent output of the project's open panels, with secrets masked. Workers still cannot type into a panel.
-- Questions such as "Can I add my newest work?" or "How do I add a project?" read the project files and name the file and fields to change, instead of going to the planner with no files.
+- **A lead agent runs every Auto request in a project.** Auto no longer sorts messages with keyword rules and a planner that could not see the files. The message goes straight to one agent working in the project folder, as in Claude Code or Codex: it reads, edits, runs commands and checks, and keeps its own session for the chat, so it remembers the conversation. Ask, Plan and Team workflow work as before.
+- Who leads: the project's **Lead agent** setting in Team & instructions, or a model picked in the chat. Otherwise the strongest signed-in agent with quota leads: Claude Code, then Codex, then Antigravity. If the lead is signed out or reaches its limit, the next one takes over and the chat says so. A model picked in the chat never switches silently. With no agent signed in, an API key answers general questions and the chat explains how to sign in (Antigravity works with a free Google account).
+- The lead has Orchestrator's team tools: start a dev server or watcher in the project's terminal panel, where it keeps running after the reply; read the panels; answer a menu or question a program there waits on; and hand a part of the work to Claude Code, Codex or Antigravity and get its report. Codex as lead may use the network, so installs work, and skips ChatGPT apps, which added about 85k tokens to every call.
+- Questions about the terminal include the recent output of the project's open panels, with secrets masked.
 - A worker asked to install, build or serve may run commands even when the plan marked it read-only; it still does not edit source files.
 - An English message gets an English answer, even after earlier messages in Bengali.
 - Workers and terminals no longer inherit the app's own PORT, so a dev server does not try to take the app's port.

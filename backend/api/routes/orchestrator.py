@@ -4,7 +4,7 @@ Handles task dispatching and orchestrator configuration.
 """
 
 from typing import Dict, Any, List, Literal, Optional, AsyncIterator
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from datetime import datetime, timezone
 from pydantic import BaseModel
@@ -1015,10 +1015,10 @@ async def _plan_chat_request(
             return direct
 
     policy = ctx.task_state["policy"]
-    from backend.services.orchestrator.policy import narrow_edit
-    explicit = (request.model_name not in (None, "", "auto", "codex-cli", "claude-cli", "gemini-cli") or request.planner_provider or request.provider_id)
-    local_edit = request.mode == "auto" and not ctx.task_state.get("attachments") and narrow_edit(ctx.user_message)
-    planner = policy.routes.get("planner") if not (explicit or local_edit) else None
+    # A model picked in the chat wins. Otherwise the project's "Lead agent" (stored as the planner
+    # role) leads Auto and plans Team runs, ahead of the global Orchestrator model.
+    explicit = bool(request.planner_provider or request.provider_id)
+    planner = policy.routes.get("planner") if not explicit else None
     ctx.task_state["project_planner"] = bool(planner)
     if planner:
         from backend.services.orchestrator.workflow import WORKERS
@@ -1598,3 +1598,24 @@ async def review_agent_outputs(
         tokens_used=tokens_used,
         metadata=metadata,
     )
+
+
+class LeadToolCall(BaseModel):
+    command: Optional[str] = None
+    agent: Optional[str] = None
+    task: Optional[str] = None
+    read_only: Optional[bool] = None
+    keys: Optional[List[str]] = None
+
+
+@router.post("/lead-tools/{tool}")
+async def lead_tool(tool: Literal["run_in_terminal", "read_terminals", "answer_terminal", "delegate"], call: LeadToolCall,
+                    request: Request, db: aiosqlite.Connection = Depends(get_db)) -> Dict[str, str]:
+    """Team tools for the lead agent's MCP server. Authorized by the token of a running lead turn."""
+    from backend.services.orchestrator import lead
+    header = request.headers.get("authorization", "")
+    turn = lead.turn_for(header.removeprefix("Bearer ").strip()) if header.startswith("Bearer ") else None
+    if turn is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This lead turn has ended.")
+    text = await lead.handle_tool(get_orchestrator_engine(), db, turn, tool, call.model_dump(exclude_none=True))
+    return {"text": text}

@@ -210,12 +210,11 @@ class FastRoutingAndCancelTests(unittest.IsolatedAsyncioTestCase):
             patch.object(engine.router, "health_check_all") as health_all,
             patch.object(engine.router, "complete_with_fallback", side_effect=fake_complete),
         ):
-            plan = await engine.run(self.db, 1, ctx, mode="auto")
+            plan = await engine.run(self.db, 1, ctx, mode="ask")
 
         health_all.assert_not_called()
         self.assertEqual(plan.divisions, [])
         self.assertEqual(plan.metadata["mode"], "ask")
-        self.assertEqual(plan.metadata["auto_decision"]["strategy"], "ask")
         joined = "\n".join(m.content for m in captured_messages)
         self.assertIn("demo-portfolio", joined)
 
@@ -239,7 +238,7 @@ class FastRoutingAndCancelTests(unittest.IsolatedAsyncioTestCase):
             patch.object(engine.router, "complete_with_fallback", side_effect=fake_complete),
         ):
             # The chat sends the global Orchestrator model when none is picked in the chat.
-            await engine.run(self.db, 1, ctx, model="claude-opus-5-5", mode="auto")
+            await engine.run(self.db, 1, ctx, model="claude-opus-5-5", mode="ask")
         self.assertEqual((seen["preferred_provider_id"], seen["model"], seen["effort"]),
                          ("codex-cli", "gpt-6-astra", "high"))
 

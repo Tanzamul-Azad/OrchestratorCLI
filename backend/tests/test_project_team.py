@@ -357,43 +357,70 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("connected CLI", result.content)
             complete.assert_not_called()
 
-    async def test_auto_dispatch_without_planner_calls(self):
+    async def test_auto_in_a_project_goes_to_the_lead_agent(self):
         from backend.services.orchestrator.core import OrchestratorEngine
+        from backend.services.orchestrator.router import RoutingDecision
         from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
         engine = OrchestratorEngine()
         ctx = SharedContext(1, str(self.root))
-        ctx.task_state.update(policy=Policy(isolated=True), project_planner=True)
-        with (patch.object(engine.router, "health_check_all", return_value=[
-                  ProviderHealth(slug + "-cli", ProviderHealthStatus.HEALTHY) for slug in ("codex", "gemini")]),
+        ctx.task_state.update(policy=Policy(isolated=True))
+        healthy = [ProviderHealth(slug + "-cli", ProviderHealthStatus.HEALTHY) for slug in ("codex", "gemini")]
+        with (patch.object(engine.router, "health_check_all", return_value=healthy),
               patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
               patch.object(engine.router, "complete_with_fallback") as complete):
-            for text, strategy, count in [
-                ("Create a simple offline game with keyboard controls.", "single", 1),
-                ("Build two independent modules.\n- sum.js: Total the confirmed items for each user.\n"
-                 "- days.js: Count distinct dates in a list of UTC timestamps.", "team", 3),
-            ]:
-                ctx.user_message = text
-                plan = await engine.run(self.db, 1, ctx, preferred_provider_key="codex-cli")
-                self.assertEqual(plan.to_metadata_dict()["auto_decision"]["strategy"], strategy)
-                self.assertEqual(len(plan.divisions), count)
-            complete.assert_not_called()
-            from backend.services.orchestrator.router import RoutingDecision
             complete.return_value = (
-                CompletionResult("Portfolio summary", "claude-sonnet-5-5", "claude-cli", tokens_used=95),
-                RoutingDecision("claude-cli", "claude-sonnet-5-5", "primary provider"),
+                CompletionResult("Portfolio summary", "gpt-6-astra", "codex-cli", tokens_used=95),
+                RoutingDecision("codex-cli", "gpt-6-astra", "primary provider"),
             )
-            ctx.user_message = "Portfolio er current obostha check kore bolo?"
-            plan = await engine.run(self.db, 1, ctx)
-            self.assertEqual(plan.content, "Portfolio summary")
-            self.assertEqual(plan.divisions, [])
-            self.assertEqual(plan.metadata["mode"], "ask")
-            self.assertEqual(plan.metadata["auto_decision"]["strategy"], "ask")
-            complete.assert_awaited_once()
-            self.assertEqual(complete.await_args.kwargs["read_workspace"], str(self.root))
-            self.assertTrue(complete.await_args.kwargs["quick"])
-            self.assertTrue(complete.await_args.kwargs["local_tools"])
+            # No keyword decides the route: a question, a build and a narrow read all reach the lead.
+            for text in ("Portfolio er current obostha check kore bolo?",
+                         "Create a simple offline game with keyboard controls.",
+                         "Read only data.csv and count paid orders."):
+                ctx.user_message = text
+                plan = await engine.run(self.db, 1, ctx)
+                self.assertEqual(plan.divisions, [])
+                self.assertEqual(plan.metadata["mode"], "lead")
+                self.assertEqual(plan.metadata["auto_decision"]["strategy"], "lead")
+                kwargs = complete.await_args.kwargs
+                self.assertTrue(kwargs["lead"])
+                self.assertEqual(kwargs["read_workspace"], str(self.root))
+                self.assertEqual(kwargs["session_mode"], "lead")
+                self.assertIn("orchestrator", kwargs["mcp_servers"])
+                # Claude is not signed in, so Codex leads and Antigravity is next.
+                self.assertEqual([c.provider_id for c in complete.await_args.args[0]], ["codex-cli", "gemini-cli"])
+                self.assertIn("lead agent", complete.await_args.args[1][0].content)
 
-    async def test_single_read_no_planner_and_unchanged_team_contract(self):
+            # The project's lead setting comes first; when it is signed out, the next agent leads.
+            ctx.task_state["project_planner"] = True
+            seen = []
+            ctx.on_activity = seen.append
+            await engine.run(self.db, 1, ctx, preferred_provider_key="claude-cli", model="claude-opus-5-5")
+            self.assertEqual(complete.await_args.kwargs["preferred_provider_id"], "codex-cli")
+            self.assertIsNone(complete.await_args.kwargs["model"])
+            self.assertTrue(any("Codex is leading" in line for line in seen))
+
+            # A model picked in the chat is strict: no silent takeover.
+            ctx.task_state["project_planner"] = False
+            calls = complete.await_count
+            plan = await engine.run(self.db, 1, ctx, preferred_provider_key="claude-cli")
+            self.assertIn("not signed in", plan.content)
+            self.assertEqual(complete.await_count, calls)
+
+    async def test_no_signed_in_agent_says_how_to_continue(self):
+        from backend.services.orchestrator.core import OrchestratorEngine
+        engine = OrchestratorEngine()
+        ctx = SharedContext(1, str(self.root), "run my project")
+        # No CLI is signed in and no API key is set (a developer's .env may hold one).
+        with (patch.object(engine.router, "health_check_all", return_value=[]),
+              patch.object(engine, "load_llm_configs", return_value=[]),
+              patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
+              patch.object(engine.router, "complete_with_fallback") as complete):
+            plan = await engine.run(self.db, 1, ctx)
+        complete.assert_not_called()
+        self.assertIn("No agent is signed in", plan.content)
+        self.assertIn("Antigravity", plan.content)
+
+    async def test_team_and_plan_keep_the_budget_check(self):
         from backend.services.orchestrator.core import OrchestratorEngine
         from backend.services.providers.base import ProviderHealth, ProviderHealthStatus
         engine = OrchestratorEngine()
@@ -403,10 +430,6 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
                   ProviderHealth("codex-cli",ProviderHealthStatus.HEALTHY)]),
               patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
               patch.object(engine.router, "complete_with_fallback") as complete):
-            plan = await engine.run(self.db,1,ctx)
-            self.assertEqual(plan.model, "local-dispatch")
-            self.assertTrue(plan.divisions[0].read_only)
-            self.assertEqual(plan.divisions[0].reads_files,["data.csv"])
             for mode in ["team","plan"]:
                 other = await engine.run(self.db,1,ctx,mode=mode)
                 self.assertIn("budget",other.content)

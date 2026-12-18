@@ -137,6 +137,10 @@ class ProviderRouter:
                 for c in available
             }
             ordered_available = sorted(available, key=lambda c: (is_warn(c), latencies.get(c.provider_id, 9999), c.priority))
+        elif strategy == "lead":
+            # The strongest agent leads; one near its limit goes after the others.
+            from .lead import LEAD_RANK
+            ordered_available = sorted(available, key=lambda c: (is_warn(c), LEAD_RANK.get(c.provider_id, 9), c.priority))
         elif strategy in ("round_robin", "round-robin"):
             normal_available = [c for c in available if (c.extra or {}).get("quota_status") != "warn"]
             warn_available = [c for c in available if (c.extra or {}).get("quota_status") == "warn"]
@@ -182,6 +186,8 @@ class ProviderRouter:
         persist_session: bool = False,
         session_mode: str = "ask",
         resume_prompt: Optional[Union[str, Dict[str, str]]] = None,
+        lead: bool = False,
+        mcp_servers: Optional[Dict[str, Any]] = None,
     ) -> Tuple[CompletionResult, RoutingDecision]:
         lane = call_lane(quick, read_workspace, tier)
         ordered = self.order_configs(
@@ -226,7 +232,8 @@ class ProviderRouter:
             if not impl or not impl.is_configured(cfg):
                 continue
 
-            max_attempts = 1 if quick else self.max_retries
+            # A lead may have edited files before it failed: never run the same turn twice.
+            max_attempts = 1 if quick or lead else self.max_retries
             slug = cfg.provider_id.removesuffix("-cli")
             choice = None
             if cfg.extra.get("profile_limited"):
@@ -272,8 +279,12 @@ class ProviderRouter:
                             and cfg.extra.get("cli_subscription") else None
                         ),
                         "on_activity": on_activity,
-                        "on_answer_delta": on_answer_delta if quick else None,
+                        "on_answer_delta": on_answer_delta if quick or lead else None,
                     }
+                    if lead:
+                        req_meta["lead"] = True
+                        if mcp_servers:
+                            req_meta["mcp_servers"] = mcp_servers
                     if image_paths:
                         req_meta["image_paths"] = list(image_paths)
                     if persist_session and cfg.extra.get("cli_subscription") and read_workspace:
