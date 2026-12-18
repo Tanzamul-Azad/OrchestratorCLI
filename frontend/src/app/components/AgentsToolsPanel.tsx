@@ -37,7 +37,7 @@ export function AgentsToolsPanel() {
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <div className="rounded-xl border border-zinc-200/70 bg-white/60 p-3 dark:border-white/[0.07] dark:bg-zinc-950/40">
-        <div className="font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+        <div className="font-medium text-2xs tracking-[0.2em] text-fg-subtle">
           A2A agents
         </div>
         <ul className="mt-2 space-y-1.5">
@@ -56,7 +56,7 @@ export function AgentsToolsPanel() {
         </ul>
       </div>
       <div className="rounded-xl border border-zinc-200/70 bg-white/60 p-3 dark:border-white/[0.07] dark:bg-zinc-950/40">
-        <div className="font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+        <div className="font-medium text-2xs tracking-[0.2em] text-fg-subtle">
           MCP tools
         </div>
         <ul className="mt-2 space-y-1.5">

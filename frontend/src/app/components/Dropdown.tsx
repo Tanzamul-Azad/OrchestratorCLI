@@ -139,7 +139,7 @@ export function Dropdown<T extends string>({
                   }}
                   className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition hover:bg-surface-hover ${
                     mono ? "font-mono" : ""
-                  } ${o === value ? "text-indigo-600 dark:text-indigo-300" : "text-fg-muted"}`}
+                  } ${o === value ? "text-violet-600 dark:text-violet-300" : "text-fg-muted"}`}
                 >
                   {labels?.[o] ?? o}
                   {o === value && <Check className="h-3 w-3" />}

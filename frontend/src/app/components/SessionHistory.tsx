@@ -43,7 +43,7 @@ const StatusBadge = ({ s }: { s: SessionEntry["status"] }) => {
       Icon: CircleCheck,
     },
     active: {
-      cls: "border-indigo-300/40 bg-indigo-50 text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300",
+      cls: "border-violet-300/40 bg-violet-50 text-violet-700 dark:border-violet-400/20 dark:bg-violet-400/10 dark:text-violet-300",
       Icon: Loader2,
     },
     paused: {
@@ -57,7 +57,7 @@ const StatusBadge = ({ s }: { s: SessionEntry["status"] }) => {
   }[s];
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-2xs uppercase tracking-wider ${map.cls}`}
+      className={`font-medium inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-2xs ${map.cls}`}
     >
       <map.Icon className={`h-2.5 w-2.5 ${s === "active" ? "animate-spin" : ""}`} />
       {s}
@@ -113,7 +113,7 @@ export function SessionHistory() {
 
   if (isLoading) {
     return (
-      <div className="space-y-2 animate-pulse">
+      <div className="space-y-2 motion-safe:animate-pulse" role="status" aria-label="Loading sessions">
         {Array.from({ length: 3 }).map((_, i) => (
           <div
             key={i}
@@ -216,7 +216,7 @@ export function SessionHistory() {
                   >
                     <div className="space-y-3 border-t border-zinc-200/70 px-4 py-3 text-xs text-zinc-700 dark:border-white/[0.05] dark:text-zinc-300">
                       <div>
-                        <div className="mb-1 font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+                        <div className="font-medium mb-1 text-2xs tracking-[0.2em] text-fg-subtle">
                           Summary
                         </div>
                         <p className="leading-relaxed">
@@ -225,14 +225,14 @@ export function SessionHistory() {
                       </div>
                       {(detail?.artifacts ?? s.artifacts).length > 0 && (
                         <div>
-                          <div className="mb-1 font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+                          <div className="font-medium mb-1 text-2xs tracking-[0.2em] text-fg-subtle">
                             Artifacts
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {(detail?.artifacts ?? s.artifacts).map((a) => (
                               <span
                                 key={a}
-                                className="inline-flex items-center gap-1 rounded-md border border-indigo-200/70 bg-indigo-50 px-1.5 py-0.5 font-mono text-2xs text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300"
+                                className="inline-flex items-center gap-1 rounded-md border border-violet-200/70 bg-violet-50 px-1.5 py-0.5 font-mono text-2xs text-violet-700 dark:border-violet-400/20 dark:bg-violet-400/10 dark:text-violet-300"
                               >
                                 <FileText className="h-2.5 w-2.5" />
                                 {a}

@@ -223,7 +223,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-zinc-200/70 bg-white/40 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950/30">
+    <section className="overflow-hidden rounded-xl border border-line bg-surface-panel">
       <div
         role="button"
         tabIndex={0}

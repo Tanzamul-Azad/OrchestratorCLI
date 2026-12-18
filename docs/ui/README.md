@@ -1,11 +1,13 @@
 # UI polish for 0.9.2-beta.16
 
-Visual and interaction changes to the desktop frontend. Nothing here changes
-behaviour, API calls or the backend.
+Visual and interaction changes to the desktop frontend and the download site.
+Nothing here changes behaviour, API calls or the backend.
 
 ## Screenshots
 
-`before/` is the app before these changes and `after/` is the app with them.
+`before/` is the app before any of this work. `polished/` is the app after the
+first pass (tokens, components, accessibility). `after/` is the app after the
+second pass, which removed decorative effects (see the last section).
 Each main screen appears in dark and light at 1280×800. Workspace, chat,
 Settings and Team & instructions also appear at 900 px wide (`-900`).
 
@@ -21,6 +23,10 @@ Settings and Team & instructions also appear at 900 px wide (`-900`).
 | `team` | Team & instructions dialog |
 | `palette` | Command palette (Ctrl+K) |
 | `onboarding` | First-run setup |
+
+`site/` has the download site's homepage (getorchestrator.tech) at 1280 px,
+before and after, in dark and light. The old site was dark only, so its two
+"before" shots are identical.
 
 How the screenshots were made: a headless browser ran against a local backend
 holding a copy of the app database. Every request that would change data was
@@ -82,3 +88,52 @@ notice. Email addresses were replaced with `example.com` addresses.
   and Monitor layouts.
 
 Feature names and keyboard shortcuts are unchanged.
+
+## Second pass: removing the decorative look
+
+Gradients, glow, glass blur, sparkle icons and pulsing decoration make an
+interface look machine-made. None of them carried information, so they were
+removed. The aim is neutral surfaces, one accent colour (the logo's violet),
+flat layers with thin borders, and monospace only for paths, code, versions and
+keys.
+
+### Desktop app
+
+| Removed | Where | Why |
+| --- | --- | --- |
+| Gradient text, gradient card and glowing logo | Settings → About | Decoration. The card is now a plain raised surface. |
+| Gradient background, radial glow and glow filter | Orchestrator graph | They blurred the data. The graph now sits on a flat sunken surface. |
+| Glass panels (`backdrop-blur` on semi-transparent fills) | Context files, Processes, graph details, voice panel | Hard to read over moving content. Replaced with solid surfaces. |
+| Blur behind overlays | Dialogs, command palette, folder picker, mobile sidebar | The dim layer alone separates the layers. |
+| Glow shadow and gradient bars | Voice dictation | Solid colours. The bars still move while recording, because that shows the microphone is live. |
+| Sparkle icons | Context files, graph, terminal "Ask" button | They don't mean anything specific. Replaced with icons that do: a generated-file icon, info, activity, a chat bubble. |
+| Indigo, fuchsia and purple classes | Seven components | One accent hue instead of three. |
+| Grid background pattern and the lilac radial behind empty terminals | Global CSS | Unused or decorative. |
+| Uppercase monospace labels (24) | Settings, sessions, artifacts, tools, quota and others | Read as template chrome. Now sentence case in the UI font. The font-size choices read "Small / Medium / Large" instead of "SM / MD / LG", and the status badges read "Configured / Needs setup". |
+
+Pulses that remain all show a live state: running, streaming, busy chats,
+installing, saving, syncing, and the recording waveform. Each one uses
+`motion-safe:`, so it stops under reduced motion. Loading skeletons also keep
+their pulse, because they mark real loading.
+
+The accent colour the user picks in Settings is a preference and was not
+changed.
+
+### Download site
+
+| Removed or changed | Why |
+| --- | --- |
+| Glowing 3D purple ring and its animated light trails | Generic "AI" art that says nothing about the product. The hero now shows the working routing example: one brief split into stages, each with a model. |
+| Lilac second line of the headline | Colouring part of a headline is a template tell. The headline now states what the product does: "Run Claude Code, Codex and Antigravity on one project." |
+| "01 / HOW IT WORKS"-style uppercase monospace labels | These sections are not a sequence, so numbering them was misleading. Plain headings with one sentence of context replace them. Numbers stay on the setup steps and the stages, which are sequences. |
+| Purple gradient card, glowing dot, glow on CTA hover | Decoration. The card is a flat surface with a thin border, and the button is a solid accent. |
+| −6.6% letter-spacing on headings | Cramped. Now −2.5% or less. |
+| Dark-only colours | The site now follows the system's light or dark setting. |
+
+A fixed type scale (13 / 15 / 16 / 18 / 22 / 30 / 44 px) and a small set of
+tokens (background, surface, line, text, muted, accent) replace the one-off
+values.
+
+The local design demo (`downloader_page/src/app/demo`, opened at `/demo` in
+development only) is not shipped to visitors, so it was left as it is. Most of
+the site's gradient and sparkle matches are in that folder.

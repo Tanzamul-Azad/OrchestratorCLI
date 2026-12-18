@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
-  Sparkles,
+  MessageSquareText,
   Terminal as TerminalIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -57,7 +57,7 @@ export type CliRuntime = {
 const stateMap = {
   executing: {
     label: "Running",
-    dot: "bg-emerald-500 animate-pulse",
+    dot: "bg-emerald-500 motion-safe:animate-pulse",
     cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   },
   idle: {
@@ -781,7 +781,7 @@ export function TerminalCard({
                 : "border-zinc-200 text-zinc-500 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <MessageSquareText className="h-3.5 w-3.5" />
           </button>
 
           <div className="relative">

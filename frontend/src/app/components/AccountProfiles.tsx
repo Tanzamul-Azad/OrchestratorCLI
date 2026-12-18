@@ -98,7 +98,7 @@ export function AccountProfiles() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <strong>{names[p.slug]} · {p.label}</strong>
-            {!!p.active && <span className="ml-2 text-indigo-500">Selected</span>}
+            {!!p.active && <span className="ml-2 text-violet-500">Selected</span>}
             <div className="mt-1 text-fg-subtle">{p.account || (busy ? "Checking account…" : "Identity unverified")}
               {p.account && p.remaining != null && " · " + Math.round(p.remaining*100) + "% remaining"}
             </div>

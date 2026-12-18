@@ -435,7 +435,7 @@ function GeneralPanel() {
                   setPathError(null);
                 }}
                 placeholder="~/projects/your-app or C:\Projects\app"
-                className="flex-1 rounded-lg border border-zinc-200/70 bg-white px-3 py-1.5 font-mono text-xs text-zinc-800 outline-none focus:border-indigo-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+                className="flex-1 rounded-lg border border-zinc-200/70 bg-white px-3 py-1.5 font-mono text-xs text-zinc-800 outline-none focus:border-violet-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
               />
               <button
                 type="button"
@@ -487,15 +487,17 @@ function GeneralPanel() {
             {(["sm", "md", "lg"] as const).map((s) => (
               <button
                 key={s}
+                type="button"
+                aria-pressed={prefs.fontSize === s}
                 onClick={() => setPrefs((p) => ({ ...p, fontSize: s }))}
-                className={`rounded-md px-2 py-1 font-mono text-2xs uppercase ${
+                className={`rounded-md px-2 py-1 text-2xs font-medium ${
                   prefs.fontSize === s
                     ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
                     : "border border-zinc-200/70 bg-white text-zinc-600 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300"
                 }`}
               >
-                <Type className="mr-1 inline h-2.5 w-2.5" />
-                {s}
+                <Type className="mr-1 inline h-2.5 w-2.5" aria-hidden="true" />
+                {{ sm: "Small", md: "Medium", lg: "Large" }[s]}
               </button>
             ))}
           </div>
@@ -517,7 +519,7 @@ function GeneralPanel() {
                   boxShadow: active ? `0 0 0 2px ${c}66` : undefined,
                 }}
               >
-                {active && <Check className="h-3 w-3 text-white drop-shadow" />}
+                {active && <Check className="h-3 w-3 text-white" />}
               </button>
               );
             })}
@@ -619,7 +621,7 @@ function ProvidersPanel() {
       </div>
 
       {customCount !== null && customCount > 0 && (
-        <div className="mt-6 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-3 text-xs text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <div className="mt-6 rounded-xl border border-dashed border-violet-200 bg-violet-50/40 px-4 py-3 text-xs text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-200">
           {customCount} custom {customCount === 1 ? "CLI is" : "CLIs are"} also available —
           registered executables that surface alongside the bundled providers.
           Manage them in the <span className="font-medium">Custom CLIs</span> tab.
@@ -793,13 +795,13 @@ function ProviderRow({
           <div className="flex items-center gap-2">
             <span className="truncate text-ui text-fg">{p.name}</span>
             <span
-              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-2xs uppercase tracking-wider ${
+              className={`shrink-0 rounded-md border px-1.5 py-0.5 text-2xs font-medium ${
                 p.configured
                   ? "border-emerald-300/40 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300"
                   : "border-amber-300/40 bg-amber-50 text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/[0.08] dark:text-amber-300"
               }`}
             >
-              {p.configured ? "configured" : "needs setup"}
+              {p.configured ? "Configured" : "Needs setup"}
             </span>
           </div>
           <div className="mt-0.5 truncate font-mono text-2xs text-fg-subtle">
@@ -822,7 +824,7 @@ function ProviderRow({
           {!credLoading && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+              <label className="font-medium mb-1 block text-2xs tracking-[0.2em] text-fg-subtle">
                 Auth method
               </label>
               <Dropdown
@@ -833,7 +835,7 @@ function ProviderRow({
               />
             </div>
             <div>
-              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+              <label className="font-medium mb-1 block text-2xs tracking-[0.2em] text-fg-subtle">
                 Model
               </label>
               <Dropdown
@@ -846,7 +848,7 @@ function ProviderRow({
           )}
           {!credLoading && (p.authMethod === "ssh" ? (
             <div>
-              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+              <label className="font-medium mb-1 block text-2xs tracking-[0.2em] text-fg-subtle">
                 Host
               </label>
               <input
@@ -879,7 +881,7 @@ function ProviderRow({
             </div>
           ) : (
             <div>
-              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+              <label className="font-medium mb-1 block text-2xs tracking-[0.2em] text-fg-subtle">
                 Secret
               </label>
               <div className="flex items-center gap-1">
@@ -912,7 +914,7 @@ function ProviderRow({
           {!credLoading && <CliInstallHint providerId={p.id} />}
           {!credLoading && (
           <div>
-            <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+            <label className="font-medium mb-1 block text-2xs tracking-[0.2em] text-fg-subtle">
               Daily cap (USD)
             </label>
             <input
@@ -1560,7 +1562,7 @@ function CliSetupPanel() {
           <button
             onClick={() => void runInstall(null)}
             disabled={isInstalling || !status?.node?.installed}
-            className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-600"
+            className="flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-50 dark:bg-violet-500 dark:hover:bg-violet-600"
           >
             Install All
           </button>
@@ -1615,14 +1617,14 @@ function CliSetupPanel() {
           {isInstalling && (
             <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden mb-3">
               <div 
-                className="bg-indigo-500 h-full transition-all duration-300" 
+                className="bg-violet-500 h-full transition-all duration-300" 
                 style={{ width: `${progress}%` }}
               />
             </div>
           )}
           <div className="max-h-48 overflow-y-auto space-y-1 pr-2">
             {logs.map((log, index) => (
-              <div key={index} className={log.includes("[ERROR]") ? "text-rose-400" : log.includes("[SYSTEM]") ? "text-indigo-400" : ""}>
+              <div key={index} className={log.includes("[ERROR]") ? "text-rose-400" : log.includes("[SYSTEM]") ? "text-violet-400" : ""}>
                 {log}
               </div>
             ))}
@@ -1690,7 +1692,7 @@ function CliSetupPanel() {
                   <button
                     onClick={() => void runInstall(cli.slug)}
                     disabled={isInstalling || !status?.node?.installed}
-                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${cli.installed ? "border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:text-zinc-400" : "bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"}`}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${cli.installed ? "border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:text-zinc-400" : "bg-violet-600 text-white hover:bg-violet-700 dark:bg-violet-500 dark:hover:bg-violet-600"}`}
                   >
                     {cli.installed ? "Reinstall" : "Install"}
                   </button>
@@ -1747,15 +1749,15 @@ function AboutPanel() {
   return (
     <>
       <SectionTitle title="About" sub="One project. Your team of agents." />
-      <div className="rounded-2xl border border-zinc-200/70 bg-gradient-to-br from-indigo-50 to-white px-6 py-6 dark:border-white/[0.06] dark:from-indigo-500/[0.06] dark:to-zinc-950/40">
+      <div className="rounded-xl border border-line bg-surface-raised px-6 py-6">
         <div className="flex items-center gap-3">
-          <OrchestratorLogo size={40} className="drop-shadow-[0_0_18px_rgba(139,92,246,0.55)]" />
+          <OrchestratorLogo size={40} />
           <div>
-            <div className="bg-gradient-to-r from-indigo-400 via-violet-400 to-fuchsia-400 bg-clip-text text-sm tracking-tight text-transparent">
+            <div className="text-sm font-semibold tracking-tight text-fg">
               Orchestrator
             </div>
-            <div className="font-mono text-2xs uppercase tracking-[0.22em] text-fg-subtle">
-              v{appVersion} · single-user desktop
+            <div className="text-xs text-fg-subtle">
+              Version <span className="font-mono">{appVersion}</span>, single-user desktop app
             </div>
           </div>
         </div>
@@ -1793,7 +1795,7 @@ function AboutPanel() {
             </span>
           )}
           {updateStatus === "available" && availableVersion && (
-            <span className="flex items-center gap-1 rounded-md border border-indigo-300/40 bg-indigo-50 px-1.5 py-0.5 font-mono text-2xs text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/[0.08] dark:text-indigo-300">
+            <span className="flex items-center gap-1 rounded-md border border-violet-300/40 bg-violet-50 px-1.5 py-0.5 font-mono text-2xs text-violet-700 dark:border-violet-400/20 dark:bg-violet-400/[0.08] dark:text-violet-300">
               v{availableVersion} available{appVersion.includes("-") ? " · Manual install" : " · Downloading…"}
             </span>
           )}
@@ -1831,4 +1833,4 @@ function AboutPanel() {
 }
 
 const inp =
-  "rounded-md border border-zinc-200/70 bg-white px-2 py-1.5 text-xs text-zinc-800 outline-none focus:border-indigo-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200";
+  "rounded-md border border-zinc-200/70 bg-white px-2 py-1.5 text-xs text-zinc-800 outline-none focus:border-violet-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200";

@@ -98,12 +98,12 @@ export function QuotaBar({
   return (
     <div className="mt-2 flex flex-col gap-0.5">
       <div className="flex items-center justify-between gap-2">
-        <span className={`font-mono text-2xs uppercase tracking-wider ${labelColor(pct)}`}>
+        <span className={`font-medium text-2xs ${labelColor(pct)}`}>
           quota {sl}
         </span>
         <div className="flex items-center gap-1.5">
           {showHandedOff && (
-            <span className="rounded-md border border-amber-300/50 bg-amber-50 px-1.5 py-0.5 font-mono text-2xs uppercase tracking-wider text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/[0.08] dark:text-amber-300">
+            <span className="font-medium rounded-md border border-amber-300/50 bg-amber-50 px-1.5 py-0.5 text-2xs text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/[0.08] dark:text-amber-300">
               handed off
             </span>
           )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Activity, Pause, Play, Send, Sparkles, User } from "lucide-react";
+import { Activity, Info, Pause, Play, Send, User } from "lucide-react";
 import { OrchestratorLogo } from "./OrchestratorLogo";
 import { apiFetch } from "../lib/api";
 import { usePolling } from "../lib/usePolling";
@@ -265,16 +265,9 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
       </div>
 
       <div className="grid min-h-0 flex-1 gap-3 p-4 lg:grid-cols-[1.05fr_1fr]">
-        <div className="relative min-h-[320px] rounded-lg border border-zinc-200/70 bg-gradient-to-br from-zinc-50 to-white dark:border-white/[0.05] dark:from-zinc-950/60 dark:to-black/40">
+        <div className="relative min-h-[320px] rounded-lg border border-line bg-surface-sunken">
           <svg viewBox={`0 0 ${width} ${height}`} className="h-full w-full">
             <defs>
-              <radialGradient id="hub-glow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#6366f1" stopOpacity={0.45} />
-                <stop offset="100%" stopColor="#6366f1" stopOpacity={0} />
-              </radialGradient>
-              <filter id="soft-glow">
-                <feGaussianBlur stdDeviation="2.5" />
-              </filter>
               <marker 
                 id="arrow" 
                 viewBox="0 0 10 10" 
@@ -411,7 +404,6 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                           initial={{ cx: 210, cy: 160 }}
                           animate={{ cx: x, cy: y }}
                           transition={{ duration: 1.6, ease: "easeOut" }}
-                          style={{ filter: "url(#soft-glow)" }}
                         />
                       )}
                       <circle
@@ -454,12 +446,11 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   );
                 })}
 
-                <circle cx={210} cy={160} r={60} fill="url(#hub-glow)" />
                 <circle
                   cx={210}
                   cy={160}
                   r={32}
-                  className="fill-white stroke-indigo-300 dark:fill-zinc-950 dark:stroke-indigo-400/50"
+                  className="fill-white stroke-violet-300 dark:fill-zinc-950 dark:stroke-violet-400/50"
                   strokeWidth={1.5}
                 />
                 <text
@@ -479,7 +470,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   textAnchor="middle"
                   fontSize="8"
                   fontFamily="Geist Mono, monospace"
-                  className="fill-indigo-600 dark:fill-indigo-300"
+                  className="fill-violet-600 dark:fill-violet-300"
                 >
                   router
                 </text>
@@ -488,7 +479,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
           </svg>
 
           {/* Details tooltip panel */}
-          <div className="absolute inset-x-3 bottom-3 rounded-lg border border-zinc-200/80 bg-white/80 px-3 py-2 backdrop-blur dark:border-white/[0.06] dark:bg-black/50">
+          <div className="absolute inset-x-3 bottom-3 rounded-md border border-line bg-surface-raised px-3 py-2">
             {hasPlan ? (
               <div className="font-mono text-2xs">
                 {hoveredAgent ? (
@@ -507,7 +498,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   </div>
                 ) : (
                   <div className="text-fg-subtle flex items-center gap-1">
-                    <Sparkles className="h-3 w-3 text-indigo-500" />
+                    <Info className="h-3 w-3 text-fg-subtle" />
                     Hover an agent to view task assignment & file ownership.
                   </div>
                 )}
@@ -522,7 +513,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   className="flex items-center justify-between gap-2 font-mono text-2xs"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <Sparkles className="h-3 w-3 shrink-0 text-fg-subtle" />
+                    <Activity className="h-3 w-3 shrink-0 text-fg-subtle" />
                     <span className="truncate text-fg-muted">
                       {routes[active]?.task}
                     </span>
@@ -546,7 +537,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
 
         <div className="flex min-h-0 flex-col rounded-lg border border-zinc-200/70 bg-zinc-50/50 dark:border-white/[0.06] dark:bg-black/40">
           <div className="flex items-center justify-between border-b border-zinc-200/70 px-3 py-2 dark:border-white/[0.04]">
-            <span className="font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
+            <span className="font-medium text-2xs tracking-[0.2em] text-fg-subtle">
               orchestrator.log
             </span>
             <span className="font-mono text-2xs text-fg-subtle">{logs.length} events</span>
@@ -589,13 +580,13 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
             }}
             className="flex items-center gap-1.5 border-t border-zinc-200/70 bg-white/60 p-2 dark:border-white/[0.04] dark:bg-black/30"
           >
-            <span className="font-mono text-xs text-indigo-500">›</span>
+            <span className="font-mono text-xs text-violet-500">›</span>
             <input
               name="prompt"
               placeholder="dispatch a master prompt to orchestrator…"
               className="flex-1 bg-transparent font-mono text-xs text-zinc-800 outline-none placeholder:text-fg-subtle dark:text-zinc-200"
             />
-            <button className="rounded-md bg-indigo-500 p-1 text-white hover:bg-indigo-600">
+            <button className="rounded-md bg-violet-500 p-1 text-white hover:bg-violet-600">
               <Send className="h-3 w-3" />
             </button>
           </form>

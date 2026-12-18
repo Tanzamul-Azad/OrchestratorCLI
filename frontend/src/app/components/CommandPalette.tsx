@@ -109,7 +109,7 @@ export function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-zinc-950/50 px-4 pt-[16vh] backdrop-blur-[2px]"
+          className="fixed inset-0 z-[80] flex items-start justify-center bg-zinc-950/50 px-4 pt-[16vh]"
         >
           <motion.div
             initial={{ opacity: 0, y: -10, scale: 0.98 }}

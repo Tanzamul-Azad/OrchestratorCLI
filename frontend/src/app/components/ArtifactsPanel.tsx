@@ -111,8 +111,8 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
 
       {Object.entries(grouped).map(([agent, files]) => (
         <div key={agent} className="space-y-1.5 rounded-xl border border-zinc-200/60 bg-zinc-50/50 p-3 dark:border-white/[0.05] dark:bg-white/[0.01]">
-          <div className="flex items-center gap-1.5 font-mono text-2xs uppercase tracking-wider text-fg-subtle">
-            <User className="h-3 w-3 text-indigo-500" />
+          <div className="font-medium flex items-center gap-1.5 text-2xs text-fg-subtle">
+            <User className="h-3 w-3 text-violet-500" />
             <span>Agent: {agent}</span>
           </div>
           <ul className="space-y-1">
@@ -141,7 +141,7 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
 
       {unowned.length > 0 && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 font-mono text-2xs uppercase tracking-wider text-fg-subtle">
+          <div className="font-medium flex items-center gap-1.5 text-2xs text-fg-subtle">
             <FileText className="h-3 w-3" />
             <span>Shared / Unassigned</span>
           </div>

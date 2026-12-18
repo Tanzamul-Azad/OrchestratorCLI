@@ -28,12 +28,12 @@
 .console-grid > div { min-width:0 }
 .console-card { min-width:0 }
 .console-rest { display:flex; position:absolute; inset:0; z-index:10; flex-direction:column; align-items:center; justify-content:center;
-  text-align:center; padding:12px; color:#f1ecff; background:radial-gradient(ellipse at 50% 42%,#1b172a 0%,#0b0d11 70%) }
-.console-rest svg { color:#cab6ff; margin-bottom:10px }
+  text-align:center; padding:12px; color:#f4f4f5; background:#0b0d11 }
+.console-rest svg { color:#a1a1aa; margin-bottom:10px }
 .console-rest strong { letter-spacing:-.025em; font-size:17px; font-weight:650 }
-.console-rest p { font-size:13px; line-height:1.55; color:#b4b1c1; max-width:295px; margin:6px 0 15px; text-wrap:pretty }
-.console-rest button { font-size:13px; font-weight:700; border-radius:8px; background:#e5dbff; color:#1a142e; padding:8px 18px }
-.console-rest button:hover { background:#f4efff }
+.console-rest p { font-size:13px; line-height:1.55; color:#a1a1aa; max-width:295px; margin:6px 0 15px; text-wrap:pretty }
+.console-rest button { font-size:13px; font-weight:700; border-radius:8px; background:#f4f4f5; color:#18181b; padding:8px 18px }
+.console-rest button:hover { background:#ffffff }
 .console-input:not([hidden]) { display:flex; flex:none; align-items:center; gap:10px; padding:10px 14px; background:#13131c; border-top:1px solid #302d3c }
 .console-input:focus-within { box-shadow:inset 0 -2px #b799f6 }
 .console-input > span { color:#cebbff; font-size:14px }

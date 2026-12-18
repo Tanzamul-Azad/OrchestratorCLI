@@ -298,7 +298,7 @@ export function Sidebar({
                         if (p.id) void open(p, c.id);
                         else if (current && confirm("File this older chat under " + current.path + "? Future tasks will use this folder.")) void open(current,c.id,true);
                       }}>
-                      {!!c.busy && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500"/>}
+                      {!!c.busy && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>}
                       <span className="truncate">{c.title}</span>
                     </button>
                     <span className="ml-2 shrink-0 text-2xs font-normal tabular-nums text-fg-subtle group-hover:hidden group-focus-within:hidden">{fmtWhen(Date.parse(c.updated_at))}</span>
@@ -464,7 +464,7 @@ export function Sidebar({
         <>
           <div
             onClick={onCloseMobile}
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden"
+            className="fixed inset-0 z-40 bg-black/50 md:hidden"
           />
           <aside className="fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-line bg-surface-panel md:hidden">
             {content}
