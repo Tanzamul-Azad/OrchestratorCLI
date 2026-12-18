@@ -1708,9 +1708,10 @@ function CliSetupPanel() {
 
 function AboutPanel() {
   const [updateStatus, setUpdateStatus] = useState<
-    "idle" | "checking" | "up-to-date" | "available" | "failed"
+    "idle" | "checking" | "up-to-date" | "available" | "ready" | "failed"
   >("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
+  const [percent, setPercent] = useState<number | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
   const appVersion = window.electronAPI?.appVersion ?? "1.0.0-rc.2";
 
@@ -1727,11 +1728,20 @@ function AboutPanel() {
     const offNotAvailable = api.onUpdateNotAvailable?.(() =>
       setUpdateStatus("up-to-date"),
     );
-    const offFailed = api.onUpdateCheckFailed?.(() => setUpdateStatus("failed"));
+    const offFailed = api.onUpdateCheckFailed?.(() =>
+      setUpdateStatus((s) => (s === "ready" ? s : "failed")),
+    );
+    const offProgress = api.onUpdateProgress?.((p) => setPercent(p.percent));
+    const offDownloaded = api.onUpdateDownloaded?.((info) => {
+      setAvailableVersion(info.version);
+      setUpdateStatus("ready");
+    });
     return () => {
       offAvailable?.();
       offNotAvailable?.();
       offFailed?.();
+      offProgress?.();
+      offDownloaded?.();
     };
   }, []);
 
@@ -1769,11 +1779,14 @@ function AboutPanel() {
         <div className="mt-4 flex items-center gap-3">
           {window.electronAPI?.isMicrosoftStore ? (
             <span className="text-xs text-fg-subtle">Updates are installed by Microsoft Store.</span>
-          ) : appVersion.includes("-") ? (
-            <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
-              className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
-              View beta releases ↗
-            </a>
+          ) : updateStatus === "ready" ? (
+            <button
+              type="button"
+              onClick={() => window.electronAPI?.installUpdate?.()}
+              className="flex items-center gap-1.5 rounded-md bg-violet-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-violet-700"
+            >
+              <RefreshCw className="h-3 w-3" /> Restart to update
+            </button>
           ) : isDesktop ? (
             <button
               type="button"
@@ -1796,7 +1809,12 @@ function AboutPanel() {
           )}
           {updateStatus === "available" && availableVersion && (
             <span className="flex items-center gap-1 rounded-md border border-violet-300/40 bg-violet-50 px-1.5 py-0.5 font-mono text-2xs text-violet-700 dark:border-violet-400/20 dark:bg-violet-400/[0.08] dark:text-violet-300">
-              v{availableVersion} available{appVersion.includes("-") ? " · Manual install" : " · Downloading…"}
+              v{availableVersion} · Downloading{percent !== null ? ` ${percent}%` : "…"}
+            </span>
+          )}
+          {updateStatus === "ready" && availableVersion && (
+            <span role="status" className="text-xs text-fg-muted">
+              v{availableVersion} is downloaded. It installs when you restart or close the app.
             </span>
           )}
           {updateStatus === "failed" && (
@@ -1806,6 +1824,8 @@ function AboutPanel() {
         <div className="mt-4 flex flex-wrap gap-2">
           <a href="https://getorchestrator.tech/" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Download page</a>
+          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Release notes</a>
           <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new" target="_blank" rel="noopener noreferrer"
              className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Report an issue</a>
           <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI#credits" target="_blank" rel="noopener noreferrer"

@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## Unreleased
+
+- **Orchestrator updates itself.** It looks for a newer GitHub release when it starts and every four hours, downloads it in the background, checks its SHA-512 and shows a bar with Restart to update; closing the app installs it too. Release candidates now get updates (before, only final builds looked for them), and an rc build moves on to the final release. Settings > About shows the download progress and a Restart to update button. Builds before 1.0.0-rc.3 still need one manual download.
+
 ## 1.0.0-rc.2 · 19 December 2026
 
 - **A lead agent runs every Auto request in a project.** Auto no longer sorts messages with keyword rules and a planner that could not see the files. The message goes straight to one agent working in the project folder, as in Claude Code or Codex: it reads, edits, runs commands and checks, and keeps its own session for the chat, so it remembers the conversation. Ask, Plan and Team workflow work as before.

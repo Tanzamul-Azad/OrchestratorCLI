@@ -41,7 +41,7 @@ function UpdateBanner({ version, onInstall }: { version: string; onInstall: () =
       <div className="flex items-center gap-1.5">
         <ArrowDownToLine className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
-          Update <strong>v{version}</strong> ready — restart to apply.
+          Orchestrator <strong>v{version}</strong> is ready. Restart to update, or it installs when you close the app.
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -49,7 +49,7 @@ function UpdateBanner({ version, onInstall }: { version: string; onInstall: () =
           onClick={onInstall}
           className="flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-2xs font-medium hover:bg-white/25"
         >
-          <RefreshCw className="h-3 w-3" /> Restart
+          <RefreshCw className="h-3 w-3" /> Restart to update
         </button>
         <button
           onClick={() => setDismissed(true)}
