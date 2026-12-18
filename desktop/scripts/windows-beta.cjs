@@ -6,7 +6,7 @@ const {createHash} = require("node:crypto");
 
 const root = path.resolve(__dirname, "../..");
 const version = require("../package.json").version;
-if (!/^\d+\.\d+\.\d+-beta\.\d+$/.test(version)) throw new Error("Expected a beta version.");
+if (!/^\d+\.\d+\.\d+-(beta|rc)\.\d+$/.test(version)) throw new Error("Expected a beta or release-candidate version.");
 const signed = process.argv.includes("--signed");
 const channel = signed ? version + "-signed" : version;
 const stage = path.join(root, "release", channel);
