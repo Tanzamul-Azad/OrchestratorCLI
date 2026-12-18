@@ -180,3 +180,59 @@ class LeadAgentTests(unittest.TestCase):
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
         self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]},
                          {"run_in_terminal", "read_terminals", "answer_terminal", "delegate"})
+
+
+class TeamOrchestrationTests(unittest.TestCase):
+    def test_parallel_waves_never_share_a_file_between_editors(self):
+        from backend.services.orchestrator.lead import _normalize_tasks, waves
+        tasks = _normalize_tasks({"tasks": [
+            {"agent": "claude", "task": "a", "files": ["./src/a.ts"]},
+            {"agent": "codex", "task": "b", "files": ["src/b.ts"]},
+            {"agent": "gemini", "task": "review", "read_only": True},
+            {"agent": "codex", "task": "c", "files": ["src\\a.ts"]},
+            {"agent": "claude", "task": "d"},
+        ]})
+        self.assertEqual([[t["task"] for t in group] for group in waves(tasks)], [["a", "b", "review"], ["c"], ["d"]])
+        self.assertEqual(_normalize_tasks({"agent": "codex", "task": "x"})[0]["files"], [])
+
+    def test_lead_prompt_names_strengths_and_quota(self):
+        from backend.services.orchestrator.lead import system_prompt
+        text = system_prompt(teammates=["codex", "gemini"], has_tools=True, capacity={"codex": "limited"})
+        self.assertIn("debugging", text)
+        self.assertIn("quota limited", text)
+        self.assertIn("at the same time", text)
+
+    def test_claude_lead_gets_context_limits_only_during_its_run(self):
+        import asyncio
+        from unittest.mock import patch
+        from backend.services.providers import cli_llm
+        seen = {}
+
+        async def fake_run_cli(argv, binary, **kwargs):
+            seen["env"] = cli_llm.build_subscription_env(binary)
+            raise RuntimeError("stop")
+
+        async def run():
+            with (patch.object(cli_llm, "run_cli", fake_run_cli),
+                  patch.object(cli_llm.CLAUDE_CLI_PROVIDER, "resolve_binary", return_value="claude")):
+                with self.assertRaises(RuntimeError):
+                    await cli_llm.CLAUDE_CLI_PROVIDER._run_prompt("hi", None, ".", worker=True, lead=True,
+                                                                  early_finish=False)
+        asyncio.run(run())
+        self.assertEqual(seen["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "160000")
+        self.assertIsNone(cli_llm._EXTRA_ENV.get())
+        codex = " ".join(cli_llm._lead_args("codex", ["codex"], None))
+        self.assertIn("model_auto_compact_token_limit=160000", codex)
+        self.assertIn("features.multi_agent=false", codex)
+
+    def test_lead_is_told_to_wait_once_for_teammates(self):
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        server = Path(__file__).resolve().parents[1] / "services" / "orchestrator" / "team_mcp.py"
+        out = subprocess.run([sys.executable, "-I", str(server)], capture_output=True, text=True,
+                             input='{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n', timeout=20).stdout
+        delegate = next(t for t in json.loads(out.splitlines()[0])["result"]["tools"] if t["name"] == "delegate")
+        self.assertIn("yield_time_ms", delegate["description"])
+        self.assertIn("tasks", delegate["inputSchema"]["properties"])

@@ -51,11 +51,14 @@ TOOLS = [
     {
         "name": "delegate",
         "description": (
-            "Give a self-contained part of the work to a teammate agent and wait for its report. "
-            "Teammates: claude (Claude Code), codex (Codex), gemini (Antigravity). Use it for large or "
-            "parallel work, a second opinion, or a review; do small things yourself. The teammate works "
-            "in the same project folder and does not see this conversation, so write the full task: the "
-            "goal, the files, what not to touch and how to check it."
+            "Give self-contained work to teammate agents and wait for their reports. Teammates: claude "
+            "(Claude Code), codex (Codex), gemini (Antigravity). Pass one task, or several in tasks to run "
+            "them at the same time: reviews and research always run together, and editing tasks run "
+            "together when each names its files and no file is shared. A teammate works in the same "
+            "project folder and does not see this conversation, so write the full task: the goal, the "
+            "files, what not to touch and how to check it. Teammates can take several minutes: wait for the "
+            "call once (in a code cell, begin with `// @exec: {\"yield_time_ms\": 900000}`) instead of "
+            "polling, and do not redo their work meanwhile."
         ),
         "inputSchema": {
             "type": "object",
@@ -63,8 +66,23 @@ TOOLS = [
                 "agent": {"type": "string", "enum": ["claude", "codex", "gemini"]},
                 "task": {"type": "string"},
                 "read_only": {"type": "boolean", "description": "True for reviews and research: no file changes."},
+                "files": {"type": "array", "items": {"type": "string"},
+                          "description": "Relative paths this task may change."},
+                "tasks": {
+                    "type": "array", "maxItems": 6,
+                    "description": "Several tasks at once, instead of agent/task.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "agent": {"type": "string", "enum": ["claude", "codex", "gemini"]},
+                            "task": {"type": "string"},
+                            "read_only": {"type": "boolean"},
+                            "files": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["agent", "task"],
+                    },
+                },
             },
-            "required": ["agent", "task"],
         },
     },
 ]

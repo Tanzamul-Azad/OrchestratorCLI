@@ -398,7 +398,8 @@ class OrchestratorEngine:
         with lead.lead_turn(turn) as token:
             def prompt_for(provider_id: str) -> str:
                 return lead.system_prompt(teammates=teammates, has_tools=provider_id in lead.TOOL_CLIS,
-                                          decisions=policy.decisions, language_rule=language)
+                                          decisions=policy.decisions, language_rule=language,
+                                          capacity=ctx.task_state.get("lead_capacity"))
             messages = [
                 ChatMessage(role="system", content=prompt_for(leader.provider_id)),
                 *([ChatMessage(role="system", content=panels_block.strip())] if panels_block else []),
@@ -568,6 +569,7 @@ class OrchestratorEngine:
             llm_configs = [cfg for cfg in llm_configs if cfg.provider_id == preferred_llm]
 
         if lead_mode:
+            ctx.task_state["lead_capacity"] = {slug: cap.band for slug, cap in capacities.items()}
             led = await self._run_lead(
                 db, user_id, ctx, task, cli_configs=cli_configs, verified=verified,
                 preferred=preferred_llm, strict=bool(preferred_provider_key or preferred_provider_db_id)

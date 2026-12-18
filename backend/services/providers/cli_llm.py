@@ -8,6 +8,7 @@ as the Central Orchestrator brain with zero paid API keys required.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -184,6 +185,15 @@ def codex_model_rejected(stdout: str, stderr: str) -> bool:
         re.search(r"is not supported when using Codex with a ChatGPT account", text, re.I))
 
 
+# Extra environment for the CLI calls of the current task, e.g. the lead's context limits.
+_EXTRA_ENV: "contextvars.ContextVar[Optional[Dict[str, str]]]" = contextvars.ContextVar("cli_extra_env", default=None)
+
+# The lead's context grows with every tool call and is re-sent on each model call. Compacting
+# earlier and capping command output keeps each call smaller; the CLIs summarize old turns.
+LEAD_COMPACT_TOKENS = 160_000
+LEAD_CLAUDE_ENV = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(LEAD_COMPACT_TOKENS), "BASH_MAX_OUTPUT_LENGTH": "20000"}
+
+
 def build_subscription_env(binary: str, profile=None) -> Dict[str, str]:
     """Build subprocess environment isolated from conflicting/stale API keys.
 
@@ -197,6 +207,7 @@ def build_subscription_env(binary: str, profile=None) -> Dict[str, str]:
     strip_auth_overrides(env, binary)
     strip_app_env(env)
     env.update(accounts.profile_env(binary, profile or accounts.profile_for(binary)))
+    env.update(_EXTRA_ENV.get() or {})
     return env
 
 
@@ -215,7 +226,12 @@ def _lead_args(binary: str, args: List[str], mcp_servers: Optional[Dict[str, Dic
     if binary == "codex":
         # ChatGPT apps (connectors) add about 85k tokens of tool definitions to every model call,
         # and a lead turn makes many calls. Project instructions, skills and MCP servers stay.
-        args[1:1] = ["-c", "sandbox_workspace_write.network_access=true", "-c", "features.apps=false"]
+        args[1:1] = ["-c", "sandbox_workspace_write.network_access=true", "-c", "features.apps=false",
+                     # Codex's own sub-agents are copies of itself on the same quota; the lead
+                     # hands work to Orchestrator's team through the delegate tool instead.
+                     "-c", "features.multi_agent=false",
+                     "-c", f"model_auto_compact_token_limit={LEAD_COMPACT_TOKENS}",
+                     "-c", "tool_output_token_limit=10000"]
         for name, server in (mcp_servers or {}).items():
             args[1:1] = ["-c", f"mcp_servers.{name}.command={json.dumps(server['command'])}",
                          "-c", f"mcp_servers.{name}.args={json.dumps(server.get('args', []))}",
@@ -1399,6 +1415,17 @@ class CLISubscriptionProvider(LLMProvider):
         exe = self.resolve_binary()
         if not exe:
             raise RuntimeError(f"{self.display_name}: '{self.binary}' executable not found")
+        if lead is True and self.binary == "claude":  # set the env once, then run with lead="env-set"
+            reset = _EXTRA_ENV.set({**(_EXTRA_ENV.get() or {}), **LEAD_CLAUDE_ENV})
+            try:
+                return await self._run_prompt(
+                    prompt, model, cwd, worker=worker, effort=effort, read_only=read_only,
+                    on_activity=on_activity, on_answer_delta=on_answer_delta, local_tools=local_tools,
+                    image_paths=image_paths, persist_session=persist_session,
+                    resume_session_id=resume_session_id, resume_prompt=resume_prompt, early_finish=early_finish,
+                    load_mcp=load_mcp, coding_tools=coding_tools, lead="env-set", mcp_servers=mcp_servers)
+            finally:
+                _EXTRA_ENV.reset(reset)
         # Return at the CLI's final event instead of waiting for it to exit, unless
         # a Claude Stop hook may continue the turn or the caller removes cwd afterwards.
         finish_when = _TURN_FINISHED.get(self.binary) if early_finish else None
@@ -1455,7 +1482,8 @@ class CLISubscriptionProvider(LLMProvider):
             if self.binary == "codex" and local_tools:
                 # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
                 args[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
-                             "-c", 'web_search="disabled"']
+                             "-c", 'web_search="disabled"', "-c", "tool_output_token_limit=10000",
+                             "-c", f"model_auto_compact_token_limit={LEAD_COMPACT_TOKENS}"]
             if (on_answer_delta or finish_when) and self.binary == "claude":
                 args.append("--include-partial-messages")
             return args, cli_in, active_prompt

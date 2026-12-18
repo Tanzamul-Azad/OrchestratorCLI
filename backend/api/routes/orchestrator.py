@@ -1607,6 +1607,8 @@ class LeadToolCall(BaseModel):
     task: Optional[str] = None
     read_only: Optional[bool] = None
     keys: Optional[List[str]] = None
+    files: Optional[List[str]] = None
+    tasks: Optional[List[Dict[str, Any]]] = None
 
 
 @router.post("/lead-tools/{tool}")
