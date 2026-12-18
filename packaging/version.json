@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0-rc.1",
-  "release_date": "2026-12-18",
-  "build_number": 18,
-  "release_notes": "First release candidate: live checklists for every agent, automatic git worktrees, quality levels and a cleaner interface",
+  "version": "1.0.0-rc.2",
+  "release_date": "2026-12-19",
+  "build_number": 19,
+  "release_notes": "A lead agent runs every Auto request in a project, hands work to teammates in parallel and uses far fewer tokens",
   "min_requirements": {
     "windows": {
       "os": "Windows 10 or later",

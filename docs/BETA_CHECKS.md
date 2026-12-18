@@ -39,6 +39,18 @@ Changes:
 
 After: not measured yet. The live re-run of the same task needs Claude Code, and its sign-in on this machine had expired ("OAuth session expired"). The quality bar for the re-run is 43 or more tests and 11 of 11 behaviour checks.
 
+## 19 December 2026 · 1.0.0-rc.2
+
+A lead agent now runs every Auto request in a project, can hand tasks to teammates in parallel, and spends far fewer tokens. On Windows 10, 262 backend tests and the type checks passed. The packaged app started in 2.3 s, kept chats after a restart, refused lead tool calls without a live turn token, answered a project question from the files, started a site that kept running in the project's terminal panel, and read that panel. On a portfolio, a two-part audit ran on Antigravity and Codex at the same time; the lead used 123,921 tokens, down from 1,695,336, with the same findings. Claude Code as lead has not been tested live, because the Claude CLI on the test machine was signed out.
+
+The unsigned installer is 169,589,791 bytes.
+
+SHA-256 for the unsigned 1.0.0-rc.2 installer
+
+```text
+11d32138978e33de3907e802d546422f61a93c3ba2220b7c5634646adc00729e
+```
+
 ## 18 December 2026 · 1.0.0-rc.1
 
 The first release candidate merges the cleaner interface, Antigravity's live checklist, labels for runs saved before beta.17, fewer tokens for Claude edit workers, and patches kept for blocked worktree tasks. On Windows 10, 236 backend tests, 8 frontend tests and the type checks passed. A real Antigravity run in the app showed its four steps ticked as it finished them. The Claude Code tool limit and the token saving have not been measured in a live run yet, because the Claude CLI on the test machine was signed out.

@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     
     # Application
     app_name: str = "AI Orchestrator Backend"
-    app_version: str = "1.0.0-rc.1"
+    app_version: str = "1.0.0-rc.2"
     debug: bool = True
     
     # API

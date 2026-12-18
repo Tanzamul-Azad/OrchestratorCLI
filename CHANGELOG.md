@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## Unreleased
+## 1.0.0-rc.2 · 19 December 2026
 
 - **A lead agent runs every Auto request in a project.** Auto no longer sorts messages with keyword rules and a planner that could not see the files. The message goes straight to one agent working in the project folder, as in Claude Code or Codex: it reads, edits, runs commands and checks, and keeps its own session for the chat, so it remembers the conversation. Ask, Plan and Team workflow work as before.
 - Who leads: the project's **Lead agent** setting in Team & instructions, or a model picked in the chat. Otherwise the strongest signed-in agent with quota leads: Claude Code, then Codex, then Antigravity. If the lead is signed out or reaches its limit, the next one takes over and the chat says so. A model picked in the chat never switches silently. With no agent signed in, an API key answers general questions and the chat explains how to sign in (Antigravity works with a free Google account).
@@ -15,6 +15,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - An English message gets an English answer, even after earlier messages in Bengali.
 - Workers and terminals no longer inherit the app's own PORT, so a dev server does not try to take the app's port.
 - Codex remembers for a week which model works on your plan, so it no longer spends about six seconds retrying the default model after every restart.
+- **The lead runs teammates in parallel.** One delegate call can hand several tasks to Claude Code, Codex and Antigravity at once. Reviews and research always run together; editing tasks run together only when each names its files and no file is shared. The lead knows what each teammate is good at and how much quota it has left, and uses Orchestrator's team instead of Codex's own sub-agents, which share Codex's quota.
+- **Fewer tokens per request.** The lead waits once for its teammates instead of checking every ten seconds, and each check re-sent the whole conversation. A two-part audit of a portfolio dropped from 1,695,336 to 123,921 lead tokens with the same findings. The lead and its teammates compact their context at 160k tokens and cap long command output.
+- One lead turn at a time per project: a second message waits for the first, then continues in the same session. Two leads in one folder gave contradicting answers.
+- Review & Synthesize summarizes the recorded runs without starting an agent in the project.
 
 ## 1.0.0-rc.1 · 18 December 2026
 
