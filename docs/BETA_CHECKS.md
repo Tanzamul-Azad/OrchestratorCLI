@@ -39,6 +39,18 @@ Changes:
 
 After: not measured yet. The live re-run of the same task needs Claude Code, and its sign-in on this machine had expired ("OAuth session expired"). The quality bar for the re-run is 43 or more tests and 11 of 11 behaviour checks.
 
+## 18 December 2026 · 1.0.0-rc.1
+
+The first release candidate merges the cleaner interface, Antigravity's live checklist, labels for runs saved before beta.17, fewer tokens for Claude edit workers, and patches kept for blocked worktree tasks. On Windows 10, 236 backend tests, 8 frontend tests and the type checks passed. A real Antigravity run in the app showed its four steps ticked as it finished them. The Claude Code tool limit and the token saving have not been measured in a live run yet, because the Claude CLI on the test machine was signed out.
+
+The unsigned installer is 169,571,239 bytes.
+
+SHA-256 for the unsigned 1.0.0-rc.1 installer
+
+```text
+a60436a2ddc745b5686597fabadafdaf3981a463e30d79393224309e67e5ea26
+```
+
 ## 18 December 2026 · 0.9.2-beta.17
 
 Beta.17 fixes how the live checklist shows steps that a worker writes as task-list boxes, and labels tasks that run in their own git worktree. On Windows 10, 221 backend tests, 5 frontend tests and the type checks passed, and the packaged app passed the same checks as beta.16.

@@ -24,8 +24,8 @@ export default defineConfig(({ mode }) => ({
       transformIndexHtml(html) {
         const base = mode === 'windows-beta' ? './downloads' :
           'https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v1.0.0-rc.1'
-        const hash = process.env.BETA_SHA256 || 'b96917d6aac761d34dd55ae090cb26a413a314c76080d5f0fc5f6fddffcff8a2'
-        const bytes = Number(process.env.BETA_BYTES || 169559372)
+        const hash = process.env.BETA_SHA256 || 'a60436a2ddc745b5686597fabadafdaf3981a463e30d79393224309e67e5ea26'
+        const bytes = Number(process.env.BETA_BYTES || 169571239)
         if (!/^[0-9a-f]{64}$/.test(hash) || !(bytes > 0)) throw new Error('Missing beta checksum or size')
         return html.split('DOWNLOAD_ROOT').join(base)
           .replace('INSTALLER_DIGEST', hash).replace('INSTALLER_SIZE', (bytes / 1e6).toFixed(1))
