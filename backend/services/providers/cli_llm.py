@@ -555,6 +555,10 @@ def _codex_actions(stdout: str, cwd: str, prompt: str) -> dict:
     return actions
 
 
+# Built-in Claude Code tools an edit worker keeps when its task needs nothing else.
+CLAUDE_CODING_TOOLS = "Read,Edit,Write,Glob,Grep,Bash,PowerShell"
+
+
 def _activity_from_cli(binary: str, line: bytes) -> str | None:
     """Allowlist observable work events without exposing model reasoning, commands, or tool output."""
     try:
@@ -1314,6 +1318,7 @@ class CLISubscriptionProvider(LLMProvider):
         resume_prompt: Optional[str] = None,
         early_finish: bool = True,
         load_mcp: bool = True,
+        coding_tools: bool = False,
     ) -> CompletionResult:
         exe = self.resolve_binary()
         if not exe:
@@ -1365,6 +1370,10 @@ class CLISubscriptionProvider(LLMProvider):
             elif self.binary == "claude" and worker and not load_mcp:
                 # The user's global MCP servers and plugins cost about 10k tokens a turn.
                 args.append("--strict-mcp-config")
+            if self.binary == "claude" and worker and coding_tools and not read_only:
+                # Every turn re-sends the definitions of all built-in tools. A coding task
+                # needs only the file and shell tools: no subagents, web, to-do or notebook tools.
+                args.extend(["--tools", CLAUDE_CODING_TOOLS])
             if self.binary == "codex" and local_tools:
                 # Request-scoped. Keep native project instructions, plugins, skills and sandbox rules.
                 args[1:1] = ["-c", "features.apps=false", "-c", "features.multi_agent=false",
@@ -1540,6 +1549,7 @@ class CLISubscriptionProvider(LLMProvider):
         resume_prompt: Optional[str] = None,
         early_finish: bool = True,
         load_mcp: bool = True,
+        coding_tools: bool = False,
     ) -> CompletionResult:
         if model and not self._resolve_model_override(ProviderConfig(self.provider_id, self.display_name), CompletionRequest(messages=[], model=model)):
             raise RuntimeError(f"Invalid model selection for {self.display_name}.")
@@ -1554,6 +1564,8 @@ class CLISubscriptionProvider(LLMProvider):
             extra["resume_session_id"] = resume_session_id
             if resume_prompt:
                 extra["resume_prompt"] = resume_prompt
+        if coding_tools:
+            extra["coding_tools"] = True
         return await self._complete_prompt(
             prompt, model, workspace, worker=True, effort=effort, read_only=read_only, on_activity=on_activity,
             local_tools=local_tools, early_finish=early_finish, load_mcp=load_mcp, **extra,

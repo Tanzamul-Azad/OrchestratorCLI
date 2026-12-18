@@ -10,6 +10,35 @@ node --test frontend/tests/run-ledger.test.mjs
 
 The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
 
+## Unreleased · where the team's tokens go
+
+The beta.16 two-feature team run (605,581 tokens, 43 tests, 11 of 11 behaviour checks, 151 s) was read back from the development database, one row per task:
+
+| Task | Worker | Model | Brief | Tokens | Share |
+| --- | --- | --- | ---: | ---: | ---: |
+| Planner | Claude Code | Sonnet | | 8,940 | 1.5% |
+| export.py | Codex | gpt-6-astra | 4,484 chars | 107,959 | 17.8% |
+| report.py | Claude Code | Sonnet | 4,452 chars | 186,839 | 30.9% |
+| test_export.py | Claude Code | Sonnet | 5,798 chars | 248,902 | 41.1% |
+| test_report.py | Antigravity | CLI default | 6,344 chars | 38,613 | 6.4% |
+| Final review | Claude Code | Sonnet, low effort | 13,783 chars | 14,328 | 2.4% |
+| Retries | | | | 0 | |
+| Total | | | | 605,581 | |
+
+What this shows:
+
+- Briefs are not the cost. Each is 4–6k characters, about 1.5k tokens, and the review's brief is under 14k characters. No file is sent twice.
+- The planner and the review together are 4%. A cheaper model there would save little and risk the review.
+- The two Claude tasks are 72%. Claude Code re-sends its whole context on every tool turn. The first turn alone wrote about 23–27k tokens to the cache (system prompt, every built-in tool definition and the brief), and test_export.py took about nine turns: 244,028 input tokens, 217,388 of them cached reads.
+- Retries cost the most when they happen. In the run just before (message 174), Claude finished test_report.py, but its reply was not read as a report, so Antigravity redid the task: 255,595 tokens for nothing.
+
+Changes:
+
+- Claude Code edit workers get only `Read,Edit,Write,Glob,Grep,Bash,PowerShell`. Subagents, web, to-do and notebook tools are dropped from every turn, unless the task names the web, a URL, images, notebooks, MCP, plugins or skills, or the project turns on MCP for workers.
+- A worker report on its own lines, with a note before or after it, is accepted. Two reports, a report inside a sentence, or other JSON next to it are still refused.
+
+After: not measured yet. The live re-run of the same task needs Claude Code, and its sign-in on this machine had expired ("OAuth session expired"). The quality bar for the re-run is 43 or more tests and 11 of 11 behaviour checks.
+
 ## 18 December 2026 · 0.9.2-beta.17
 
 Beta.17 fixes how the live checklist shows steps that a worker writes as task-list boxes, and labels tasks that run in their own git worktree. On Windows 10, 221 backend tests, 5 frontend tests and the type checks passed, and the packaged app passed the same checks as beta.16.

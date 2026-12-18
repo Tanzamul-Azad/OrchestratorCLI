@@ -79,6 +79,62 @@ def worker_steps(text: str) -> list[dict[str, str]]:
     return steps
 
 
+# Headless Antigravity ends its run on a message without a tool call, so it cannot write a
+# PLAN line on its own. Its live checklist comes from its tool events, and its final report
+# lists the steps it finished (REPORT_STEPS_RULE).
+REPORT_STEPS_RULE = ('In the final JSON also add "steps": 2-6 short items {"text":"step","done":true}, '
+                     'done false for any step you did not finish.')
+_READ_ACTIVITY = re.compile(r"^(?:Reading |Searching project files|Listing project files)")
+_WRITE_ACTIVITY = re.compile(r"^(?:Editing|Writing) (?P<file>.+)$")
+
+
+def activity_steps(labels: list[str]) -> list[dict[str, str]]:
+    """A checklist from tool events: read, then each edited file, then checks. Only the latest phase is open."""
+    steps: list[dict[str, str]] = []
+    for label in labels:
+        if _READ_ACTIVITY.match(label):
+            text = "Read the project files"
+        elif match := _WRITE_ACTIVITY.match(label):
+            name = match["file"]
+            text = "Edit the project files" if name in ("a project file", "project files") else f"Edit {name}"
+        elif label == "Running a workspace command":
+            text = "Run commands and checks"
+        else:
+            continue
+        if steps and steps[-1]["text"] == text:
+            continue
+        for step in steps:
+            step["status"] = "done"
+        known = next((step for step in steps if step["text"] == text), None)
+        if known:
+            steps.remove(known)
+        if len(steps) < 12:
+            steps.append({"text": text, "status": "pending"})
+    return steps
+
+
+def report_steps(content: str) -> list[dict[str, str]]:
+    """The "steps" a worker listed in its final JSON report, marked done or skipped."""
+    text = content or ""
+    for start in reversed([m.start() for m in re.finditer(r'\{\s*"status"\s*:', text)]):
+        try:
+            report, _ = json.JSONDecoder().raw_decode(text[start:])
+        except ValueError:
+            continue
+        items = report.get("steps") if isinstance(report, dict) else None
+        if not isinstance(items, list):
+            return []
+        steps = []
+        for item in items[:12]:
+            if isinstance(item, str) and item.strip():
+                steps.append({"text": item.strip()[:140], "status": "done"})
+            elif isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                done = item.get("done", True) is not False and item.get("status") not in ("pending", "skipped", "not_done")
+                steps.append({"text": item["text"].strip()[:140], "status": "done" if done else "skipped"})
+        return steps
+    return []
+
+
 def _strip_checklist(text: str) -> str:
     """Hide PLAN blocks and DONE marks from the live answer; the steps list shows them."""
     kept, in_plan = [], False
@@ -99,6 +155,12 @@ _EXTERNAL_TOOL_RE = re.compile(
     r"[$@]|\b(?:plugins?|skills?|mcp|connectors?|subagents?|browser|web|curl|pytest|npm|pnpm|yarn|node|cargo|go test|command|terminal|shell|run tests?)\b",
     re.I,
 )
+
+
+# A task that names one of these needs Claude Code tools beyond files and the shell.
+_EXTRA_TOOLS_RE = re.compile(
+    r"https?://|\b(?:web|browser|internet|online|url|fetch|download|search the|mcp|plugins?|skills?|connectors?"
+    r"|subagents?|agents? tool|notebooks?|ipynb|jupyter|images?|screenshots?)\b", re.I)
 
 
 def _format_live_stream(raw: str) -> str:
@@ -727,10 +789,10 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
                          "Never let a command overwrite or delete the user's existing data by accident.")
     if division.get("read_only") or division.get("independent_review"):
         rules.append("Read only. Never edit files.")
-    # Headless Antigravity ends its run on a message without an action, so it shows its
-    # live actions instead of a checklist.
-    if job["agent_slug"] != "gemini" and not (division.get("read_only") and division.get("effort") == "small"):
-        rules.append(CHECKLIST_RULE)
+    # Headless Antigravity ends its run on a message without an action, so its checklist
+    # comes from its tool events and the steps in its final report.
+    if not (division.get("read_only") and division.get("effort") == "small"):
+        rules.append(REPORT_STEPS_RULE if job["agent_slug"] == "gemini" else CHECKLIST_RULE)
     if division.get("independent_review"):
         rules.append("Independently inspect and test the prior work.")
     if measurements:
@@ -870,6 +932,9 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             extra["image_paths"] = image_paths
         if _accepts_kwarg(worker.run_task, "load_mcp"):
             extra["load_mcp"] = bool(data.get("worker_mcp"))
+        if (slug == "claude" and not is_read_only and not data.get("worker_mcp") and not image_paths
+                and not _EXTRA_TOOLS_RE.search(task_text) and _accepts_kwarg(worker.run_task, "coding_tools")):
+            extra["coding_tools"] = True
         if division.get("isolated") and _accepts_kwarg(worker.run_task, "early_finish"):
             # The worktree or staged copy is deleted after the run, so wait for the CLI to exit.
             extra["early_finish"] = False
@@ -878,12 +943,16 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             if native_resume_id:
                 extra["resume_session_id"] = native_resume_id
                 extra["resume_prompt"] = resume_prompt
-        return await worker.run_task(
+        result = await worker.run_task(
             prompt, directory, model, effort,
             read_only=is_read_only,
             on_activity=on_activity,
             **extra,
         )
+        # Read the reported steps before a worktree or copy rewrites the report.
+        if slug == "gemini" and (steps := report_steps(getattr(result, "content", "") or "")):
+            result.raw = dict(result.raw or {}, report_steps=steps)
+        return result
 
     # In a git project an isolated edit runs in its own worktree. Otherwise it falls
     # back to a single-file copy, or fails with a reason when neither is possible.
@@ -970,6 +1039,24 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
     return result
 
 
+def _single_report(content: str) -> dict | None:
+    """The one report object in a reply that has prose around it, e.g. a closing note after
+    the JSON. A rejected report means a full retry, often over 200k tokens, so a single
+    complete object is accepted. Two report objects, or one that does not parse, are not."""
+    starts = [m.start() for m in re.finditer(r'\{\s*"status"\s*:', content)]
+    if len(starts) != 1 or (starts[0] and content[starts[0] - 1] != "\n"):
+        return None
+    try:
+        report, end = json.JSONDecoder().raw_decode(content[starts[0]:])
+    except ValueError:
+        return None
+    before, after = content[:starts[0]], content[starts[0] + end:]
+    # The object stands on its own lines, and the prose around it holds no other JSON.
+    if (after.strip() and not after.lstrip(" \t").startswith("\n")) or any(c in before + after for c in "{}[]"):
+        return None
+    return report if isinstance(report, dict) else None
+
+
 def _parse_worker_outcome(content) -> tuple[str, str, dict[str, Any] | None]:
     # Checklist lines (PLAN and DONE marks) may sit next to the report in the last message.
     content = _strip_checklist(content).strip()
@@ -992,7 +1079,9 @@ def _parse_worker_outcome(content) -> tuple[str, str, dict[str, Any] | None]:
     try:
         report = json.loads(content)
     except json.JSONDecodeError:
-        raise ValueError("The worker did not return a single, complete task report.") from None
+        report = _single_report(content)
+        if report is None:
+            raise ValueError("The worker did not return a single, complete task report.") from None
     if not isinstance(report, dict) or report.get("status") not in ("done", "blocked", "needs_input"):
         raise ValueError("The worker did not report a valid outcome.")
     outcome = report["status"]
@@ -1048,12 +1137,18 @@ async def _execute(db, job, parents, slug, attempts, attempt):
     _LIVE_ACTIVITY[job["division_id"]] = activity
     _LIVE_OUTPUT[job["division_id"]] = ""
 
+    tool_labels: list[str] = []
+
     def record_activity(label: str) -> None:
         if activity and activity[-1]["label"] == label:
             return
         activity.append({"label": label, "timestamp": utc_now().isoformat()})
         if len(activity) > 12:
             del activity[2]
+        if slug == "gemini" and len(tool_labels) < 400:
+            tool_labels.append(label)
+            if steps := activity_steps(tool_labels):
+                attempt["steps"] = _LIVE_STEPS[job["division_id"]] = steps
 
     transcript = [""]
 
@@ -1100,6 +1195,8 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
         attempt["auth_source"] = (result.raw or {}).get("auth_source")
         attempt["cli_usage"] = (result.raw or {}).get("cli_usage")
         attempt["reported_tokens"] = (result.raw or {}).get("reported_tokens")
+        if (result.raw or {}).get("report_steps"):
+            attempt["steps"] = result.raw["report_steps"]
         if (result.raw or {}).get("verified_inputs"):
             changes["verified_inputs"] = result.raw["verified_inputs"]
         if (result.raw or {}).get("created_digest"):

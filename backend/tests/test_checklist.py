@@ -2,7 +2,9 @@
 import json
 import unittest
 
-from backend.services.orchestrator.workflow import _format_live_stream, worker_steps
+from backend.services.orchestrator.workflow import (
+    REPORT_STEPS_RULE, _format_live_stream, _parse_report, activity_steps, report_steps, worker_steps,
+)
 from backend.services.providers import cli_llm
 
 
@@ -55,6 +57,51 @@ class MessageBoundaryTests(unittest.TestCase):
         self.assertEqual(cli_llm._answer_delta("claude", claude), "\n")
         self.assertEqual(cli_llm._answer_delta("codex", codex), "DONE 1\n")
         self.assertEqual(cli_llm._answer_delta("agy", agy), "\n")
+
+
+class AntigravityStepsTests(unittest.TestCase):
+    """Antigravity cannot write a PLAN line without ending its run, so its steps come
+    from its tool events while it works and from its final report when it finishes."""
+
+    def test_tool_events_become_phases_with_only_the_latest_open(self):
+        labels = ["Model session initialized", "Reading budget.py", "Searching project files", "Reading cli.py",
+                  "Workspace tool returned", "Editing export.py", "Running a workspace command"]
+        self.assertEqual(activity_steps(labels), [
+            {"text": "Read the project files", "status": "done"},
+            {"text": "Edit export.py", "status": "done"},
+            {"text": "Run commands and checks", "status": "pending"},
+        ])
+
+    def test_a_phase_seen_again_moves_to_the_end(self):
+        labels = ["Editing a.py", "Running a workspace command", "Editing a.py"]
+        self.assertEqual(activity_steps(labels), [
+            {"text": "Run commands and checks", "status": "done"},
+            {"text": "Edit a.py", "status": "pending"},
+        ])
+
+    def test_no_tool_events_means_no_steps(self):
+        self.assertEqual(activity_steps(["Model session initialized", "Agent is responding"]), [])
+
+    def test_report_steps_are_marked_done_or_skipped(self):
+        content = ('Done.\n{"status":"done","summary":"Added export","steps":['
+                   '{"text":"Read the storage API","done":true},{"text":"Write export.py","done":true},'
+                   '{"text":"Add a test for empty input","done":false},"Run the tests"]}')
+        self.assertEqual(report_steps(content), [
+            {"text": "Read the storage API", "status": "done"},
+            {"text": "Write export.py", "status": "done"},
+            {"text": "Add a test for empty input", "status": "skipped"},
+            {"text": "Run the tests", "status": "done"},
+        ])
+        self.assertEqual(_parse_report(content), (True, "Added export"))
+
+    def test_reports_without_steps_or_broken_json_give_none(self):
+        self.assertEqual(report_steps('{"status":"done","summary":"ok"}'), [])
+        self.assertEqual(report_steps('{"status":"done","summary":"ok","steps":'), [])
+        self.assertEqual(report_steps(""), [])
+
+    def test_antigravity_is_asked_for_report_steps_not_a_plan(self):
+        self.assertIn('"steps"', REPORT_STEPS_RULE)
+        self.assertNotIn("PLAN", REPORT_STEPS_RULE)
 
 
 if __name__ == "__main__":
