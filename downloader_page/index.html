@@ -5,9 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Orchestrator — Windows beta</title>
   <meta name="description" content="Bring Claude Code, Codex and Antigravity into one project. Download the Orchestrator beta for Windows x64.">
-  <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
-  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#111113">
+  <meta name="color-scheme" content="dark">
   <meta property="og:title" content="Orchestrator for Windows">
   <meta property="og:description" content="One conversation for Claude Code, Codex and Antigravity. Download the Windows beta.">
   <meta property="og:image" content="https://getorchestrator.tech/ensemble.png">
@@ -42,17 +41,23 @@
         <p class="specs">Windows 10 or 11, x64. Installer: INSTALLER_SIZE MB.</p>
         <p class="specs">This beta is unsigned. <a href="#verify">Verify the SHA-256 checksum</a> before you run it.</p>
       </div>
-      <div class="example" id="how" aria-labelledby="workflow-heading">
-        <div class="example-head">
-          <h2 id="workflow-heading">How a brief is split</h2>
-          <div class="modes" role="group" aria-label="Chat mode">
-            <button type="button" aria-pressed="false" data-mode="ask">Ask project</button>
-            <button type="button" aria-pressed="false" data-mode="plan">Plan only</button>
-            <button type="button" aria-pressed="false" data-mode="auto">Auto</button>
-            <button type="button" aria-pressed="true" data-mode="team">Team workflow</button>
-          </div>
-          <p class="mode-note" id="mode-note" aria-live="polite">Team workflow: a planner, helpers and a final reviewer. It uses the most usage.</p>
+      <div class="art" aria-hidden="true">
+        <img src="/orbit.jpg" width="1254" height="1254" fetchpriority="high" alt="">
+      </div>
+    </section>
+    <section id="how" class="work" aria-labelledby="workflow-heading">
+      <div class="intro">
+        <h2 id="workflow-heading">Give the brief once</h2>
+        <p>Save decisions and instructions with your project. Pick different models for design, development and review, even within one account.</p>
+        <div class="modes" role="group" aria-label="Chat mode">
+          <button type="button" aria-pressed="false" data-mode="ask">Ask project</button>
+          <button type="button" aria-pressed="false" data-mode="plan">Plan only</button>
+          <button type="button" aria-pressed="false" data-mode="auto">Auto</button>
+          <button type="button" aria-pressed="true" data-mode="team">Team workflow</button>
         </div>
+        <p class="mode-note" id="mode-note" aria-live="polite">Team workflow: a planner, helpers and a final reviewer. It uses the most usage.</p>
+      </div>
+      <div class="example">
         <div class="score" aria-live="polite">
           <div class="caption"><span>Example brief</span><span id="calls">5 stages</span></div>
           <h3 id="brief">Add a saved address to checkout.</h3>

@@ -25,8 +25,7 @@ Settings and Team & instructions also appear at 900 px wide (`-900`).
 | `onboarding` | First-run setup |
 
 `site/` has the download site's homepage (getorchestrator.tech) at 1280 px,
-before and after, in dark and light. The old site was dark only, so its two
-"before" shots are identical.
+before and after. The site is dark only.
 
 How the screenshots were made: a headless browser ran against a local backend
 holding a copy of the app database. Every request that would change data was
@@ -123,12 +122,11 @@ changed.
 
 | Removed or changed | Why |
 | --- | --- |
-| Glowing 3D purple ring and its animated light trails | Generic "AI" art that says nothing about the product. The hero now shows the working routing example: one brief split into stages, each with a model. |
+| Animated glowing light trails over the 3D ring | Decoration on top of the artwork. The ring itself stays in the hero because the owner wants it. It sits on the page as a plain image, and the routing example is back in its own "How it works" section. |
 | Lilac second line of the headline | Colouring part of a headline is a template tell. The headline now states what the product does: "Run Claude Code, Codex and Antigravity on one project." |
 | "01 / HOW IT WORKS"-style uppercase monospace labels | These sections are not a sequence, so numbering them was misleading. Plain headings with one sentence of context replace them. Numbers stay on the setup steps and the stages, which are sequences. |
 | Purple gradient card, glowing dot, glow on CTA hover | Decoration. The card is a flat surface with a thin border, and the button is a solid accent. |
 | −6.6% letter-spacing on headings | Cramped. Now −2.5% or less. |
-| Dark-only colours | The site now follows the system's light or dark setting. |
 
 A fixed type scale (13 / 15 / 16 / 18 / 22 / 30 / 44 px) and a small set of
 tokens (background, surface, line, text, muted, accent) replace the one-off
