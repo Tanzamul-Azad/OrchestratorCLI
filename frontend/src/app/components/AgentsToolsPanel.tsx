@@ -65,7 +65,7 @@ export function AgentsToolsPanel() {
               key={t.name}
               className="rounded-md border border-zinc-200/60 px-2 py-1.5 text-xs dark:border-white/[0.06]"
             >
-              <div className="font-mono text-zinc-800 dark:text-zinc-200">{t.name}</div>
+              <div className="font-mono text-fg">{t.name}</div>
               {t.description && (
                 <div className="mt-0.5 text-2xs text-fg-subtle">{t.description}</div>
               )}

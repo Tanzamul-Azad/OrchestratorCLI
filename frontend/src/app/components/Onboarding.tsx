@@ -25,6 +25,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useStore } from "./store";
 import { useTheme } from "./theme";
 import { OrchestratorLogo } from "./OrchestratorLogo";
+import { fieldClass } from "./ui/field";
 import { FolderPickerModal } from "./FolderPickerModal";
 import { apiFetch, isAbortError, readSseJsonStream, wsPath } from "../lib/api";
 import { parseApiError } from "../lib/apiErrors";
@@ -632,10 +633,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           <div className="flex items-center gap-2.5">
             <OrchestratorLogo size={28} />
             <div>
-              <div className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <div className="text-sm font-semibold tracking-tight text-fg">
                 Orchestrator
               </div>
-              <div className="font-mono text-2xs text-fg-subtle">
+              <div className="text-xs text-fg-subtle">
                 Quick setup · 3 steps
               </div>
             </div>
@@ -653,7 +654,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         </div>
 
         {/* Clean 3-step indicator */}
-        <nav aria-label="Setup progress" className="mb-4 grid grid-cols-3 gap-2 border-b border-zinc-200 dark:border-zinc-800">
+        <nav aria-label="Setup progress" className="mb-4 grid grid-cols-3 gap-2 border-b border-line">
           {STEPS.map((s) => {
             const done = step > s.id;
             const current = step === s.id;
@@ -668,12 +669,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   current
                     ? "border-violet-600 font-semibold text-violet-800 dark:border-violet-400 dark:text-violet-200"
                     : done
-                    ? "border-transparent text-zinc-700 dark:text-zinc-300"
+                    ? "border-transparent text-fg-muted"
                     : "border-transparent text-fg-subtle dark:text-zinc-400"
                 }`}
               >
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-2xs ${
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-2xs font-semibold tabular-nums ${
                     done
                       ? "bg-emerald-500 text-white"
                       : current
@@ -693,7 +694,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#191a25] sm:p-6">
           {step === 1 && (
             <div>
-              <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <h2 className="text-lg font-semibold tracking-tight text-fg">
                 Choose your project folder
               </h2>
               <p className="mt-1 text-ui text-fg-subtle dark:text-zinc-400">
@@ -702,7 +703,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
               <div className="mt-5 space-y-3">
                 <div className="flex gap-2">
-                  <div className="flex flex-1 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-3 focus-within:border-zinc-500 focus-within:bg-white dark:border-zinc-700 dark:bg-[#0B0D11] dark:focus-within:border-zinc-500">
+                  <div className="focus-ring-within flex flex-1 items-center gap-2 rounded-lg border border-line-strong bg-surface-sunken px-3">
                     <Folder className="h-4 w-4 shrink-0 text-fg-subtle" />
                     <input
                       value={folderPath}
@@ -719,7 +720,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                       }}
                       aria-label="Workspace folder"
                       placeholder="Path to your project folder"
-                      className="w-full bg-transparent py-2.5 font-mono text-ui text-zinc-900 outline-none placeholder:text-fg-subtle dark:text-zinc-100"
+                      className="w-full bg-transparent py-2.5 font-mono text-ui text-fg outline-none placeholder:font-sans placeholder:text-fg-subtle"
                     />
                   </div>
                   <button
@@ -751,7 +752,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
                 {recentFolders.length > 0 && (
                   <div className="pt-1">
-                    <div className="mb-1.5 font-mono text-2xs uppercase tracking-wider text-fg-subtle">
+                    <div className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
                       Recent folders
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -774,7 +775,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </div>
 
               <div className="mt-6 flex items-center justify-between border-t border-zinc-200 pt-4 dark:border-zinc-800">
-                <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1.5 text-ui text-zinc-600 dark:text-zinc-300">
+                <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1.5 text-ui text-fg-muted">
                   <ArrowLeft className="h-3.5 w-3.5" /> Accounts
                 </button>
                 <button
@@ -794,7 +795,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <div>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                  <h2 className="text-lg font-semibold tracking-tight text-fg">
                     Start with one account
                   </h2>
                   <p className="mt-1 text-ui text-fg-subtle dark:text-zinc-400">
@@ -805,9 +806,9 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   type="button"
                   onClick={() => void fetchCliAuthStatus(true)}
                   disabled={loadingAuth || accountSetupBusy}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-2xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface-raised px-2.5 text-xs font-medium text-fg-muted hover:bg-surface-hover hover:text-fg disabled:opacity-50"
                 >
-                  <RefreshCw className={`h-3 w-3 ${loadingAuth ? "animate-spin" : ""}`} />
+                  <RefreshCw className={`size-3.5 ${loadingAuth ? "motion-safe:animate-spin" : ""}`} />
                   Refresh
                 </button>
               </div>
@@ -816,7 +817,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               {authError && <p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-200">{authError}</p>}
               <div aria-busy={loadingAuth} className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
                 {loadingAuth && cliItems.length === 0 ? (
-                  <div className="flex items-center justify-center gap-2 py-10 font-mono text-xs text-fg-subtle">
+                  <div role="status" className="flex items-center justify-center gap-2 py-10 text-xs text-fg-subtle">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Looking for accounts already signed in…
                   </div>
@@ -845,7 +846,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                             />
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-ui font-medium text-zinc-900 dark:text-zinc-100">
+                                <span className="text-ui font-medium text-fg">
                                   {ACCOUNT_NAMES[item.id]} · {CLI_NAMES[item.id] ?? item.name}
                                 </span>
                               </div>
@@ -892,7 +893,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                               </button>
                             ) : item.logged_in ? (
                               <div className="flex flex-wrap items-center gap-2">
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-2xs text-emerald-700 dark:text-emerald-300">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-2xs font-medium text-emerald-700 dark:text-emerald-300">
                                 <CheckCircle2 className="h-3 w-3" />
                                 Signed in on this PC
                               </span>
@@ -930,7 +931,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                         </div>
 
                         {isInstalling && installMsg && (
-                          <div className="mt-2 font-mono text-2xs text-fg-subtle">
+                          <div role="status" className="mt-2 font-mono text-2xs text-fg-subtle">
                             {installMsg}
                           </div>
                         )}
@@ -958,7 +959,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </div>
 
               {/* Quiet collapsible optional API key section */}
-              <div className="mt-4 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <div className="mt-4 rounded-lg border border-line">
                 <button
                   type="button"
                   onClick={() => setShowApiKeys((v) => !v)}
@@ -982,15 +983,17 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                       ] as const
                     ).map(([k, label]) => (
                       <div key={k}>
-                        <label className="mb-1 block font-mono text-2xs text-fg-subtle">
+                        <label htmlFor={`onboarding-key-${k}`} className="mb-1 block text-xs font-medium text-fg-muted">
                           {label}
                         </label>
                         <input
+                          id={`onboarding-key-${k}`}
                           type="password"
+                          autoComplete="off"
                           value={apiKeys[k]}
                           onChange={(e) => setApiKeys((p) => ({ ...p, [k]: e.target.value }))}
                           placeholder="Optional"
-                          className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                          className={fieldClass + " h-8 w-full font-mono text-xs"}
                         />
                       </div>
                     ))}
@@ -1000,7 +1003,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
               <div className="mt-6 flex items-center justify-end border-t border-zinc-200 pt-4 dark:border-zinc-800">
                 <div className="flex items-center gap-3">
-                  <span className="font-mono text-xs text-fg-subtle">
+                  <span role="status" className="text-xs tabular-nums text-fg-subtle">
                     {selected.length} selected
                   </span>
                   <button
@@ -1020,7 +1023,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           {/* STEP 3: BRAIN & LAUNCH */}
           {step === 2 && (
             <div>
-              <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <h2 className="text-lg font-semibold tracking-tight text-fg">
                 Review and open workspace
               </h2>
               <p className="mt-1 text-ui text-fg-subtle dark:text-zinc-400">
@@ -1032,7 +1035,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 </p>
               )}
 
-              <label className="mt-4 block text-sm font-medium text-zinc-800 dark:text-zinc-200">
+              <label className="mt-4 block text-sm font-medium text-fg">
                 Preferred planner
                 <select value={brainChoice} onChange={(event) => setPreferredPlanner(event.target.value)}
                   className="mt-1.5 block w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 dark:border-zinc-700 dark:bg-[#101119]">

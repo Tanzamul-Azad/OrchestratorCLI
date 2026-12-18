@@ -2,7 +2,7 @@ import { AccountProfiles } from "./AccountProfiles";
 import { FolderPickerModal } from "./FolderPickerModal";
 import { activateProject, gitStatusPoller } from "../lib/appPollers";
 import { notifySessionsChanged } from "../lib/sessionsBus";
-import { useState, useEffect, useMemo } from "react";
+import { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
 import {
@@ -219,6 +219,9 @@ function SectionTitle({ title, sub }: { title: string; sub: string }) {
   );
 }
 
+// Gives a Toggle inside a Row the row's title as its accessible name.
+const RowLabel = createContext<string | undefined>(undefined);
+
 function Row({
   title,
   desc,
@@ -234,17 +237,19 @@ function Row({
         <div className="text-ui font-medium text-fg">{title}</div>
         {desc && <div className="mt-0.5 text-xs leading-relaxed text-fg-subtle">{desc}</div>}
       </div>
-      <div className="w-full shrink-0 sm:w-auto">{children}</div>
+      <div className="w-full shrink-0 sm:w-auto"><RowLabel.Provider value={title}>{children}</RowLabel.Provider></div>
     </div>
   );
 }
 
-function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
+  const rowLabel = useContext(RowLabel);
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
+      aria-label={label ?? rowLabel}
       onClick={() => onChange(!on)}
       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
         on ? "" : "bg-zinc-300 dark:bg-white/20"
@@ -402,7 +407,7 @@ function GeneralPanel() {
         <div className="flex flex-col gap-3 border-b border-zinc-200/70 px-1 py-4 dark:border-white/[0.05]">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-ui text-zinc-900 dark:text-white">Workspace folder</div>
+              <div className="text-ui text-fg">Workspace folder</div>
               {workspace?.path ? (
                 <div className="mt-0.5 font-mono text-2xs text-emerald-600 dark:text-emerald-400">
                   Active workspace: {workspace.path}
@@ -786,7 +791,7 @@ function ProviderRow({
         <span className={`${p.color} font-mono text-lg leading-none`}>{p.glyph}</span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-ui text-zinc-900 dark:text-white">{p.name}</span>
+            <span className="truncate text-ui text-fg">{p.name}</span>
             <span
               className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-2xs uppercase tracking-wider ${
                 p.configured
@@ -802,7 +807,7 @@ function ProviderRow({
           </div>
         </div>
         <div onClick={(e) => e.stopPropagation()}>
-          <Toggle on={p.enabled} onChange={persistEnabled} />
+          <Toggle on={p.enabled} onChange={persistEnabled} label={`Use ${p.name}`} />
         </div>
       </div>
       {open && (
@@ -854,7 +859,7 @@ function ProviderRow({
             <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-[#111318]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                  <div className="text-xs font-medium text-fg">
                     {cliAuth?.plan || `${p.accountProvider || p.name} account`}
                   </div>
                   <div className="mt-0.5 font-mono text-2xs text-fg-subtle">
@@ -1053,11 +1058,11 @@ function OrchestratorPanel() {
         sub="Planner, worker models, and provider quota."
       />
       <div className="mb-4 rounded-xl border border-zinc-200 bg-white px-4 py-3.5 text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-[#111318] dark:text-zinc-300">
-        <h3 className="font-medium text-zinc-900 dark:text-zinc-100">Subscription capacity</h3>
+        <h3 className="font-medium text-fg">Subscription capacity</h3>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           {brains.filter((brain) => brain.auth_type === "subscription_cli").map((brain) => (
             <div key={brain.provider_id} title={brain.status_detail} className="rounded-lg border border-zinc-200 p-2.5 dark:border-zinc-800">
-              <div className="font-medium text-zinc-900 dark:text-zinc-100">{brain.display_name}</div>
+              <div className="font-medium text-fg">{brain.display_name}</div>
               <div className="mt-0.5">
                 {brain.ready
                   ? brain.capacity?.remaining != null
@@ -1324,10 +1329,10 @@ function ShortcutsPanel() {
           <div
             key={k.combo}
             className={`flex items-center justify-between px-4 py-3 ${
-              i !== KEYS.length - 1 ? "border-b border-zinc-200/70 dark:border-white/[0.05]" : ""
+              i !== KEYS.length - 1 ? "border-b border-line" : ""
             }`}
           >
-            <span className="text-ui text-zinc-800 dark:text-zinc-200">{k.action}</span>
+            <span className="text-ui text-fg">{k.action}</span>
             <kbd className="rounded-md border border-zinc-200/70 bg-zinc-50 px-2 py-0.5 font-mono text-2xs text-zinc-700 dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-zinc-200">
               {formatShortcut(k.combo)}
             </kbd>
@@ -1570,7 +1575,7 @@ function CliSetupPanel() {
                 <TerminalIcon className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-ui font-medium text-zinc-800 dark:text-zinc-200">Node.js Runtime</h3>
+                <h3 className="text-ui font-medium text-fg">Node.js Runtime</h3>
                 <p className="text-xs text-fg-subtle">
                   {status.node.installed 
                     ? `Found version ${status.node.version} (npm ${status.node.npm_version})` 
@@ -1592,7 +1597,7 @@ function CliSetupPanel() {
       )}
 
       {showLogs && (
-        <div className="mb-6 rounded-xl border border-zinc-200 dark:border-white/[0.06] bg-zinc-950 p-4 font-mono text-xs text-zinc-300">
+        <div className="mb-6 rounded-xl border border-line bg-zinc-950 p-4 font-mono text-xs text-zinc-300">
           <div className="flex items-center justify-between border-b border-zinc-800 pb-2 mb-2">
             <div className="flex items-center gap-2">
               <span className={`inline-block h-2 w-2 rounded-full ${isInstalling ? "bg-amber-500 motion-safe:animate-pulse" : "bg-emerald-500"}`} />
@@ -1633,7 +1638,7 @@ function CliSetupPanel() {
           >
             <div className="flex-1 pr-4">
               <div className="flex items-center gap-2.5">
-                <span className="text-ui font-semibold text-zinc-800 dark:text-zinc-200">{cli.name}</span>
+                <span className="text-ui font-semibold text-fg">{cli.name}</span>
                 {cli.api_only ? (
                   <span className="rounded bg-sky-50 px-1.5 py-0.5 text-2xs font-medium text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
                     API-Key only
@@ -1754,7 +1759,7 @@ function AboutPanel() {
             </div>
           </div>
         </div>
-        <p className="mt-4 max-w-md text-ui leading-relaxed text-zinc-600 dark:text-zinc-300">
+        <p className="mt-4 max-w-md text-ui leading-relaxed text-fg-muted">
           Windows beta by <a href="https://tanzamul.dev/" target="_blank" rel="noopener noreferrer"
             className="font-medium text-violet-700 underline underline-offset-4 dark:text-violet-300">Tanzamul Azad ↗</a>
           <span className="mt-2 block">Choose models for each role, share project instructions and track work across Claude Code, Codex and Antigravity.</span>

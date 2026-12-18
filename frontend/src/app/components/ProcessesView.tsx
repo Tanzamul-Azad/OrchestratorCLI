@@ -104,7 +104,7 @@ export const ProcessesView = forwardRef<
                   className={`rounded-md px-2 py-0.5 font-mono text-2xs transition ${
                     tab === k
                       ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                      : "text-fg-subtle hover:bg-zinc-100 dark:hover:bg-white/5"
+                      : "text-fg-subtle hover:bg-surface-hover"
                   }`}
                 >
                   {l}
@@ -237,7 +237,7 @@ function Section({
         className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left sm:px-5"
       >
         <div className="min-w-0">
-          <div className="text-ui tracking-tight text-zinc-900 dark:text-white">{title}</div>
+          <div className="text-ui tracking-tight text-fg">{title}</div>
           <div className="truncate font-mono text-2xs text-fg-subtle">{sub}</div>
         </div>
         <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>

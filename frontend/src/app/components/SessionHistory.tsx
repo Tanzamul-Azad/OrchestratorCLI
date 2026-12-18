@@ -187,7 +187,7 @@ export function SessionHistory() {
               >
                 <StatusBadge s={s.status} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-ui text-zinc-900 dark:text-zinc-100">
+                  <div className="truncate text-ui text-fg">
                     {s.prompt}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-2xs text-fg-subtle">

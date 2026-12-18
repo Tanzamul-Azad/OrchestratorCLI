@@ -11,8 +11,8 @@ export function CliInstallHint({ providerId }: { providerId: string }) {
         <Terminal className="h-3 w-3" />
         Install this CLI (if not on PATH)
       </div>
-      <div className="font-mono text-2xs text-zinc-800 dark:text-zinc-200">{info.install}</div>
-      <div className="mt-1 font-mono text-2xs text-zinc-600 dark:text-zinc-400">
+      <div className="font-mono text-2xs text-fg">{info.install}</div>
+      <div className="mt-1 font-mono text-2xs text-fg-muted">
         Verify: {info.verify}
       </div>
       {info.notes && (

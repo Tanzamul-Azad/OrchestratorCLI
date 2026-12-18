@@ -181,7 +181,7 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
               <div className="font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                 transcript
               </div>
-              <div className="mt-1 min-h-[24px] text-ui text-zinc-900 dark:text-zinc-100">
+              <div className="mt-1 min-h-[24px] text-ui text-fg">
                 {partial || (
                   <span className="text-fg-subtle">listening…</span>
                 )}

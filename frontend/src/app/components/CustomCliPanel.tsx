@@ -110,7 +110,7 @@ export function CustomCliPanel() {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-xl tracking-tight text-zinc-900 dark:text-white">Custom CLIs</h2>
+        <h2 className="text-xl tracking-tight text-fg">Custom CLIs</h2>
         <p className="mt-1 text-ui text-fg-subtle">
           Register any local executable as a CLI target. Entries appear in the agent picker next to
           the bundled installer registry.
@@ -179,7 +179,7 @@ export function CustomCliPanel() {
           />
         </Field>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-ui text-zinc-700 dark:text-zinc-300">
+          <label className="flex items-center gap-2 text-ui text-fg-muted">
             <input
               type="checkbox"
               checked={enabled}
@@ -238,7 +238,7 @@ export function CustomCliPanel() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-                      <span className="truncate text-ui font-medium text-zinc-900 dark:text-white">
+                      <span className="truncate text-ui font-medium text-fg">
                         {item.display_name}
                       </span>
                       <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-2xs text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300">
@@ -296,7 +296,7 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+      <span className="mb-1 block text-xs font-medium text-fg-muted">
         {label}
       </span>
       {children}

@@ -235,7 +235,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
         <div className="flex items-center gap-2">
           <OrchestratorLogo size={24} />
           <div className="leading-tight">
-            <div className="text-ui font-medium text-zinc-900 dark:text-zinc-100">
+            <div className="text-ui font-medium text-fg">
               {hasPlan ? "Active Session Plan Graph" : "Orchestrator Routing"}
             </div>
             <div className="font-mono text-2xs text-fg-subtle">
@@ -498,7 +498,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                       <span className="text-2xs uppercase border px-1 rounded dark:border-white/10">{hoveredAgent.status}</span>
                       <span className="text-fg-subtle">Group {hoveredAgent.parallelGroup}</span>
                     </div>
-                    <div className="text-zinc-600 dark:text-zinc-300 truncate">{hoveredAgent.task}</div>
+                    <div className="text-fg-muted truncate">{hoveredAgent.task}</div>
                     {hoveredAgent.ownsFiles.length > 0 && (
                       <div className="text-2xs text-fg-subtle truncate">
                         Owns: {hoveredAgent.ownsFiles.join(", ")}
@@ -523,7 +523,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
                     <Sparkles className="h-3 w-3 shrink-0 text-fg-subtle" />
-                    <span className="truncate text-zinc-700 dark:text-zinc-300">
+                    <span className="truncate text-fg-muted">
                       {routes[active]?.task}
                     </span>
                     <span className="text-fg-subtle">→</span>
@@ -555,7 +555,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
             {logs.map((l, i) => (
               <div
                 key={i}
-                className={i === 0 ? "text-zinc-900 dark:text-zinc-100" : "text-fg-subtle"}
+                className={i === 0 ? "text-fg" : "text-fg-subtle"}
                 style={{ opacity: Math.max(0.35, 1 - i * 0.045) }}
               >
                 {l}

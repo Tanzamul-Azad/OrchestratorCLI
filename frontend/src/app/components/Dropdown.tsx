@@ -137,9 +137,9 @@ export function Dropdown<T extends string>({
                     onChange(o);
                     closeAndRefocus();
                   }}
-                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition hover:bg-zinc-100 dark:hover:bg-white/5 ${
+                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition hover:bg-surface-hover ${
                     mono ? "font-mono" : ""
-                  } ${o === value ? "text-indigo-600 dark:text-indigo-300" : "text-zinc-700 dark:text-zinc-300"}`}
+                  } ${o === value ? "text-indigo-600 dark:text-indigo-300" : "text-fg-muted"}`}
                 >
                   {labels?.[o] ?? o}
                   {o === value && <Check className="h-3 w-3" />}

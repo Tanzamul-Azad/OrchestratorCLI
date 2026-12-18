@@ -243,7 +243,7 @@ export function GlobalChatBar({
 
   return (
     <div className="shrink-0 border-t border-line bg-surface-panel px-3 pb-3 pt-2.5 sm:px-4">
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="@container mx-auto w-full max-w-3xl">
         {/* Target routing bar + active brain indicator */}
         <div className="mb-2 flex flex-col gap-1.5">
           <div className="flex w-full flex-wrap items-center gap-1.5">
@@ -271,7 +271,7 @@ export function GlobalChatBar({
                 aria-label={selectedTarget === "auto" ? mode === "ask" ? "Project model" : "Planner model" : "Worker model"}
                 value={modelChoice}
                 onChange={(event) => onModelChange(event.target.value)}
-                wrapperClassName="max-w-[14rem]"
+                wrapperClassName="max-w-[9.5rem] @lg:max-w-[14rem]"
                 title={modelChoice ? modelChoice.split("|").filter(Boolean).join(" · ") : "Model · Auto"}
               >
                 <option value="">Model · Auto</option>
@@ -448,7 +448,7 @@ export function GlobalChatBar({
                   {uploading ? <Spinner className="size-3" /> : <Paperclip className="size-3.5" />}
                   {uploading ? "Uploading…" : "Attach"}
                 </button>
-                <span className="hidden items-center gap-1 text-2xs text-fg-subtle xl:flex">
+                <span className="hidden items-center gap-1 whitespace-nowrap text-2xs text-fg-subtle @2xl:flex">
                   <Kbd><CornerDownLeft className="size-2.5" /></Kbd> send
                   <Kbd className="ml-1.5">Shift+Enter</Kbd> new line
                   <Kbd className="ml-1.5">{formatShortcut("⌘ V")}</Kbd> image

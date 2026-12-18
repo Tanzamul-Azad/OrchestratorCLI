@@ -83,7 +83,7 @@ export function FolderPickerModal({
       >
         <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
           <div>
-            <h3 className="text-ui font-semibold text-zinc-900 dark:text-zinc-100">
+            <h3 className="text-ui font-semibold text-fg">
               Choose project folder
             </h3>
             <p className="mt-0.5 truncate font-mono text-2xs text-fg-subtle">
@@ -171,7 +171,7 @@ export function FolderPickerModal({
                   <button
                     type="button"
                     onClick={() => void loadDir(dir.path)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-ui text-zinc-800 dark:text-zinc-200"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-ui text-fg"
                   >
                     {dir.is_git ? (
                       <FolderGit2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />

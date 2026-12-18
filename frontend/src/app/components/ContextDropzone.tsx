@@ -127,7 +127,7 @@ export function ContextDropzone({
                 className={`rounded-md px-2 py-0.5 font-mono text-2xs transition ${
                   filter === k
                     ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                    : "text-fg-subtle hover:bg-zinc-100 dark:hover:bg-white/5"
+                    : "text-fg-subtle hover:bg-surface-hover"
                 }`}
               >
                 {l}
@@ -172,7 +172,7 @@ export function ContextDropzone({
               }}
             />
             <Upload className="h-4 w-4 text-fg-subtle" />
-            <div className="text-xs text-zinc-700 dark:text-zinc-300">Drop context files</div>
+            <div className="text-xs text-fg-muted">Drop context files</div>
             <div className="font-mono text-2xs text-fg-subtle">
               skill.md · plan.md · code snippets
             </div>
@@ -207,7 +207,7 @@ export function ContextDropzone({
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate font-mono text-xs text-zinc-800 dark:text-zinc-200">
+                      <span className="truncate font-mono text-xs text-fg">
                         {f.name}
                       </span>
                       {f.pinned && <Lock className="h-2.5 w-2.5 text-fg-subtle" />}

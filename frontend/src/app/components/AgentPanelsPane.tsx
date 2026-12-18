@@ -151,7 +151,7 @@ export function AgentPanelsPane({
         {clis.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300 bg-white p-8 text-center dark:border-zinc-800 dark:bg-[#111318]">
             <TerminalIcon className="h-6 w-6 text-fg-subtle" />
-            <p className="mt-2.5 text-ui font-medium text-zinc-900 dark:text-zinc-100">
+            <p className="mt-2.5 text-ui font-medium text-fg">
               Connect your first agent
             </p>
             <p className="mt-1 max-w-xs text-xs text-fg-subtle">

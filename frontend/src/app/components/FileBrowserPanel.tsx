@@ -238,7 +238,7 @@ export function FileBrowserPanel({
   return (
     <div className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0E1014] lg:flex-row">
       {/* File explorer sidebar */}
-      <div className="flex max-h-48 shrink-0 flex-col border-b border-zinc-200 dark:border-zinc-800 lg:max-h-none lg:w-56 lg:border-b-0 lg:border-r">
+      <div className="flex max-h-48 shrink-0 flex-col border-b border-line lg:max-h-none lg:w-56 lg:border-b-0 lg:border-r">
         <div className="flex items-center gap-1.5 border-b border-zinc-200 px-2 py-1.5 dark:border-zinc-800">
           <Search className="h-3 w-3 shrink-0 text-fg-subtle" />
           <input
@@ -271,7 +271,7 @@ export function FileBrowserPanel({
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-[#111318]">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-mono text-zinc-800 dark:text-zinc-200">{activePath}</span>
+                <span className="truncate font-mono text-fg">{activePath}</span>
                 {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" title="Unsaved changes" />}
               </div>
               <div className="flex items-center gap-1.5">
@@ -360,7 +360,7 @@ export function FileBrowserPanel({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
             <FileCode2 className="mb-2 h-5 w-5 text-fg-subtle" />
-            <p className="font-medium text-zinc-800 dark:text-zinc-200">Select a file to view or edit</p>
+            <p className="font-medium text-fg">Select a file to view or edit</p>
             <p className="mt-1 max-w-xs">Click any file in the explorer, in Git Changes, or in an agent answer to open it inline (`Ctrl+S` to save).</p>
           </div>
         )}

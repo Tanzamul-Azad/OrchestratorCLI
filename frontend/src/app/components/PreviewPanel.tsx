@@ -198,7 +198,7 @@ export function PreviewPanel() {
         ) : (
           <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
             <Globe className="mb-2 h-5 w-5 text-fg-subtle" />
-            <p className="font-medium text-zinc-800 dark:text-zinc-200">No local dev server detected</p>
+            <p className="font-medium text-fg">No local dev server detected</p>
             <p className="mt-1 max-w-xs">
               Start your app in the Terminals tab (e.g. <code className="rounded bg-zinc-200/70 px-1 dark:bg-zinc-800">npm run dev</code>) or enter a <code className="rounded bg-zinc-200/70 px-1 dark:bg-zinc-800">localhost</code> URL above.
             </p>
