@@ -166,8 +166,8 @@ export function TerminalFullscreen() {
     <div className="flex h-screen w-screen flex-col bg-[#0B0D11] text-zinc-100">
       <header className="flex items-center justify-between border-b border-white/10 px-4 py-2">
         <div>
-          <div className="text-[13px] text-white">{name}</div>
-          <div className="font-mono text-[10px] text-zinc-500">
+          <div className="text-ui text-white">{name}</div>
+          <div className="font-mono text-2xs text-zinc-500">
             runtime {id} · {status}
           </div>
         </div>

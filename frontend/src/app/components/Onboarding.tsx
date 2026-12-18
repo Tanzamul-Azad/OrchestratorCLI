@@ -159,17 +159,17 @@ export function InlineLoginTerminal({
   return (
     <div className="mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-[#0B0D11] dark:border-zinc-700">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-[#12151C] px-3 py-1.5">
-        <div className="flex items-center gap-2 font-mono text-[10.5px] text-zinc-300">
+        <div className="flex items-center gap-2 font-mono text-2xs text-zinc-300">
           <TerminalIcon className="h-3 w-3 text-emerald-400" />
           <span>{session.name} sign-in</span>
-          <span className="text-zinc-500">· {connected ? "open" : ended ? "closed" : "opening…"}</span>
+          <span className="text-fg-subtle">· {connected ? "open" : ended ? "closed" : "opening…"}</span>
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onVerified}
             disabled={checking}
-            className="rounded bg-emerald-600 px-2 py-0.5 font-mono text-[10px] font-medium text-white hover:bg-emerald-500"
+            className="rounded bg-emerald-600 px-2 py-0.5 font-mono text-2xs font-medium text-white hover:bg-emerald-500"
           >
             {checking ? "Checking…" : "Check sign-in"}
           </button>
@@ -180,7 +180,7 @@ export function InlineLoginTerminal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded p-0.5 text-fg-subtle hover:bg-zinc-800 hover:text-zinc-200"
             aria-label="Cancel sign-in"
           >
             <X className="h-3.5 w-3.5" />
@@ -632,10 +632,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           <div className="flex items-center gap-2.5">
             <OrchestratorLogo size={28} />
             <div>
-              <div className="text-[14px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <div className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                 Orchestrator
               </div>
-              <div className="font-mono text-[10px] text-zinc-500">
+              <div className="font-mono text-2xs text-fg-subtle">
                 Quick setup · 3 steps
               </div>
             </div>
@@ -664,16 +664,16 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 onClick={() => setStep(s.id)}
                 disabled={s.id > step || accountSetupBusy || saving}
                 aria-current={current ? "step" : undefined}
-                className={`flex items-center gap-2 border-b-2 px-2 py-3 text-left text-[12px] transition ${
+                className={`flex items-center gap-2 border-b-2 px-2 py-3 text-left text-xs transition ${
                   current
                     ? "border-violet-600 font-semibold text-violet-800 dark:border-violet-400 dark:text-violet-200"
                     : done
                     ? "border-transparent text-zinc-700 dark:text-zinc-300"
-                    : "border-transparent text-zinc-500 dark:text-zinc-400"
+                    : "border-transparent text-fg-subtle dark:text-zinc-400"
                 }`}
               >
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] ${
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-2xs ${
                     done
                       ? "bg-emerald-500 text-white"
                       : current
@@ -693,17 +693,17 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#191a25] sm:p-6">
           {step === 1 && (
             <div>
-              <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                 Choose your project folder
               </h2>
-              <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+              <p className="mt-1 text-ui text-fg-subtle dark:text-zinc-400">
                 Select Browse and choose a project folder. For your first task, use a copy or create an empty folder. Keep personal files and passwords outside it.
               </p>
 
               <div className="mt-5 space-y-3">
                 <div className="flex gap-2">
                   <div className="flex flex-1 items-center gap-2 rounded-lg border border-zinc-300 bg-zinc-50 px-3 focus-within:border-zinc-500 focus-within:bg-white dark:border-zinc-700 dark:bg-[#0B0D11] dark:focus-within:border-zinc-500">
-                    <Folder className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <Folder className="h-4 w-4 shrink-0 text-fg-subtle" />
                     <input
                       value={folderPath}
                       onChange={(e) => {
@@ -719,13 +719,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                       }}
                       aria-label="Workspace folder"
                       placeholder="Path to your project folder"
-                      className="w-full bg-transparent py-2.5 font-mono text-[12.5px] text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
+                      className="w-full bg-transparent py-2.5 font-mono text-ui text-zinc-900 outline-none placeholder:text-fg-subtle dark:text-zinc-100"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => void pickFolder()}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     Browse
@@ -734,7 +734,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
                 {folderValid.checked && (
                   <div
-                    className={`flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-[11px] ${
+                    className={`flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-xs ${
                       folderValid.exists
                         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
@@ -751,7 +751,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
                 {recentFolders.length > 0 && (
                   <div className="pt-1">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                    <div className="mb-1.5 font-mono text-2xs uppercase tracking-wider text-fg-subtle">
                       Recent folders
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -763,7 +763,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                             setFolderPath(rf);
                             void validateFolder(rf);
                           }}
-                          className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-[11px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                          className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-xs text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
                         >
                           {rf}
                         </button>
@@ -774,14 +774,14 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </div>
 
               <div className="mt-6 flex items-center justify-between border-t border-zinc-200 pt-4 dark:border-zinc-800">
-                <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1.5 text-[12.5px] text-zinc-600 dark:text-zinc-300">
+                <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1.5 text-ui text-zinc-600 dark:text-zinc-300">
                   <ArrowLeft className="h-3.5 w-3.5" /> Accounts
                 </button>
                 <button
                   type="button"
                   disabled={!folderPath.trim()}
                   onClick={reviewFolder}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-ui font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                 >
                   {validatingFolder ? "Checking folder…" : "Review setup"}
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -794,10 +794,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <div>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                  <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                     Start with one account
                   </h2>
-                  <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+                  <p className="mt-1 text-ui text-fg-subtle dark:text-zinc-400">
                     Choose which accounts to use in this project. Accounts already signed in on this PC are listed below.
                   </p>
                 </div>
@@ -805,7 +805,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   type="button"
                   onClick={() => void fetchCliAuthStatus(true)}
                   disabled={loadingAuth || accountSetupBusy}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[10.5px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-2xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
                 >
                   <RefreshCw className={`h-3 w-3 ${loadingAuth ? "animate-spin" : ""}`} />
                   Refresh
@@ -816,12 +816,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               {authError && <p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-200">{authError}</p>}
               <div aria-busy={loadingAuth} className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
                 {loadingAuth && cliItems.length === 0 ? (
-                  <div className="flex items-center justify-center gap-2 py-10 font-mono text-[12px] text-zinc-500">
+                  <div className="flex items-center justify-center gap-2 py-10 font-mono text-xs text-fg-subtle">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Looking for accounts already signed in…
                   </div>
                 ) : cliItems.length === 0 ? (
-                  <p className="py-4 text-sm text-zinc-500">Account status is unavailable. Use Refresh to retry.</p>
+                  <p className="py-4 text-sm text-fg-subtle">Account status is unavailable. Use Refresh to retry.</p>
                 ) : (
                   cliItems.map((item) => {
                     const isChecked = selected.includes(item.id);
@@ -845,11 +845,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                             />
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                                <span className="text-ui font-medium text-zinc-900 dark:text-zinc-100">
                                   {ACCOUNT_NAMES[item.id]} · {CLI_NAMES[item.id] ?? item.name}
                                 </span>
                               </div>
-                              <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                              <div className="mt-0.5 text-xs text-fg-subtle">
                                 {item.logged_in
                                   ? item.account ||
                                     (item.id === "codex"
@@ -871,7 +871,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 target="_blank"
                                 rel="noreferrer"
                                 onClick={() => setAuthError("After installing Antigravity, return here and click Refresh.")}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 px-2.5 py-1 text-[11.5px] font-medium dark:border-zinc-700"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 px-2.5 py-1 text-xs font-medium dark:border-zinc-700"
                               >
                                 <ExternalLink className="h-3 w-3" />
                                 Install Antigravity CLI
@@ -881,7 +881,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 type="button"
                                 disabled={accountSetupBusy}
                                 onClick={() => void handleInstallCli(item)}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
                               >
                                 {isInstalling ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -892,7 +892,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                               </button>
                             ) : item.logged_in ? (
                               <div className="flex flex-wrap items-center gap-2">
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-2xs text-emerald-700 dark:text-emerald-300">
                                 <CheckCircle2 className="h-3 w-3" />
                                 Signed in on this PC
                               </span>
@@ -906,7 +906,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                                 type="button"
                                 disabled={accountSetupBusy || loadingAuth}
                                 onClick={() => void handleStartLogin(item)}
-                                className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                                className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                               >
                                 {startingLogin === item.id ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -930,7 +930,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                         </div>
 
                         {isInstalling && installMsg && (
-                          <div className="mt-2 font-mono text-[10.5px] text-zinc-500">
+                          <div className="mt-2 font-mono text-2xs text-fg-subtle">
                             {installMsg}
                           </div>
                         )}
@@ -962,7 +962,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 <button
                   type="button"
                   onClick={() => setShowApiKeys((v) => !v)}
-                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[12px] text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
                 >
                   <span className="flex items-center gap-2">
                     <KeyRound className="h-3.5 w-3.5" />
@@ -982,7 +982,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                       ] as const
                     ).map(([k, label]) => (
                       <div key={k}>
-                        <label className="mb-1 block font-mono text-[10px] text-zinc-500">
+                        <label className="mb-1 block font-mono text-2xs text-fg-subtle">
                           {label}
                         </label>
                         <input
@@ -990,7 +990,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                           value={apiKeys[k]}
                           onChange={(e) => setApiKeys((p) => ({ ...p, [k]: e.target.value }))}
                           placeholder="Optional"
-                          className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                          className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
                         />
                       </div>
                     ))}
@@ -1000,14 +1000,14 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
               <div className="mt-6 flex items-center justify-end border-t border-zinc-200 pt-4 dark:border-zinc-800">
                 <div className="flex items-center gap-3">
-                  <span className="font-mono text-[11px] text-zinc-500">
+                  <span className="font-mono text-xs text-fg-subtle">
                     {selected.length} selected
                   </span>
                   <button
                     type="button"
                     disabled={accountSetupBusy || loadingAuth}
                     onClick={() => setStep(1)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-ui font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                   >
                     {selected.length || Object.values(apiKeys).some((key) => key.trim()) ? "Choose project folder" : "Continue without accounts"}
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1020,10 +1020,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           {/* STEP 3: BRAIN & LAUNCH */}
           {step === 2 && (
             <div>
-              <h2 className="text-[18px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                 Review and open workspace
               </h2>
-              <p className="mt-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+              <p className="mt-1 text-ui text-fg-subtle dark:text-zinc-400">
                 Leave Automatic selected to start. Choose Ask project to explore files without edits. After opening the workspace, press F1 for the guide. Selected providers may receive your instructions and project files.
               </p>
               {!selected.length && !Object.values(apiKeys).some((key) => key.trim()) && (
@@ -1042,19 +1042,19 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </label>
 
               {/* Clean summary box */}
-              <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-3.5 font-mono text-[11px] dark:border-zinc-800 dark:bg-[#0E1014]">
+              <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-3.5 font-mono text-xs dark:border-zinc-800 dark:bg-[#0E1014]">
                 <div className="flex items-center justify-between py-0.5">
-                  <span className="text-zinc-500">Workspace</span>
+                  <span className="text-fg-subtle">Workspace</span>
                   <span className="truncate text-zinc-900 dark:text-zinc-200">{folderPath}</span>
                 </div>
                 <div className="flex items-center justify-between py-0.5">
-                  <span className="text-zinc-500">Connected accounts</span>
+                  <span className="text-fg-subtle">Connected accounts</span>
                   <span className="text-zinc-900 dark:text-zinc-200">
                     {selected.map((id) => ACCOUNT_NAMES[id]).join(", ") || "None selected"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between py-0.5">
-                  <span className="text-zinc-500">Shared Context</span>
+                  <span className="text-fg-subtle">Shared Context</span>
                   <span className="text-emerald-600 dark:text-emerald-400">
                     Stored locally
                   </span>
@@ -1062,7 +1062,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </div>
 
               {finishError && (
-                <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-700 dark:text-rose-300">
+                <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
                   {finishError}
                 </div>
               )}
@@ -1071,7 +1071,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-2 text-[12px] text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-2 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   Back
@@ -1080,7 +1080,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   type="button"
                   disabled={saving}
                   onClick={() => void finish()}
-                  className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                  className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-5 py-2 text-ui font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                 >
                   {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {saving ? "Saving setup…" : "Open Workspace"}

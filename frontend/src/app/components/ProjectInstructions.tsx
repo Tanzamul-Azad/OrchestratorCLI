@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SlidersHorizontal, X } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
+import { buttonClass } from "./ui/button";
+import { fieldClass } from "./ui/field";
+import { DialogFooter, DialogHeader, TabRow, dialogClass } from "./ui/surface";
 import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
 import type { ChatModelGroup } from "./GlobalChatBar";
@@ -11,7 +14,7 @@ const roles = {
 };
 type Choice = {agent:string; model:string; effort:string};
 type Setup = {routes:Record<string,Choice>; budget:number; adapt:boolean; inline_small_files:boolean; share_new_sources:boolean; decisions:string; isolated:boolean; instructions:string};
-const field = "min-w-0 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-[#141419] dark:text-zinc-100";
+const field = fieldClass + " h-8 py-0 text-xs font-normal [&:is(textarea)]:h-auto [&:is(textarea)]:py-2";
 const tabs = ["Roles", "Memory", "Limits"] as const;
 
 export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;groups:ChatModelGroup[];draft:string;mode:string;target:string}) {
@@ -78,35 +81,31 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
   const deciding = mode === "auto" && !lightweight;
   const over = !deciding && Boolean(saved?.budget && estimate>saved.budget);
   return <>
-    <button type="button" className="flex items-center gap-1.5 rounded-md border border-violet-500/30 px-2 py-1 text-xs font-medium text-violet-700 dark:text-violet-300"
+    <button type="button" className={buttonClass("accent", "sm")}
       onClick={()=>{if(!saved){setRetry(n=>n+1);return;}setError("");setForm(saved);dialog.current?.showModal();}}>
       <SlidersHorizontal size={13}/>{!saved && error?"Retry team setup":"Team & instructions"}
     </button>
-    {saved && draft.trim() && <span className={"text-[11px] tabular-nums "+(over?"text-amber-600 dark:text-amber-300":"text-zinc-500 dark:text-zinc-400")} title={deciding ? "Auto checks scope and capacity on send. The budget is checked before each assignment." : "Rough estimate. Tool calls and history can change actual usage."}>
+    {saved && draft.trim() && <span className={"text-xs tabular-nums "+(over?"text-amber-700 dark:text-amber-300":"text-fg-subtle")} title={deciding ? "Auto checks scope and capacity on send. The budget is checked before each assignment." : "Rough estimate. Tool calls and history can change actual usage."}>
       {deciding ? "Auto · decides on send" : <>{over?"Check limit · ":""}~{Math.ceil(estimate/1000)}k {lightweight?"worker":mode==="team"?"team":"first call"}</>}{saved.budget?" / "+saved.budget.toLocaleString()+" cap":""}
     </span>}
-    {createPortal(<dialog ref={dialog} aria-label="Team & instructions" onCancel={e=>{if(saving)e.preventDefault();}} className="m-auto w-[min(94vw,650px)] rounded-2xl bg-white text-zinc-900 shadow-2xl backdrop:bg-black/50 dark:bg-[#101014] dark:text-zinc-100">
-      {form && <div className="flex max-h-[88vh] flex-col text-sm">
-        <header className="flex items-center justify-between px-6 pt-5">
-          <h2 className="text-lg font-semibold">Team &amp; instructions</h2><button aria-label="Close" disabled={saving} onClick={()=>dialog.current?.close()}><X size={18}/></button>
-        </header>
-        <div className="mt-3 flex gap-5 border-b border-zinc-500/20 px-6">
-          {tabs.map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>setTab(t)} className={"border-b-2 py-2 "+(t===tab?"border-violet-500 font-medium":"border-transparent text-zinc-500")}>{t}</button>)}
-        </div>
-        <div className="space-y-4 overflow-y-auto px-6 py-4">
+    {createPortal(<dialog ref={dialog} aria-label="Team & instructions" onCancel={e=>{if(saving)e.preventDefault();}} className={dialogClass + " w-[min(94vw,650px)]"}>
+      {form && <div className="flex max-h-[88vh] flex-col text-ui">
+        <DialogHeader title="Team & instructions" icon={SlidersHorizontal} closeDisabled={saving} onClose={()=>dialog.current?.close()}/>
+        <TabRow label="Team settings" tabs={tabs} value={tab} onChange={setTab}/>
+        <div className="space-y-4 overflow-y-auto px-5 py-4">
           {tab==="Roles" && <>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
               <span>Choose a model per role. Auto uses eligible agents.</span>
-              <button onClick={example} disabled={!choices.length} className="font-medium text-violet-600 dark:text-violet-300">Fill available examples</button>
+              <button type="button" onClick={example} disabled={!choices.length} className={buttonClass("link", "xs", "text-xs font-semibold")}>Fill available examples</button>
             </div>
-            {!choices.length && <p className="text-xs text-amber-600">Connect a provider in Settings to choose models.</p>}
-            <div className="divide-y divide-zinc-500/15">
+            {!choices.length && <p className="text-xs text-amber-700 dark:text-amber-300">Connect a provider in Settings to choose models.</p>}
+            <div className="divide-y divide-line">
               {Object.entries(roles).map(([role,title])=>{
                 const r=form.routes[role];
                 const value=r?r.agent+"|"+r.model:"";
                 const known=choices.some(g=>g.provider===r?.agent+"-cli" && (!r.model || g.models.includes(r.model)));
                 return <div key={role} className="grid grid-cols-[minmax(0,1fr)_96px] items-center gap-2 py-2 sm:grid-cols-[120px_minmax(0,1fr)_96px]">
-                  <label className="col-span-2 text-xs font-medium sm:col-span-1" htmlFor={"role-"+role}>{title}</label>
+                  <label className="col-span-2 text-xs font-semibold text-fg sm:col-span-1" htmlFor={"role-"+role}>{title}</label>
                   <select id={"role-"+role} value={value} onChange={e=>setRoute(role,e.target.value)} className={field}>
                     <option value="">Auto</option>
                     {r&&!known&&<option value={value}>Unavailable · {r.model||r.agent}</option>}
@@ -121,10 +120,10 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
                 </div>;
               })}
             </div>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">Worker choices are preferences. Capacity and independent review can require a different agent. Antigravity effort is part of the model name. Availability depends on your account.</p>
+            <p className="text-xs leading-relaxed text-fg-subtle">Worker choices are preferences. Capacity and independent review can require a different agent. Antigravity effort is part of the model name. Availability depends on your account.</p>
           </>}
           {tab==="Memory" && <>
-            <p className="text-xs">These notes follow this project across chats and agent changes. Participating providers receive them. Leave out secrets.</p>
+            <p className="text-xs leading-relaxed text-fg-muted">These notes follow this project across chats and agent changes. Participating providers receive them. Leave out secrets.</p>
             <label className="block">Instructions<textarea rows={5} maxLength={4000} className={field+" mt-2"} placeholder="Conventions, boundaries, test commands…" value={form.instructions} onChange={e=>setForm({...form,instructions:e.target.value})}/></label>
             <label className="block">Saved decisions<textarea rows={5} maxLength={3000} className={field+" mt-2"} placeholder="Record decisions the next agent must keep…" value={form.decisions} onChange={e=>setForm({...form,decisions:e.target.value})}/></label>
           </>}
@@ -150,11 +149,11 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             <p className="text-xs leading-relaxed">Copies contain declared source files and project guidance only. Each worker can create or update one source file in an existing folder. Conflicting changes stop the handoff. Leave this off for tasks that need a full build.</p>
           </>}
         </div>
-        <footer className="flex items-center justify-end gap-4 border-t border-zinc-500/20 px-6 py-4">
-          {error&&<span role="alert" className="mr-auto text-xs text-rose-500">{error}</span>}
-          <button disabled={saving} onClick={()=>dialog.current?.close()}>Cancel</button>
-          <button disabled={saving || !Number.isInteger(form.budget) || form.budget<0 || form.budget>10000000} onClick={save} className="rounded-lg bg-violet-700 px-4 py-2 font-medium text-white disabled:opacity-40">{saving?"Saving…":"Save team"}</button>
-        </footer>
+        <DialogFooter>
+          {error&&<span role="alert" className="mr-auto text-xs text-rose-700 dark:text-rose-300">{error}</span>}
+          <button type="button" className={buttonClass("ghost", "md")} disabled={saving} onClick={()=>dialog.current?.close()}>Cancel</button>
+          <button type="button" disabled={saving || !Number.isInteger(form.budget) || form.budget<0 || form.budget>10000000} onClick={save} className={buttonClass("primary", "md")}>{saving?"Saving…":"Save team"}</button>
+        </DialogFooter>
       </div>}
     </dialog>,document.body)}
   </>;

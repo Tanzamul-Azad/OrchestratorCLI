@@ -86,7 +86,7 @@ export function Settings({
   const SyncIndicator = () => {
     if (syncState === "synced") {
       return (
-        <span className="text-[10px] text-zinc-400 dark:text-zinc-500 font-mono normal-case tracking-normal flex items-center gap-1">
+        <span className="flex items-center gap-1.5 text-2xs font-medium normal-case tracking-normal text-fg-subtle">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
           Saved
         </span>
@@ -94,8 +94,8 @@ export function Settings({
     }
     if (syncState === "saving") {
       return (
-        <span className="text-[10px] text-zinc-400 dark:text-zinc-500 font-mono normal-case tracking-normal flex items-center gap-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+        <span className="flex items-center gap-1.5 text-2xs font-medium normal-case tracking-normal text-fg-subtle">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 motion-safe:animate-pulse" />
           Saving...
         </span>
       );
@@ -103,10 +103,10 @@ export function Settings({
     return (
       <button
         onClick={retrySync}
-        className="text-[10px] text-red-500 hover:text-red-600 dark:text-red-400 dark:hover:text-red-300 font-mono normal-case tracking-normal flex items-center gap-1 hover:underline cursor-pointer"
+        className="flex items-center gap-1.5 rounded-xs text-2xs font-semibold normal-case tracking-normal text-red-700 hover:underline dark:text-red-300"
         title="Settings sync failed. Click to retry."
       >
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-ping" />
+        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
         Not saved — Retry
       </button>
     );
@@ -116,22 +116,24 @@ export function Settings({
     <div className="h-full min-h-0 overflow-hidden">
       <div className="mx-auto flex h-full max-w-[1200px] flex-col md:flex-row">
         {/* Mobile: horizontal scrollable tab bar */}
-        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white/40 px-3 py-2 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950/40 md:hidden w-full">
+        <div className="flex w-full shrink-0 items-center justify-between border-b border-line bg-surface-panel px-3 py-2 md:hidden">
           <div className="flex items-center gap-1 overflow-x-auto scrollbar-hide">
             <button
               onClick={onClose}
-              className="shrink-0 rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/[0.05]"
+              aria-label="Back"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-hover hover:text-fg"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="size-4" />
             </button>
             {TABS.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] transition ${
+                aria-current={tab === t.id ? "page" : undefined}
+                className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors ${
                   tab === t.id
-                    ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                    : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.05]"
+                    ? "bg-surface-selected font-semibold text-accent-fg"
+                    : "text-fg-muted hover:bg-surface-hover hover:text-fg"
                 }`}
               >
                 <t.icon className="h-3 w-3" />
@@ -145,14 +147,14 @@ export function Settings({
         </div>
 
         {/* Desktop sidebar */}
-        <aside className="hidden w-[260px] shrink-0 border-r border-zinc-200/70 bg-white/40 px-3 py-5 backdrop-blur dark:border-white/[0.06] dark:bg-zinc-950/40 md:block">
+        <aside className="hidden w-[248px] shrink-0 overflow-y-auto border-r border-line bg-surface-panel px-3 py-4 md:block">
           <button
             onClick={onClose}
-            className="mb-5 flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-white/[0.05] dark:hover:text-zinc-200"
+            className="mb-4 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-fg-subtle hover:bg-surface-hover hover:text-fg"
           >
             <ArrowLeft className="h-3 w-3" /> Back
           </button>
-          <div className="px-2 font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500 flex items-center justify-between">
+          <div className="flex items-center justify-between px-2 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             <span>Settings</span>
             <SyncIndicator />
           </div>
@@ -161,21 +163,18 @@ export function Settings({
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
+                aria-current={tab === t.id ? "page" : undefined}
+                className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors ${
                   tab === t.id
-                    ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                    : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.05]"
+                    ? "bg-surface-selected text-accent-fg"
+                    : "text-fg-muted hover:bg-surface-hover hover:text-fg"
                 }`}
               >
                 <t.icon className="h-3.5 w-3.5" />
                 <div className="flex-1 leading-tight">
-                  <div className="text-[12.5px]">{t.label}</div>
+                  <div className={`text-ui ${tab === t.id ? "font-semibold" : ""}`}>{t.label}</div>
                   <div
-                    className={`text-[10px] ${
-                      tab === t.id
-                        ? "text-zinc-300 dark:text-zinc-500"
-                        : "text-zinc-500"
-                    }`}
+                    className="truncate text-2xs font-normal text-fg-subtle"
                   >
                     {t.desc}
                   </div>
@@ -185,7 +184,7 @@ export function Settings({
           </div>
         </aside>
 
-        <div className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-12 pt-5 sm:px-6 md:px-8 md:pt-7">
+        <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto px-4 pb-12 pt-5 sm:px-6 md:px-8 md:pt-7">
           <motion.div
             key={tab}
             initial={{ opacity: 0, y: 6 }}
@@ -214,8 +213,8 @@ export function Settings({
 function SectionTitle({ title, sub }: { title: string; sub: string }) {
   return (
     <div className="mb-6">
-      <h2 className="text-[22px] tracking-tight text-zinc-900 dark:text-white">{title}</h2>
-      <p className="mt-1 text-[12.5px] text-zinc-500">{sub}</p>
+      <h2 className="text-xl font-semibold tracking-tight text-fg">{title}</h2>
+      <p className="mt-1 text-ui text-fg-muted">{sub}</p>
     </div>
   );
 }
@@ -230,10 +229,10 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-start justify-between gap-3 border-b border-zinc-200/70 px-1 py-4 dark:border-white/[0.05] sm:flex-row sm:items-center sm:gap-6">
+    <div className="flex flex-col items-start justify-between gap-3 border-b border-line px-1 py-4 sm:flex-row sm:items-center sm:gap-6">
       <div className="min-w-0">
-        <div className="text-[13px] text-zinc-900 dark:text-white">{title}</div>
-        {desc && <div className="mt-0.5 text-[11.5px] text-zinc-500">{desc}</div>}
+        <div className="text-ui font-medium text-fg">{title}</div>
+        {desc && <div className="mt-0.5 text-xs leading-relaxed text-fg-subtle">{desc}</div>}
       </div>
       <div className="w-full shrink-0 sm:w-auto">{children}</div>
     </div>
@@ -243,9 +242,12 @@ function Row({
 function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
+      type="button"
+      role="switch"
+      aria-checked={on}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 rounded-full transition ${
-        on ? "" : "bg-zinc-300 dark:bg-white/15"
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+        on ? "" : "bg-zinc-300 dark:bg-white/20"
       }`}
       style={on ? { backgroundColor: "var(--app-accent)" } : undefined}
     >
@@ -301,10 +303,9 @@ function ApplyButton({
             setBusy(false);
           }
         }}
-        className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11.5px] text-white shadow-sm transition disabled:opacity-50"
-        style={{ backgroundColor: "var(--app-accent)" }}
+        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-solid px-3 text-ui font-medium text-white shadow-xs transition-colors hover:bg-accent-solid-hover disabled:opacity-50"
       >
-        <Save className="h-3 w-3" />
+        <Save className="size-3.5" />
         {busy ? "Saving..." : label}
       </button>
     </div>
@@ -401,20 +402,20 @@ function GeneralPanel() {
         <div className="flex flex-col gap-3 border-b border-zinc-200/70 px-1 py-4 dark:border-white/[0.05]">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[13px] text-zinc-900 dark:text-white">Workspace folder</div>
+              <div className="text-ui text-zinc-900 dark:text-white">Workspace folder</div>
               {workspace?.path ? (
-                <div className="mt-0.5 font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
+                <div className="mt-0.5 font-mono text-2xs text-emerald-600 dark:text-emerald-400">
                   Active workspace: {workspace.path}
                 </div>
               ) : (
-                <div className="mt-0.5 font-mono text-[10.5px] text-amber-600 dark:text-amber-400">
+                <div className="mt-0.5 font-mono text-2xs text-amber-600 dark:text-amber-400">
                   No active workspace configured.
                 </div>
               )}
             </div>
             <button
               onClick={() => void handlePickFolder()}
-              className="shrink-0 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+              className="shrink-0 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
             >
               Browse…
             </button>
@@ -429,13 +430,13 @@ function GeneralPanel() {
                   setPathError(null);
                 }}
                 placeholder="~/projects/your-app or C:\Projects\app"
-                className="flex-1 rounded-lg border border-zinc-200/70 bg-white px-3 py-1.5 font-mono text-[11.5px] text-zinc-800 outline-none focus:border-indigo-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+                className="flex-1 rounded-lg border border-zinc-200/70 bg-white px-3 py-1.5 font-mono text-xs text-zinc-800 outline-none focus:border-indigo-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
               />
               <button
                 type="button"
                 disabled={!editingPath.trim() || pathValidating}
                 onClick={() => void handleValidatePath(editingPath)}
-                className="shrink-0 rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                className="shrink-0 rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
               >
                 {pathValidating ? "Checking…" : "Validate"}
               </button>
@@ -443,16 +444,16 @@ function GeneralPanel() {
                 type="button"
                 disabled={pathValid !== true || !editingPath.trim()}
                 onClick={handleApplyPath}
-                className="shrink-0 rounded-md bg-zinc-900 px-2.5 py-1.5 text-[11.5px] text-white disabled:opacity-40 dark:bg-white dark:text-zinc-900"
+                className="shrink-0 rounded-md bg-zinc-900 px-2.5 py-1.5 text-xs text-white disabled:opacity-40 dark:bg-white dark:text-zinc-900"
               >
                 Apply
               </button>
             </div>
             {pathValid === true && (
-              <p className="font-mono text-[10px] text-emerald-500">✓ Valid path</p>
+              <p className="font-mono text-2xs text-emerald-700 dark:text-emerald-400">✓ Valid path</p>
             )}
             {pathValid === false && (
-              <p className="font-mono text-[10px] text-rose-500">
+              <p className="font-mono text-2xs text-rose-600 dark:text-rose-300">
                 ✗ {pathError || "Invalid path."}
               </p>
             )}
@@ -462,7 +463,7 @@ function GeneralPanel() {
           <button
             type="button"
             onClick={() => setOnboarded(false)}
-            className="rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+            className="rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
           >
             Open setup wizard
           </button>
@@ -470,7 +471,7 @@ function GeneralPanel() {
         <Row title="Theme" desc="Dark or light">
           <button
             onClick={toggle}
-            className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200"
+            className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-200"
           >
             {theme === "dark" ? <Moon className="h-3 w-3" /> : <Sun className="h-3 w-3" />}
             {theme === "dark" ? "Dark" : "Light"}
@@ -482,7 +483,7 @@ function GeneralPanel() {
               <button
                 key={s}
                 onClick={() => setPrefs((p) => ({ ...p, fontSize: s }))}
-                className={`rounded-md px-2 py-1 font-mono text-[10px] uppercase ${
+                className={`rounded-md px-2 py-1 font-mono text-2xs uppercase ${
                   prefs.fontSize === s
                     ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
                     : "border border-zinc-200/70 bg-white text-zinc-600 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300"
@@ -613,7 +614,7 @@ function ProvidersPanel() {
       </div>
 
       {customCount !== null && customCount > 0 && (
-        <div className="mt-6 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-3 text-[12px] text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <div className="mt-6 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-3 text-xs text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
           {customCount} custom {customCount === 1 ? "CLI is" : "CLIs are"} also available —
           registered executables that surface alongside the bundled providers.
           Manage them in the <span className="font-medium">Custom CLIs</span> tab.
@@ -782,12 +783,12 @@ function ProviderRow({
         }}
         className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
       >
-        <span className={`${p.color} font-mono text-[18px] leading-none`}>{p.glyph}</span>
+        <span className={`${p.color} font-mono text-lg leading-none`}>{p.glyph}</span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-[13px] text-zinc-900 dark:text-white">{p.name}</span>
+            <span className="truncate text-ui text-zinc-900 dark:text-white">{p.name}</span>
             <span
-              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider ${
+              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-2xs uppercase tracking-wider ${
                 p.configured
                   ? "border-emerald-300/40 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300"
                   : "border-amber-300/40 bg-amber-50 text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/[0.08] dark:text-amber-300"
@@ -796,7 +797,7 @@ function ProviderRow({
               {p.configured ? "configured" : "needs setup"}
             </span>
           </div>
-          <div className="mt-0.5 truncate font-mono text-[10.5px] text-zinc-500">
+          <div className="mt-0.5 truncate font-mono text-2xs text-fg-subtle">
             {p.authMethod === "api_key" ? `API key · ${p.model} · $${p.dailyCap}/day cap` : "CLI account · provider limits apply"}
           </div>
         </div>
@@ -808,7 +809,7 @@ function ProviderRow({
         <div className="space-y-3 border-t border-zinc-200/70 bg-zinc-50/40 px-4 py-4 dark:border-white/[0.05] dark:bg-black/30">
           {/* B-HIGH-04: Show spinner while credentials are loading from backend */}
           {credLoading && (
-            <div className="flex items-center gap-2 py-6 text-[12px] text-zinc-400">
+            <div className="flex items-center gap-2 py-6 text-xs text-fg-subtle">
               <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-600 dark:border-white/20 dark:border-t-white/60" />
               Loading credentials…
             </div>
@@ -816,7 +817,7 @@ function ProviderRow({
           {!credLoading && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                 Auth method
               </label>
               <Dropdown
@@ -827,7 +828,7 @@ function ProviderRow({
               />
             </div>
             <div>
-              <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                 Model
               </label>
               <Dropdown
@@ -840,7 +841,7 @@ function ProviderRow({
           )}
           {!credLoading && (p.authMethod === "ssh" ? (
             <div>
-              <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                 Host
               </label>
               <input
@@ -853,10 +854,10 @@ function ProviderRow({
             <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-[#111318]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100">
+                  <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
                     {cliAuth?.plan || `${p.accountProvider || p.name} account`}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500">
+                  <div className="mt-0.5 font-mono text-2xs text-fg-subtle">
                     {cliAuth
                       ? cliAuth.detail
                       : "Checks sign-in through the local CLI."}
@@ -865,7 +866,7 @@ function ProviderRow({
                 <button
                   type="button"
                   onClick={() => onOpenWizard?.()}
-                  className="rounded-md bg-zinc-900 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                  className="rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                 >
                   {cliAuth?.loggedIn ? "Manage sign-in" : "Sign in via Setup Wizard"}
                 </button>
@@ -873,7 +874,7 @@ function ProviderRow({
             </div>
           ) : (
             <div>
-              <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+              <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                 Secret
               </label>
               <div className="flex items-center gap-1">
@@ -886,7 +887,7 @@ function ProviderRow({
                 />
                 <button
                   onClick={() => setShow((s) => !s)}
-                  className="rounded-md border border-zinc-200/70 bg-white p-2 text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300"
+                  className="rounded-md border border-zinc-200/70 bg-white p-2 text-fg-subtle dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300"
                 >
                   {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
@@ -896,7 +897,7 @@ function ProviderRow({
                   href={KEY_HELP[p.id].url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-1.5 inline-flex items-center gap-1 text-[10.5px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+                  className="mt-1.5 inline-flex items-center gap-1 text-2xs text-fg-subtle hover:text-zinc-700 dark:hover:text-zinc-300"
                 >
                   Get an API key: {KEY_HELP[p.id].label} ↗
                 </a>
@@ -906,7 +907,7 @@ function ProviderRow({
           {!credLoading && <CliInstallHint providerId={p.id} />}
           {!credLoading && (
           <div>
-            <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+            <label className="mb-1 block font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
               Daily cap (USD)
             </label>
             <input
@@ -924,7 +925,7 @@ function ProviderRow({
               type="button"
               disabled={busy || !p.dbId}
               onClick={() => void revoke()}
-              className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
+              className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2 py-1 text-xs text-rose-700 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
             >
               <Trash2 className="h-3 w-3" /> Revoke
             </button>
@@ -932,7 +933,7 @@ function ProviderRow({
               type="button"
               disabled={busy || !p.dbId}
               onClick={() => void save()}
-              className="flex items-center gap-1 rounded-md bg-zinc-900 px-2 py-1 text-[11px] text-white disabled:opacity-40 dark:bg-white dark:text-zinc-900"
+              className="flex items-center gap-1 rounded-md bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-white dark:text-zinc-900"
             >
               <Save className="h-3 w-3" /> Save
             </button>
@@ -966,7 +967,7 @@ function TerminalsPanel({ clis }: { clis: CliRuntime[] }) {
           <button
             key={k}
             onClick={() => setFilter(k)}
-            className={`rounded-md px-2.5 py-1 font-mono text-[10.5px] transition ${
+            className={`rounded-md px-2.5 py-1 font-mono text-2xs transition ${
               filter === k
                 ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
                 : "border border-zinc-200/70 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
@@ -983,7 +984,7 @@ function TerminalsPanel({ clis }: { clis: CliRuntime[] }) {
           <TerminalCard key={c.id} cli={c} defaultMenuOpen={false} lazyConnect />
         ))}
         {filtered.length === 0 && (
-          <div className="col-span-full rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/50 px-6 py-10 text-center text-[12px] text-zinc-500 dark:border-white/10 dark:bg-white/[0.02]">
+          <div className="col-span-full rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/50 px-6 py-10 text-center text-xs text-fg-subtle dark:border-white/10 dark:bg-white/[0.02]">
             No agents match this filter.
           </div>
         )}
@@ -1051,7 +1052,7 @@ function OrchestratorPanel() {
         title="Orchestrator"
         sub="Planner, worker models, and provider quota."
       />
-      <div className="mb-4 rounded-xl border border-zinc-200 bg-white px-4 py-3.5 text-[12px] leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-[#111318] dark:text-zinc-300">
+      <div className="mb-4 rounded-xl border border-zinc-200 bg-white px-4 py-3.5 text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-[#111318] dark:text-zinc-300">
         <h3 className="font-medium text-zinc-900 dark:text-zinc-100">Subscription capacity</h3>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           {brains.filter((brain) => brain.auth_type === "subscription_cli").map((brain) => (
@@ -1065,14 +1066,14 @@ function OrchestratorPanel() {
                   : "Sign-in unverified or disabled"}
               </div>
               {brain.ready && brain.capacity && (
-                <div className="mt-0.5 text-[10px] capitalize text-zinc-500">
+                <div className="mt-0.5 text-2xs capitalize text-fg-subtle">
                   {brain.capacity.band} · {brain.capacity.source}
                   {brain.capacity.retry_at ? " · " + new Date(brain.capacity.retry_at * 1000).toLocaleTimeString() : ""}
                 </div>
               )}
             </div>
           ))}
-          {brains.length === 0 && <span className="text-zinc-500">Checking providers…</span>}
+          {brains.length === 0 && <span className="text-fg-subtle">Checking providers…</span>}
         </div>
       </div>
       <div className="rounded-xl border border-zinc-200/70 bg-white/60 px-4 dark:border-white/[0.06] dark:bg-zinc-950/40">
@@ -1095,7 +1096,7 @@ function OrchestratorPanel() {
             <Row key={slug} title={brain.display_name} desc="Standard and critical assignment models">
               <div className="grid w-full grid-cols-1 gap-2 sm:w-[280px]">
                 <div>
-                  <p className="mb-0.5 text-[10px] text-zinc-500">Standard</p>
+                  <p className="mb-0.5 text-2xs text-fg-subtle">Standard</p>
                   <Dropdown
                     value={current}
                     options={Array.from(new Set(["auto", current, ...brain.models]))}
@@ -1107,7 +1108,7 @@ function OrchestratorPanel() {
                   />
                 </div>
                 <div>
-                  <p className="mb-0.5 text-[10px] text-zinc-500">Critical</p>
+                  <p className="mb-0.5 text-2xs text-fg-subtle">Critical</p>
                   <Dropdown
                     value={critical}
                     options={Array.from(new Set(["auto", critical, ...brain.models]))}
@@ -1161,7 +1162,7 @@ function OrchestratorPanel() {
                 window.location.reload()
               );
             }}
-            className="rounded-md border border-zinc-300 px-3 py-1 font-mono text-[10px] hover:bg-zinc-50 dark:border-white/10 dark:hover:bg-white/5"
+            className="rounded-md border border-zinc-300 px-3 py-1 font-mono text-2xs hover:bg-zinc-50 dark:border-white/10 dark:hover:bg-white/5"
           >
             Reset orchestrator
           </button>
@@ -1238,7 +1239,7 @@ function ContextPanel() {
           />
         </Row>
         <Row title="Auto-generated files" desc="The orchestrator writes divisions.md into workspace/shared on every plan">
-          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
             <Check className="h-2.5 w-2.5" /> Always on
           </span>
         </Row>
@@ -1281,7 +1282,7 @@ function NotificationsPanel() {
           />
         </Row>
         <Row title="Rate-limit warnings" desc="Quota bars flag providers at 85% burn and reroute at 90%">
-          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
             <Check className="h-2.5 w-2.5" /> Always on
           </span>
         </Row>
@@ -1326,8 +1327,8 @@ function ShortcutsPanel() {
               i !== KEYS.length - 1 ? "border-b border-zinc-200/70 dark:border-white/[0.05]" : ""
             }`}
           >
-            <span className="text-[12.5px] text-zinc-800 dark:text-zinc-200">{k.action}</span>
-            <kbd className="rounded-md border border-zinc-200/70 bg-zinc-50 px-2 py-0.5 font-mono text-[10.5px] text-zinc-700 dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-zinc-200">
+            <span className="text-ui text-zinc-800 dark:text-zinc-200">{k.action}</span>
+            <kbd className="rounded-md border border-zinc-200/70 bg-zinc-50 px-2 py-0.5 font-mono text-2xs text-zinc-700 dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-zinc-200">
               {formatShortcut(k.combo)}
             </kbd>
           </div>
@@ -1397,15 +1398,15 @@ function PrivacyPanel() {
       <SectionTitle title="Privacy" sub="Orchestrator runs entirely on your machine." />
       <div className="rounded-xl border border-zinc-200/70 bg-white/60 px-4 dark:border-white/[0.06] dark:bg-zinc-950/40">
         <Row title="Telemetry" desc="We never collect any usage data">
-          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
             <Check className="h-2.5 w-2.5" /> Disabled by design
           </span>
         </Row>
         <Row title="Credential storage" desc="Encrypted at rest (Fernet) in the local database; the key never leaves this device">
-          <span className="font-mono text-[10.5px] text-zinc-500">encrypted · on-device</span>
+          <span className="font-mono text-2xs text-fg-subtle">encrypted · on-device</span>
         </Row>
         <Row title="Session storage" desc="Chat history and runs live in the local SQLite database">
-          <span className="font-mono text-[10.5px] text-zinc-500">local sqlite</span>
+          <span className="font-mono text-2xs text-fg-subtle">local sqlite</span>
         </Row>
         <Row
           title="Generated cache"
@@ -1415,7 +1416,7 @@ function PrivacyPanel() {
             type="button"
             disabled={clearing}
             onClick={() => void clearCache()}
-            className="flex items-center gap-1 rounded-md border border-zinc-300/70 bg-white px-2.5 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-200 dark:hover:bg-white/[0.07]"
+            className="flex items-center gap-1 rounded-md border border-zinc-300/70 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-200 dark:hover:bg-white/[0.07]"
           >
             <Trash2 className="h-3 w-3" /> {clearing ? "Clearing..." : "Clear cache"}
           </button>
@@ -1425,7 +1426,7 @@ function PrivacyPanel() {
             onClick={() => {
               if (confirm("Reset Orchestrator to defaults? This will re-run onboarding.")) void reset();
             }}
-            className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2.5 py-1.5 text-[11.5px] text-rose-700 hover:bg-rose-100 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
+            className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700 hover:bg-rose-100 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
           >
             <CircleAlert className="h-3 w-3" /> Reset
           </button>
@@ -1531,7 +1532,7 @@ function CliSetupPanel() {
   if (!status && loading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <RefreshCw className="h-6 w-6 animate-spin text-zinc-400" />
+        <RefreshCw className="h-6 w-6 animate-spin text-fg-subtle" />
       </div>
     );
   }
@@ -1546,7 +1547,7 @@ function CliSetupPanel() {
           <button
             onClick={() => void fetchStatus()}
             disabled={loading || isInstalling}
-            className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-[11px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+            className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -1554,7 +1555,7 @@ function CliSetupPanel() {
           <button
             onClick={() => void runInstall(null)}
             disabled={isInstalling || !status?.node?.installed}
-            className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-600"
+            className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-600"
           >
             Install All
           </button>
@@ -1569,8 +1570,8 @@ function CliSetupPanel() {
                 <TerminalIcon className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200">Node.js Runtime</h3>
-                <p className="text-[11px] text-zinc-500">
+                <h3 className="text-ui font-medium text-zinc-800 dark:text-zinc-200">Node.js Runtime</h3>
+                <p className="text-xs text-fg-subtle">
                   {status.node.installed 
                     ? `Found version ${status.node.version} (npm ${status.node.npm_version})` 
                     : "Node.js 18+ is required to install and run CLI tools."}
@@ -1581,7 +1582,7 @@ function CliSetupPanel() {
               <button
                 onClick={() => void runInstall("node")}
                 disabled={isInstalling}
-                className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 dark:bg-amber-500 dark:hover:bg-amber-600"
+                className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 dark:bg-amber-500 dark:hover:bg-amber-600"
               >
                 Install Node.js
               </button>
@@ -1591,21 +1592,21 @@ function CliSetupPanel() {
       )}
 
       {showLogs && (
-        <div className="mb-6 rounded-xl border border-zinc-200 dark:border-white/[0.06] bg-zinc-950 p-4 font-mono text-[11px] text-zinc-300">
+        <div className="mb-6 rounded-xl border border-zinc-200 dark:border-white/[0.06] bg-zinc-950 p-4 font-mono text-xs text-zinc-300">
           <div className="flex items-center justify-between border-b border-zinc-800 pb-2 mb-2">
             <div className="flex items-center gap-2">
-              <span className={`inline-block h-2 w-2 rounded-full ${isInstalling ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} />
-              <span className="font-semibold text-zinc-400">Installation Console</span>
+              <span className={`inline-block h-2 w-2 rounded-full ${isInstalling ? "bg-amber-500 motion-safe:animate-pulse" : "bg-emerald-500"}`} />
+              <span className="font-semibold text-fg-subtle">Installation Console</span>
             </div>
             <button 
               onClick={() => setShowLogs(false)} 
               disabled={isInstalling}
-              className="text-zinc-500 hover:text-zinc-300 disabled:opacity-30"
+              className="text-fg-subtle hover:text-zinc-300 disabled:opacity-30"
             >
               Hide
             </button>
           </div>
-          <div className="mb-2 text-zinc-400 font-medium">{currentMessage}</div>
+          <div className="mb-2 text-fg-subtle font-medium">{currentMessage}</div>
           {isInstalling && (
             <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden mb-3">
               <div 
@@ -1632,27 +1633,27 @@ function CliSetupPanel() {
           >
             <div className="flex-1 pr-4">
               <div className="flex items-center gap-2.5">
-                <span className="text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-200">{cli.name}</span>
+                <span className="text-ui font-semibold text-zinc-800 dark:text-zinc-200">{cli.name}</span>
                 {cli.api_only ? (
-                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[9px] font-medium text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-2xs font-medium text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
                     API-Key only
                   </span>
                 ) : cli.installed ? (
-                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-2xs font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
                     Installed {cli.version && `(${cli.version.substring(0, 10)})`}
                   </span>
                 ) : (
-                  <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[9px] font-medium text-zinc-600 dark:bg-white/10 dark:text-zinc-400">
+                  <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-2xs font-medium text-zinc-600 dark:bg-white/10 dark:text-zinc-400">
                     Not Installed
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-[11.5px] text-zinc-500 leading-normal">{cli.description}</p>
+              <p className="mt-1 text-xs text-fg-subtle leading-normal">{cli.description}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {cli.specialties?.map((tag: string) => (
                   <span 
                     key={tag} 
-                    className="rounded-md border border-zinc-200/50 px-1.5 py-0.5 text-[9px] text-zinc-500 dark:border-white/[0.05]"
+                    className="rounded-md border border-zinc-200/50 px-1.5 py-0.5 text-2xs text-fg-subtle dark:border-white/[0.05]"
                   >
                     {tag}
                   </span>
@@ -1665,7 +1666,7 @@ function CliSetupPanel() {
                   href={cli.fallback_doc_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+                  className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
                 >
                   Docs
                 </a>
@@ -1676,7 +1677,7 @@ function CliSetupPanel() {
                     <button
                       onClick={() => void runVerify(cli.slug)}
                       disabled={loading || isInstalling}
-                      className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+                      className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
                     >
                       Verify
                     </button>
@@ -1684,7 +1685,7 @@ function CliSetupPanel() {
                   <button
                     onClick={() => void runInstall(cli.slug)}
                     disabled={isInstalling || !status?.node?.installed}
-                    className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${cli.installed ? "border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:text-zinc-400" : "bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"}`}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${cli.installed ? "border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:text-zinc-400" : "bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"}`}
                   >
                     {cli.installed ? "Reinstall" : "Install"}
                   </button>
@@ -1745,22 +1746,22 @@ function AboutPanel() {
         <div className="flex items-center gap-3">
           <OrchestratorLogo size={40} className="drop-shadow-[0_0_18px_rgba(139,92,246,0.55)]" />
           <div>
-            <div className="bg-gradient-to-r from-indigo-400 via-violet-400 to-fuchsia-400 bg-clip-text text-[15px] tracking-tight text-transparent">
+            <div className="bg-gradient-to-r from-indigo-400 via-violet-400 to-fuchsia-400 bg-clip-text text-sm tracking-tight text-transparent">
               Orchestrator
             </div>
-            <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500">
+            <div className="font-mono text-2xs uppercase tracking-[0.22em] text-fg-subtle">
               v{appVersion} · single-user desktop
             </div>
           </div>
         </div>
-        <p className="mt-4 max-w-md text-[12.5px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+        <p className="mt-4 max-w-md text-ui leading-relaxed text-zinc-600 dark:text-zinc-300">
           Windows beta by <a href="https://tanzamul.dev/" target="_blank" rel="noopener noreferrer"
             className="font-medium text-violet-700 underline underline-offset-4 dark:text-violet-300">Tanzamul Azad ↗</a>
           <span className="mt-2 block">Choose models for each role, share project instructions and track work across Claude Code, Codex and Antigravity.</span>
         </p>
         <div className="mt-4 flex items-center gap-3">
           {window.electronAPI?.isMicrosoftStore ? (
-            <span className="text-xs text-zinc-500">Updates are installed by Microsoft Store.</span>
+            <span className="text-xs text-fg-subtle">Updates are installed by Microsoft Store.</span>
           ) : appVersion.includes("-") ? (
             <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
               className="text-xs text-violet-600 underline underline-offset-4 dark:text-violet-300">
@@ -1771,42 +1772,42 @@ function AboutPanel() {
               type="button"
               onClick={checkForUpdates}
               disabled={updateStatus === "checking"}
-              className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-[11.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+              className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
             >
               <RefreshCw className={`h-3 w-3 ${updateStatus === "checking" ? "animate-spin" : ""}`} />
               {updateStatus === "checking" ? "Checking…" : "Check for updates"}
             </button>
           ) : (
-            <span className="font-mono text-[10.5px] text-zinc-500">
+            <span className="font-mono text-2xs text-fg-subtle">
               auto-update available in the desktop app
             </span>
           )}
           {updateStatus === "up-to-date" && (
-            <span className="flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
+            <span className="flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
               <Check className="h-2.5 w-2.5" /> Up to date
             </span>
           )}
           {updateStatus === "available" && availableVersion && (
-            <span className="flex items-center gap-1 rounded-md border border-indigo-300/40 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/[0.08] dark:text-indigo-300">
+            <span className="flex items-center gap-1 rounded-md border border-indigo-300/40 bg-indigo-50 px-1.5 py-0.5 font-mono text-2xs text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/[0.08] dark:text-indigo-300">
               v{availableVersion} available{appVersion.includes("-") ? " · Manual install" : " · Downloading…"}
             </span>
           )}
           {updateStatus === "failed" && (
-            <span role="status" className="text-[11.5px] text-amber-700 dark:text-amber-300">Could not check for updates.</span>
+            <span role="status" className="text-xs text-amber-700 dark:text-amber-300">Could not check for updates.</span>
           )}
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <a href="https://getorchestrator.tech/" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Download page</a>
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Download page</a>
           <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Report an issue</a>
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Report an issue</a>
           <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI#credits" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-[11px]">Credits &amp; license</a>
+             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Credits &amp; license</a>
           <a
             href="https://github.com/Tanzamul-Azad/OrchestratorCLI"
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+            className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
           >
             GitHub
           </a>
@@ -1814,7 +1815,7 @@ function AboutPanel() {
             href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/CHANGELOG.md"
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
+            className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
           >
             Changelog
           </a>
@@ -1825,4 +1826,4 @@ function AboutPanel() {
 }
 
 const inp =
-  "rounded-md border border-zinc-200/70 bg-white px-2 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-indigo-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200";
+  "rounded-md border border-zinc-200/70 bg-white px-2 py-1.5 text-xs text-zinc-800 outline-none focus:border-indigo-400 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200";

@@ -23,6 +23,11 @@ import { engineHealthPoller, gitStatusPoller } from "../lib/appPollers";
 import { useSharedPoller } from "../lib/sharedPoller";
 import { usePolling } from "../lib/usePolling";
 import { formatShortcut } from "../lib/shortcuts";
+import { Button, buttonClass } from "./ui/button";
+import { Badge, Kbd, badgeClass } from "./ui/badge";
+import { Segmented } from "./ui/surface";
+import { Tooltip } from "./ui/tooltip";
+import { cn } from "./ui/utils";
 
 export type View = "split" | "chat" | "processes" | "settings";
 
@@ -32,7 +37,7 @@ function UpdateBanner({ version, onInstall }: { version: string; onInstall: () =
   const [dismissed, setDismissed] = useState(false);
   if (dismissed) return null;
   return (
-    <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-[11.5px] text-zinc-100">
+    <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs text-zinc-100">
       <div className="flex items-center gap-1.5">
         <ArrowDownToLine className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
@@ -42,13 +47,13 @@ function UpdateBanner({ version, onInstall }: { version: string; onInstall: () =
       <div className="flex shrink-0 items-center gap-2">
         <button
           onClick={onInstall}
-          className="flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[10.5px] font-medium hover:bg-white/25"
+          className="flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-2xs font-medium hover:bg-white/25"
         >
           <RefreshCw className="h-3 w-3" /> Restart
         </button>
         <button
           onClick={() => setDismissed(true)}
-          className="text-zinc-400 hover:text-white"
+          className="text-fg-subtle hover:text-white"
           aria-label="Dismiss update banner"
         >
           ×
@@ -141,176 +146,149 @@ export function TopBar({
     api?.installUpdate?.();
   };
 
+  const iconBtn = buttonClass("ghost", "icon-sm");
+
   return (
     <div className="shrink-0">
       <div
-        className={`flex h-12 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 dark:border-zinc-800/80 dark:bg-[#0E1014] sm:px-4 ${
-          isWinDesktop ? "select-none pl-3" : ""
-        }`}
+        className={cn(
+          "flex h-12 items-center justify-between gap-3 border-b border-line bg-surface-panel px-3 sm:px-4",
+          isWinDesktop && "select-none pl-3",
+        )}
         style={barStyle}
       >
-        {/* Left: Workspace + Git */}
-        <div className="flex min-w-0 items-center gap-2" style={noDrag}>
+        {/* Left: workspace, branch and Git state */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5" style={noDrag}>
           {onToggleSidebar && (
-            <button
-              onClick={onToggleSidebar}
-              className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 md:hidden"
-              title="Toggle sidebar"
-            >
-              <Menu className="h-3.5 w-3.5" />
+            <button type="button" onClick={onToggleSidebar} aria-label="Toggle sidebar" title="Toggle sidebar" className={cn(iconBtn, "md:hidden")}>
+              <Menu className="size-4" />
             </button>
           )}
-          <div className="hidden min-w-0 items-center gap-1.5 text-[12px] text-zinc-600 dark:text-zinc-400 sm:flex">
+          <div className="hidden min-w-0 items-center gap-1.5 text-xs text-fg-muted sm:flex">
             {workspace ? (
-              <button
-                onClick={() => onView("settings")}
-                title={`Workspace: ${workspace.path}`}
-                className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 transition hover:bg-zinc-100 dark:hover:bg-zinc-800/70"
-              >
-                <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                <span className="max-w-[140px] truncate font-medium text-zinc-900 dark:text-zinc-100">
-                  {workspace.name}
-                </span>
-              </button>
+              <Tooltip content={workspace.path}>
+                <button
+                  type="button"
+                  onClick={() => onView("settings")}
+                  aria-label={`Workspace: ${workspace.path}`}
+                  className="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-surface-hover"
+                >
+                  <FolderGit2 className="size-3.5 shrink-0 text-fg-subtle" />
+                  <span className="max-w-[140px] truncate text-ui font-semibold text-fg">{workspace.name}</span>
+                </button>
+              </Tooltip>
             ) : (
-              <button
-                onClick={() => onView("settings")}
-                className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
-              >
-                <FolderGit2 className="h-3.5 w-3.5" />
+              <Button size="sm" variant="secondary" onClick={() => onView("settings")} className="border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300">
+                <FolderGit2 className="size-3.5" />
                 Set workspace
-              </button>
+              </Button>
             )}
-            <span className="text-zinc-300 dark:text-zinc-700">/</span>
-            <span className="max-w-40 truncate font-mono text-[11px]" title={branch}>{branch}</span>
-            <button
-              type="button"
-              disabled={!git?.is_repo || !onOpenChanges}
-              onClick={() => onOpenChanges?.()}
-              title={git?.is_repo ? "Inspect Git diffs, revert changes, or commit" : "Not a Git repository"}
-              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] transition ${
-                !git?.is_repo
-                  ? "border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900"
-                  : dirty
-                  ? "cursor-pointer border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                  : "cursor-pointer border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-              }`}
-            >
-              {!git?.is_repo ? "no repo" : dirty ? `${git.files_changed} changes` : "clean"}
-            </button>
+            <span aria-hidden className="text-fg-subtle/60">/</span>
+            <Tooltip content={`Branch: ${branch}`}>
+              <span tabIndex={0} className="min-w-0 max-w-40 truncate rounded-xs font-mono text-xs text-fg-muted">{branch}</span>
+            </Tooltip>
+            <Tooltip content={git?.is_repo ? "Inspect Git diffs, revert changes, or commit" : "Not a Git repository"}>
+              <button
+                type="button"
+                disabled={!git?.is_repo || !onOpenChanges}
+                onClick={() => onOpenChanges?.()}
+                className={cn(
+                  badgeClass(!git?.is_repo ? "neutral" : dirty ? "warning" : "success"),
+                  "transition-colors disabled:cursor-default",
+                  git?.is_repo && "hover:brightness-95 dark:hover:brightness-125",
+                )}
+              >
+                {!git?.is_repo ? "no repo" : dirty ? `${git.files_changed} changes` : "clean"}
+              </button>
+            </Tooltip>
           </div>
         </div>
 
-        {/* Center: Clean segmented mode switcher */}
-        <div
-          className="flex items-center rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
-          style={noDrag}
-        >
-          {(
-            [
-              ["split", "Workspace", Columns2],
-              ["chat", "Chat", MessageSquare],
-              ["processes", "Monitor", Activity],
-            ] as const
-          ).map(([id, label, Icon]) => {
-            const active = view === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-label={label} aria-pressed={active} title={label}
-                onClick={() => onView(id)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] transition ${
-                  active
-                    ? "bg-white font-medium text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{label}</span>
-              </button>
-            );
-          })}
+        {/* Center: view switcher */}
+        <div style={noDrag} className="shrink-0">
+          <Segmented
+            label="View"
+            compactLabels
+            value={view}
+            onChange={onView}
+            items={[
+              { id: "split", label: "Workspace", icon: Columns2, title: `Workspace (${formatShortcut("⌘ ⇧ 2")})` },
+              { id: "chat", label: "Chat", icon: MessageSquare, title: `Chat (${formatShortcut("⌘ ⇧ 1")})` },
+              { id: "processes", label: "Monitor", icon: Activity, title: `Monitor (${formatShortcut("⌘ ⇧ 3")})` },
+            ]}
+          />
         </div>
 
-        {/* Right: Quick search, active count, settings, theme, notifications */}
-        <div className="flex items-center gap-1.5" style={noDrag}>
+        {/* Right: guide, search, terminals, settings, theme, notifications */}
+        <div className="flex shrink-0 items-center justify-end gap-1" style={noDrag}>
           <ProjectGuide onDraft={onDraft} canDraft={canDraft} />
           <button
+            type="button"
             onClick={onOpenPalette}
-            className="hidden items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11.5px] text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 lg:flex"
+            className={cn(buttonClass("secondary", "sm"), "hidden text-fg-subtle hover:text-fg lg:inline-flex")}
             title={`Command palette (${formatShortcut("⌘ K")})`}
           >
-            <Search className="h-3 w-3" />
+            <Search className="size-3.5" />
             <span>Search</span>
-            <span className="ml-1 inline-flex items-center font-mono text-[9.5px] text-zinc-400">
-              {/Mac/.test(navigator.platform)?<Command className="h-2.5 w-2.5" />:"Ctrl+"}K
-            </span>
+            <Kbd className="ml-1 h-[18px]">
+              {/Mac/.test(navigator.platform) ? <Command className="size-2.5" /> : "Ctrl+"}K
+            </Kbd>
           </button>
 
-          <div
-            className="hidden items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 font-mono text-[10.5px] tabular-nums text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 xl:flex"
+          <Badge
+            className="hidden h-7 gap-1.5 rounded-md px-2 tabular-nums xl:inline-flex"
             title="Live terminal processes"
           >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                activeAgents > 0 ? "bg-emerald-500" : "bg-zinc-400"
-              }`}
-            />
-            {activeAgents} terminals
-          </div>
+            <span className={cn("size-1.5 rounded-full", activeAgents > 0 ? "bg-emerald-500" : "bg-fg-subtle/60")} />
+            {activeAgents} {activeAgents === 1 ? "terminal" : "terminals"}
+          </Badge>
+
+          <span aria-hidden className="mx-0.5 hidden h-5 w-px bg-line sm:block" />
 
           <button
+            type="button"
             onClick={() => onView(view === "settings" ? "split" : "settings")}
-            className={`rounded-md border p-1.5 transition ${
-              view === "settings"
-                ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-            }`}
+            aria-pressed={view === "settings"}
+            aria-label="Settings"
+            className={cn(iconBtn, view === "settings" && "bg-surface-selected text-accent-fg hover:bg-surface-selected")}
             title={`Settings (${formatShortcut("⌘ ,")})`}
           >
-            <SettingsIcon className="h-3.5 w-3.5" />
+            <SettingsIcon className="size-4" />
           </button>
 
-          <button
-            onClick={toggle}
-            title="Toggle light/dark theme"
-            className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          <button type="button" onClick={toggle} aria-label="Toggle light/dark theme" title="Toggle light/dark theme" className={iconBtn}>
+            {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </button>
 
           <div className="relative hidden sm:block" ref={notifRef}>
             <button
               type="button"
               onClick={() => setNotifOpen((o) => !o)}
-              className="relative rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              aria-label="Recent activity"
+              aria-expanded={notifOpen}
+              title="Recent activity"
+              className={cn(iconBtn, "relative")}
             >
-              <Bell className="h-3.5 w-3.5" />
+              <Bell className="size-4" />
               {notifs.length > 0 && (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-surface-panel" />
               )}
             </button>
             {notifOpen && (
-              <div className="absolute right-0 z-50 mt-1 w-[300px] overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#14171F]">
-                <div className="border-b border-zinc-200 px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500 dark:border-zinc-800">
+              <div className="absolute right-0 z-50 mt-1.5 w-[320px] overflow-hidden rounded-lg border border-line bg-surface-raised shadow-popover">
+                <div className="border-b border-line px-3 py-2 text-xs font-semibold text-fg">
                   Recent activity
                 </div>
                 <div className="max-h-72 overflow-y-auto">
                   {notifs.length === 0 ? (
-                    <div className="px-3 py-6 text-center text-[11.5px] text-zinc-500">
+                    <div className="px-3 py-8 text-center text-xs text-fg-subtle">
                       No events recorded yet.
                     </div>
                   ) : (
                     notifs.map((n) => (
-                      <div
-                        key={n.id}
-                        className="border-b border-zinc-100 px-3 py-2 text-[11px] dark:border-zinc-800/60"
-                      >
-                        <div className="font-mono text-[10px] text-zinc-500">{n.event_type}</div>
-                        <div className="text-zinc-700 dark:text-zinc-300">
-                          {new Date(n.created_at).toLocaleString()}
-                        </div>
+                      <div key={n.id} className="border-b border-line px-3 py-2 last:border-b-0">
+                        <div className="truncate font-mono text-2xs text-fg-muted" title={n.event_type}>{n.event_type}</div>
+                        <div className="text-xs text-fg-subtle">{new Date(n.created_at).toLocaleString()}</div>
                       </div>
                     ))
                   )}
@@ -322,7 +300,7 @@ export function TopBar({
       </div>
 
       {backendOffline && (
-        <div className="flex items-center justify-center gap-2 border-b border-rose-500/30 bg-rose-600 px-4 py-1.5 text-[11.5px] font-medium text-white">
+        <div role="alert" className="flex items-center justify-center gap-2 border-b border-rose-500/30 bg-rose-600 px-4 py-1.5 text-xs font-medium text-white">
           <WifiOff className="h-3.5 w-3.5" />
           Local engine disconnected.
           <button type="button" className="ml-1 underline" onClick={() => engineHealthPoller.refresh()}>

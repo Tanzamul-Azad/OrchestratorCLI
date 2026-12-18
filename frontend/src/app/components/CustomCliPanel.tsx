@@ -110,8 +110,8 @@ export function CustomCliPanel() {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-[22px] tracking-tight text-zinc-900 dark:text-white">Custom CLIs</h2>
-        <p className="mt-1 text-[12.5px] text-zinc-500">
+        <h2 className="text-xl tracking-tight text-zinc-900 dark:text-white">Custom CLIs</h2>
+        <p className="mt-1 text-ui text-fg-subtle">
           Register any local executable as a CLI target. Entries appear in the agent picker next to
           the bundled installer registry.
         </p>
@@ -179,7 +179,7 @@ export function CustomCliPanel() {
           />
         </Field>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-[12.5px] text-zinc-700 dark:text-zinc-300">
+          <label className="flex items-center gap-2 text-ui text-zinc-700 dark:text-zinc-300">
             <input
               type="checkbox"
               checked={enabled}
@@ -191,7 +191,7 @@ export function CustomCliPanel() {
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white shadow-sm transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-100"
+            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-100"
           >
             {submitting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -206,11 +206,11 @@ export function CustomCliPanel() {
       {/* Registered CLIs list */}
       <div>
         <div className="mb-3 flex items-baseline justify-between">
-          <h3 className="text-[13px] font-medium uppercase tracking-[0.18em] text-zinc-500">
+          <h3 className="text-ui font-medium uppercase tracking-[0.18em] text-fg-subtle">
             Registered
           </h3>
           {sortedItems.length > 0 && (
-            <span className="text-[11px] text-zinc-400">
+            <span className="text-xs text-fg-subtle">
               {sortedItems.length} {sortedItems.length === 1 ? "entry" : "entries"}
             </span>
           )}
@@ -237,36 +237,36 @@ export function CustomCliPanel() {
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                      <span className="truncate text-[13px] font-medium text-zinc-900 dark:text-white">
+                      <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
+                      <span className="truncate text-ui font-medium text-zinc-900 dark:text-white">
                         {item.display_name}
                       </span>
-                      <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300">
+                      <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-2xs text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300">
                         {item.slug}
                       </span>
                       {!item.enabled && (
-                        <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+                        <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-2xs font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
                           disabled
                         </span>
                       )}
                     </div>
-                    <div className="mt-1 font-mono text-[11.5px] text-zinc-500">
+                    <div className="mt-1 font-mono text-xs text-fg-subtle">
                       {item.command}
                       {item.args_template && item.args_template !== "{prompt}" ? (
                         <>
                           {" "}
-                          <span className="text-zinc-400">{item.args_template}</span>
+                          <span className="text-fg-subtle">{item.args_template}</span>
                         </>
                       ) : null}
                     </div>
                     {item.description && (
-                      <div className="mt-1 text-[11.5px] text-zinc-500">{item.description}</div>
+                      <div className="mt-1 text-xs text-fg-subtle">{item.description}</div>
                     )}
                   </div>
                   <button
                     type="button"
                     onClick={() => handleDelete(item)}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-[11.5px] text-zinc-600 transition hover:bg-zinc-100 hover:text-red-600 dark:border-white/[0.08] dark:text-zinc-300 dark:hover:bg-white/[0.05] dark:hover:text-red-400"
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 transition hover:bg-zinc-100 hover:text-red-600 dark:border-white/[0.08] dark:text-zinc-300 dark:hover:bg-white/[0.05] dark:hover:text-red-400"
                     title={`Remove ${item.display_name}`}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -283,7 +283,7 @@ export function CustomCliPanel() {
 }
 
 const inputClass =
-  "w-full rounded-md border border-zinc-200 bg-white/80 px-2.5 py-1.5 text-[12.5px] text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200 dark:border-white/[0.08] dark:bg-zinc-950/40 dark:text-white dark:placeholder:text-zinc-600 dark:focus:border-white/20 dark:focus:ring-white/10";
+  "w-full rounded-md border border-zinc-200 bg-white/80 px-2.5 py-1.5 text-ui text-zinc-900 outline-none transition placeholder:text-fg-subtle focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200 dark:border-white/[0.08] dark:bg-zinc-950/40 dark:text-white dark:placeholder:text-zinc-600 dark:focus:border-white/20 dark:focus:ring-white/10";
 
 function Field({
   label,
@@ -296,18 +296,18 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300">
+      <span className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
         {label}
       </span>
       {children}
-      {hint && <span className="mt-1 block text-[10.5px] text-zinc-500">{hint}</span>}
+      {hint && <span className="mt-1 block text-2xs text-fg-subtle">{hint}</span>}
     </label>
   );
 }
 
 function Skeleton() {
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-dashed border-zinc-200 px-4 py-6 text-[12px] text-zinc-500 dark:border-white/[0.08]">
+    <div className="flex items-center gap-2 rounded-xl border border-dashed border-zinc-200 px-4 py-6 text-xs text-fg-subtle dark:border-white/[0.08]">
       <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
     </div>
   );
@@ -315,7 +315,7 @@ function Skeleton() {
 
 function EmptyState() {
   return (
-    <div className="rounded-xl border border-dashed border-zinc-200/70 bg-white/30 px-4 py-8 text-center text-[12px] text-zinc-500 dark:border-white/[0.08] dark:bg-white/[0.02]">
+    <div className="rounded-xl border border-dashed border-zinc-200/70 bg-white/30 px-4 py-8 text-center text-xs text-fg-subtle dark:border-white/[0.08] dark:bg-white/[0.02]">
       No custom CLIs registered yet. Add one above to make it appear in the agent picker.
     </div>
   );
@@ -323,7 +323,7 @@ function EmptyState() {
 
 function ErrorState({ message }: { message: string }) {
   return (
-    <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[12px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+    <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
       {message}
     </div>
   );

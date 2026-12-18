@@ -698,22 +698,22 @@ export function TerminalCard({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800/80">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-zinc-50 font-mono text-[11px] font-semibold dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-zinc-50 font-mono text-xs font-semibold dark:border-zinc-800 dark:bg-zinc-900">
             <span className={cli.color}>{cli.glyph}</span>
           </div>
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-[12.5px] font-medium text-zinc-900 dark:text-zinc-100">
+              <span className="truncate text-ui font-medium text-zinc-900 dark:text-zinc-100">
                 {cli.name}
               </span>
               <span
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${statusBadge.cls}`}
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-2xs ${statusBadge.cls}`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${statusBadge.dot}`} />
                 {statusBadge.label}
               </span>
             </div>
-            <div className="truncate font-mono text-[10px] text-zinc-500">
+            <div className="truncate font-mono text-2xs text-zinc-500">
               {isSubscription ? (cli.accountPlan || "CLI account") : `$${cli.used.toFixed(2)} / $${cli.cap.toFixed(2)}`}
               {" · "}
               {shellLabel}
@@ -733,7 +733,7 @@ export function TerminalCard({
 
           {/* Permission mode applies only to dispatched tasks. */}
           {cli.task && <div
-            className="hidden items-center rounded-md border border-zinc-200 bg-zinc-50 p-0.5 font-mono text-[9.5px] dark:border-zinc-800 dark:bg-zinc-900 sm:flex"
+            className="hidden items-center rounded-md border border-zinc-200 bg-zinc-50 p-0.5 font-mono text-2xs dark:border-zinc-800 dark:bg-zinc-900 sm:flex"
             title="CLI execution permission mode"
           >
             {(
@@ -803,7 +803,7 @@ export function TerminalCard({
                     setMenuOpen(false);
                     void handlePause();
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
                 >
                   {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
                   <span>{paused ? "Resume process" : "Pause process"}</span>
@@ -814,7 +814,7 @@ export function TerminalCard({
                     setMenuOpen(false);
                     void handleReload();
                   }}
-                  className="flex w-full items-center gap-2 border-t border-zinc-200 px-3 py-2 text-left text-[12px] text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
+                  className="flex w-full items-center gap-2 border-t border-zinc-200 px-3 py-2 text-left text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Restart terminal</span>
@@ -825,7 +825,7 @@ export function TerminalCard({
                     setMenuOpen(false);
                     void handleFullscreen();
                   }}
-                  className="flex w-full items-center gap-2 border-t border-zinc-200 px-3 py-2 text-left text-[12px] text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
+                  className="flex w-full items-center gap-2 border-t border-zinc-200 px-3 py-2 text-left text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                   <span>Pop out window</span>
@@ -839,7 +839,7 @@ export function TerminalCard({
       {/* Assigned task bar */}
       {cli.task && (
         <div className="border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 dark:border-zinc-800/80 dark:bg-[#161922]">
-          <div className="flex items-center gap-2 font-mono text-[10.5px]">
+          <div className="flex items-center gap-2 font-mono text-2xs">
             <span className="shrink-0 text-zinc-500">task:</span>
             <span className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200">
               {cli.task}
@@ -853,7 +853,7 @@ export function TerminalCard({
               type="button"
               onClick={() => void dispatchAssignedTask(true)}
               disabled={wsStatus !== "open" || dispatching}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-800 transition hover:bg-zinc-100 disabled:opacity-45 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 bg-white px-2 py-0.5 text-2xs font-medium text-zinc-800 transition hover:bg-zinc-100 disabled:opacity-45 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               title="Run task with shared context brief"
             >
               <Send className="h-2.5 w-2.5" />
@@ -861,7 +861,7 @@ export function TerminalCard({
             </button>
           </div>
           {cli.ownsFiles && cli.ownsFiles.length > 0 && (
-            <div className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-zinc-500">
+            <div className="mt-1 flex flex-wrap items-center gap-1 font-mono text-2xs text-zinc-500">
               <span>owns:</span>
               {cli.ownsFiles.slice(0, 4).map((f) => (
                 <span
@@ -879,7 +879,7 @@ export function TerminalCard({
       {/* Compact spend bar ONLY for API-key providers */}
       {!isSubscription && (
         <div className="border-b border-zinc-200/70 px-3 py-1.5 dark:border-zinc-800/60">
-          <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-zinc-500">
+          <div className="flex items-center justify-between font-mono text-2xs tabular-nums text-zinc-500">
             <span>API spend</span>
             <span className={overBudget ? "text-rose-500" : "text-zinc-700 dark:text-zinc-300"}>
               ${cli.used.toFixed(2)} / ${cli.cap.toFixed(2)}
@@ -936,12 +936,12 @@ export function TerminalCard({
                   }
                 }}
                 placeholder="Ask the orchestrator about this terminal…"
-                className="flex-1 rounded border border-zinc-800 bg-black/50 px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-zinc-600"
+                className="flex-1 rounded border border-zinc-800 bg-black/50 px-2 py-1 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-zinc-600"
               />
               <button
                 type="button"
                 onClick={handleAskOrchestrator}
-                className="rounded bg-zinc-100 px-2.5 py-1 font-mono text-[11px] font-medium text-zinc-900 hover:bg-white"
+                className="rounded bg-zinc-100 px-2.5 py-1 font-mono text-xs font-medium text-zinc-900 hover:bg-white"
               >
                 Ask
               </button>
@@ -950,7 +950,7 @@ export function TerminalCard({
         )}
 
         <div hidden={wsStatus !== "open"} className="console-input">
-          <span className="font-mono text-[11px] text-zinc-500">$</span>
+          <span className="font-mono text-xs text-zinc-500">$</span>
           <input
             ref={cardInputRef}
             aria-label={"Command for " + cli.name}
@@ -961,7 +961,7 @@ export function TerminalCard({
                 handleSendButton();
               }
             }}
-            className="min-w-0 flex-1 bg-transparent font-mono text-[13px] text-zinc-200 outline-none placeholder:text-zinc-400"
+            className="min-w-0 flex-1 bg-transparent font-mono text-ui text-zinc-200 outline-none placeholder:text-zinc-400"
           />
           <button
             type="button"
@@ -977,25 +977,25 @@ export function TerminalCard({
 
       {cli.state === "permission" && cli.pendingCmd && (
         <div className="border-t border-amber-500/30 bg-amber-500/10 px-3 py-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-200">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-200">
             <ShieldAlert className="h-3.5 w-3.5" />
             Approval required
           </div>
-          <pre className="mt-1 rounded border border-amber-500/20 bg-black/40 px-2 py-1 font-mono text-[10.5px] text-amber-100">
+          <pre className="mt-1 rounded border border-amber-500/20 bg-black/40 px-2 py-1 font-mono text-2xs text-amber-100">
             {cli.pendingCmd}
           </pre>
           <div className="mt-2 flex items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => void handleApprove(false)}
-              className="rounded border border-zinc-700 px-2 py-1 text-[10.5px] text-zinc-300 hover:bg-zinc-800"
+              className="rounded border border-zinc-700 px-2 py-1 text-2xs text-zinc-300 hover:bg-zinc-800"
             >
               Deny
             </button>
             <button
               type="button"
               onClick={() => void handleApprove(true)}
-              className="rounded bg-emerald-600 px-2 py-1 text-[10.5px] text-white hover:bg-emerald-500"
+              className="rounded bg-emerald-600 px-2 py-1 text-2xs text-white hover:bg-emerald-500"
             >
               Approve
             </button>

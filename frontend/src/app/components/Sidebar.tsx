@@ -22,6 +22,10 @@ import { gitStatusPoller, projectsPoller, type Project } from "../lib/appPollers
 import { useSharedPoller } from "../lib/sharedPoller";
 import { usePolling } from "../lib/usePolling";
 import { type View } from "./TopBar";
+import { buttonClass } from "./ui/button";
+import { fieldShellClass } from "./ui/field";
+import { Truncate } from "./ui/tooltip";
+import { cn } from "./ui/utils";
 
 const fmtWhen = (t: number) => {
   const diff = Date.now() - t;
@@ -191,42 +195,44 @@ export function Sidebar({
   const content = (
     <>
       {/* Brand + Collapse */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200 px-3 dark:border-zinc-800/80">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
         <OrchestratorLogo size={24} />
-        <span className="flex-1 text-[13.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+        <span className="flex-1 text-sm font-semibold tracking-tight text-fg">
           Orchestrator
         </span>
         <button
           type="button"
           onClick={() => (mobileOpen ? onCloseMobile?.() : setCollapsed(true))}
-          title="Collapse sidebar"
-          className="rounded-md p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          title={mobileOpen ? "Close sidebar" : "Collapse sidebar"}
+          aria-label={mobileOpen ? "Close sidebar" : "Collapse sidebar"}
+          className={buttonClass("ghost", "icon-sm")}
         >
-          {mobileOpen ? <X className="h-3.5 w-3.5" /> : <Menu className="h-3.5 w-3.5" />}
+          {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
         </button>
       </div>
 
       {/* Primary action: New chat */}
-      <div className="shrink-0 space-y-2 border-b border-zinc-200 p-3 dark:border-zinc-800/80">
+      <div className="shrink-0 space-y-2 border-b border-line p-3">
         <button
           type="button"
           onClick={() => {
             onNewSession?.();
             onCloseMobile?.();
           }}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-[12px] font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+          className={buttonClass("inverse", "md", "w-full")}
         >
           <Plus className="h-3.5 w-3.5" />
           New chat
         </button>
 
-        <div className="flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 dark:border-zinc-800 dark:bg-[#111318]">
-          <Search className="h-3 w-3 text-zinc-400" />
+        <div className={cn(fieldShellClass, "h-8")}>
+          <Search className="size-3.5 shrink-0 text-fg-subtle" />
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search projects and chats…"
-            className="w-full bg-transparent py-1.5 text-[11.5px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
+            aria-label="Search projects and chats"
+            className="w-full min-w-0 bg-transparent text-xs text-fg outline-none placeholder:text-fg-subtle"
           />
         </div>
       </div>
@@ -234,60 +240,60 @@ export function Sidebar({
       {/* Scrollable middle: Agents + Sessions + Git */}
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         <nav aria-label="Projects" className="mb-6">
-          <div className="mb-2 flex items-center justify-between px-1 text-xs font-semibold text-zinc-500">
+          <div className="mb-1.5 flex items-center justify-between pl-1 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Projects
             <button type="button" title="Open project folder" onClick={() => void addProject()}
-              className="flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-indigo-600 hover:bg-indigo-500/10 dark:text-indigo-300">
-              <FolderPlus size={14} /> Open
+              className={buttonClass("ghost", "xs", "normal-case tracking-normal text-accent-fg hover:text-accent-fg")}>
+              <FolderPlus className="size-3.5" /> Open
             </button>
           </div>
-          {adding && <form className="mb-3 space-y-2 rounded-lg border border-zinc-300 p-2 text-xs dark:border-zinc-700"
+          {adding && <form className="mb-3 space-y-2 rounded-lg border border-line bg-surface-raised p-2.5 text-xs"
             onSubmit={e => { e.preventDefault(); if (folderPath.trim()) void open({path:folderPath.trim(), name:""}); }}>
             <label className="block">Local folder path
               <input autoFocus required value={folderPath} onChange={e => setFolderPath(e.target.value)}
-                className="mt-1 block w-full rounded border border-zinc-400/40 bg-transparent p-1.5" />
+                className="mt-1 block w-full rounded-md border border-line bg-surface-sunken px-2 py-1.5 font-normal" />
             </label>
-            <div className="flex justify-end gap-3">
-              <button type="button" onClick={() => setAdding(false)}>Cancel</button>
-              <button className="rounded bg-indigo-600 px-2 py-1 text-white">Open folder</button>
+            <div className="flex justify-end gap-1.5">
+              <button type="button" className={buttonClass("ghost", "xs")} onClick={() => setAdding(false)}>Cancel</button>
+              <button className={buttonClass("primary", "xs")}>Open folder</button>
             </div>
           </form>}
-          {!visible.length && <p className="p-2 text-xs text-zinc-500">{catalog ? "No matching projects or chats" : "Loading projects…"}</p>}
+          {!visible.length && <p className="p-2 text-xs text-fg-subtle">{catalog ? "No matching projects or chats" : "Loading projects…"}</p>}
           {visible.map(({project: p, items}) => {
             const selected = projectId === p.id;
             const show = query || !(folded[p.id] ?? !selected);
             return <div key={p.id} className="mb-2">
-              <div className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-zinc-500/10">
-                <button aria-label={"Toggle " + p.name} aria-expanded={Boolean(show)}
+              <div className="flex h-8 items-center gap-1 rounded-md px-1 hover:bg-surface-hover">
+                <button aria-label={"Toggle " + p.name} aria-expanded={Boolean(show)} className="rounded-xs p-0.5"
                   onClick={() => setFolded({...folded, [p.id]: Boolean(show)})}>
-                  <ChevronDown size={14} className={show ? "text-zinc-500" : "-rotate-90 text-zinc-500"} />
+                  <ChevronDown size={14} className={show ? "text-fg-subtle" : "-rotate-90 text-fg-subtle"} />
                 </button>
                 <button title={p.path || "Assign an older chat to this project"} type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-[13px] font-medium"
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-xs py-0.5 text-left text-ui font-semibold text-fg"
                   onClick={() => {
                     setFolded({...folded, [p.id]: !p.id && Boolean(show)});
                     if (p.id) void open(p, items[0]?.id);
                   }}>
-                  {selected ? <FolderOpen size={16} className="shrink-0 text-indigo-500" /> : <Folder size={16} className="shrink-0 text-zinc-500" />}
+                  {selected ? <FolderOpen size={15} className="shrink-0 text-accent-fg" /> : <Folder size={15} className="shrink-0 text-fg-subtle" />}
                   <span className="truncate">{p.name}</span>
                 </button>
-                {items.some(c => c.busy) && <Loader2 aria-label="Running" size={12} className="animate-spin text-emerald-500" />}
-                {!!p.id && <button title={"New chat in " + p.name} className="rounded p-1 text-zinc-500 hover:bg-zinc-500/15"
+                {items.some(c => c.busy) && <Loader2 aria-label="Running" size={12} className="animate-spin text-emerald-700 dark:text-emerald-400" />}
+                {!!p.id && <button title={"New chat in " + p.name} aria-label={"New chat in " + p.name} className={buttonClass("ghost", "icon-sm", "size-6")}
                   onClick={() => {setFolded({...folded,[p.id]:false}); void open(p, 0);}}><Plus size={14}/></button>}
               </div>
-              {show && <div className="ml-3 space-y-0.5 border-l border-zinc-300/70 pl-2 dark:border-zinc-800">
-                {!items.length && <p className="p-2 text-xs text-zinc-500">No chats yet</p>}
+              {show && <div className="ml-3 space-y-px border-l border-line pl-2">
+                {!items.length && <p className="p-2 text-xs text-fg-subtle">No chats yet</p>}
                 {items.map(c => editing === c.id ?
                   <form key={c.id} onSubmit={e => { e.preventDefault(); void rename(c.id); }}>
                     <input autoFocus aria-label="Chat title" maxLength={120} value={title} onChange={e => setTitle(e.target.value)}
                       onKeyDown={e => {if (e.key === "Escape") setEditing(null);}}
                       onBlur={() => setEditing(null)}
-                      className="w-full rounded border border-indigo-500 bg-transparent p-1.5 text-xs"/>
+                      className="w-full rounded-md border border-focus-ring bg-surface-raised px-2 py-1.5 text-xs"/>
                   </form> :
-                  <div key={c.id} className={"group flex items-center rounded-md px-2 " +
-                    (c.id === activeSessionId ? "bg-indigo-500/10 text-indigo-800 dark:text-indigo-200" : "text-zinc-600 hover:bg-zinc-500/10 dark:text-zinc-400")}>
+                  <div key={c.id} className={"group flex h-8 items-center rounded-md px-2 transition-colors " +
+                    (c.id === activeSessionId ? "bg-surface-selected font-semibold text-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg")}>
                     <button title={c.title} aria-current={c.id === activeSessionId ? "page" : undefined}
-                      className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-[12px]"
+                      className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-xs text-left text-xs font-[inherit]"
                       onClick={() => {
                         if (p.id) void open(p, c.id);
                         else if (current && confirm("File this older chat under " + current.path + "? Future tasks will use this folder.")) void open(current,c.id,true);
@@ -295,8 +301,8 @@ export function Sidebar({
                       {!!c.busy && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500"/>}
                       <span className="truncate">{c.title}</span>
                     </button>
-                    <span className="ml-1 text-[10px] tabular-nums text-zinc-500 group-hover:hidden group-focus-within:hidden">{fmtWhen(Date.parse(c.updated_at))}</span>
-                    <button title="Rename chat" className="w-0 overflow-hidden text-zinc-500 group-hover:w-5 group-focus-within:w-5"
+                    <span className="ml-2 shrink-0 text-2xs font-normal tabular-nums text-fg-subtle group-hover:hidden group-focus-within:hidden">{fmtWhen(Date.parse(c.updated_at))}</span>
+                    <button title="Rename chat" aria-label={"Rename " + c.title} className="flex w-0 shrink-0 justify-center overflow-hidden rounded-xs text-fg-subtle hover:text-fg focus-visible:w-5 group-hover:w-5 group-focus-within:w-5"
                       onClick={() => {setEditing(c.id); setTitle(c.title);}}><Pencil size={13}/></button>
                   </div>)}
               </div>}
@@ -306,8 +312,8 @@ export function Sidebar({
         {/* Active CLI Agents quick-focus list */}
         <div>
           <div className="mb-1.5 flex items-center justify-between px-1">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-              CLI Panels
+            <span className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+              CLI panels
             </span>
             <button
               type="button"
@@ -315,14 +321,14 @@ export function Sidebar({
                 onOpenSettings?.();
                 onCloseMobile?.();
               }}
-              className="font-mono text-[10px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+              className={buttonClass("ghost", "xs")}
             >
               Manage
             </button>
           </div>
           <div className="space-y-1">
             {activeAgents.length === 0 ? (
-              <div className="rounded-md border border-dashed border-zinc-200 px-2.5 py-2 text-[11px] text-zinc-500 dark:border-zinc-800">
+              <div className="rounded-md border border-dashed border-line px-2.5 py-2 text-xs text-fg-subtle">
                 No agents enabled.
               </div>
             ) : (
@@ -334,23 +340,23 @@ export function Sidebar({
                     onFocusAgent?.(a.id);
                     onCloseMobile?.();
                   }}
-                  className="flex w-full items-center justify-between rounded-md border border-zinc-200/80 bg-white px-2.5 py-1.5 text-left transition hover:border-zinc-300 dark:border-zinc-800/80 dark:bg-[#111318] dark:hover:border-zinc-700"
+                  className="flex h-8 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface-raised px-2.5 text-left transition-colors hover:border-line-strong"
                 >
                   <div className="flex items-center gap-2">
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${
+                      className={`size-1.5 shrink-0 rounded-full ${
                         a.executing
-                          ? "bg-emerald-500 animate-pulse"
+                          ? "bg-emerald-500 motion-safe:animate-pulse"
                           : a.live
                           ? "bg-emerald-500"
                           : "bg-zinc-400"
                       }`}
                     />
-                    <span className="text-[12px] font-medium text-zinc-800 dark:text-zinc-200">
+                    <span className="truncate text-xs font-medium text-fg">
                       {a.name}
                     </span>
                   </div>
-                  <span className="font-mono text-[9.5px] text-zinc-500">
+                  <span className="shrink-0 text-2xs text-fg-subtle">
                     {a.executing ? "agent working" : a.live ? "shell open" : "shell closed"}
                   </span>
                 </button>
@@ -360,34 +366,35 @@ export function Sidebar({
         </div>
 
         {/* Git quick control */}
-        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/50 dark:border-zinc-800/80 dark:bg-[#101217]">
+        <div className="overflow-hidden rounded-lg border border-line bg-surface-raised">
           <button
             type="button"
             onClick={() => setGitOpen((o) => !o)}
-            className="flex w-full items-center justify-between px-2.5 py-2"
+            aria-expanded={gitOpen}
+            className="flex h-8 w-full items-center justify-between px-2.5"
           >
             <div className="flex items-center gap-1.5">
-              <GitBranch className="h-3 w-3 text-zinc-400" />
-              <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+              <GitBranch className="h-3 w-3 text-fg-subtle" />
+              <span className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
                 Git
               </span>
               {git?.is_repo && (
-                <span className="font-mono text-[9.5px] text-zinc-500">
+                <span className="font-mono text-2xs text-fg-subtle">
                   · {(git.files_changed ?? 0) === 0 ? "clean" : `${git.files_changed} dirty`}
                 </span>
               )}
             </div>
             <ChevronDown
-              className={`h-3.5 w-3.5 text-zinc-400 transition ${gitOpen ? "rotate-0" : "-rotate-90"}`}
+              className={`h-3.5 w-3.5 text-fg-subtle transition ${gitOpen ? "rotate-0" : "-rotate-90"}`}
             />
           </button>
           {gitOpen && (
-            <div className="space-y-2 border-t border-zinc-200 p-2.5 dark:border-zinc-800/80">
+            <div className="space-y-2 border-t border-line p-2.5">
               {backendHealthy && git?.error ? (
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="w-full rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                  className="w-full rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300"
                 >
                   Set workspace folder
                 </button>
@@ -397,13 +404,13 @@ export function Sidebar({
                   <GitField label="HEAD" value={git?.head_short ?? "—"} mono />
                   {git?.head_subject && <GitField label="Last" value={git.head_subject} truncate />}
                   {git?.github_url && (
-                    <div className="flex flex-wrap gap-2 text-[11px] text-blue-700 dark:text-blue-300">
+                    <div className="flex flex-wrap gap-2 text-xs text-blue-700 dark:text-blue-300">
                       <a href={git.github_url} target="_blank" rel="noreferrer" className="hover:underline">GitHub repository</a>
                       <a href={git.github_url + "/pulls"} target="_blank" rel="noreferrer" className="hover:underline">Pull requests</a>
                     </div>
                   )}
-                  <div className="flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 dark:border-zinc-800 dark:bg-black/40">
-                    <span className="font-mono text-[11px] text-zinc-400">$</span>
+                  <div className={cn(fieldShellClass, "h-7 gap-1 bg-surface-sunken px-2")}>
+                    <span className="font-mono text-xs text-fg-subtle">$</span>
                     <input
                       value={gitCmd}
                       onChange={(e) => setGitCmd(e.target.value)}
@@ -414,11 +421,12 @@ export function Sidebar({
                         }
                       }}
                       placeholder="git status / diff / log…"
-                      className="flex-1 bg-transparent py-1.5 font-mono text-[10.5px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
+                      aria-label="Git command"
+                      className="min-w-0 flex-1 bg-transparent font-mono text-2xs text-fg outline-none placeholder:text-fg-subtle"
                     />
                   </div>
                   {gitOutput && (
-                    <pre className="max-h-28 overflow-auto rounded border border-zinc-200 bg-[#0B0D11] p-2 font-mono text-[10px] leading-snug text-zinc-200 dark:border-zinc-800">
+                    <pre className="max-h-28 overflow-auto rounded border border-zinc-200 bg-[#0B0D11] p-2 font-mono text-2xs leading-snug text-zinc-200 dark:border-zinc-800">
                       {gitOutput}
                     </pre>
                   )}
@@ -430,19 +438,19 @@ export function Sidebar({
       </div>
 
       {/* Footer: Backend health */}
-      <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-800/80">
-        <div className="flex items-center justify-between rounded-md border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-800 dark:bg-[#111318]">
+      <div className="shrink-0 border-t border-line p-3">
+        <div role="status" className="flex h-8 items-center justify-between rounded-md border border-line bg-surface-raised px-2.5">
           <div className="flex items-center gap-2">
             <span
               className={`h-2 w-2 rounded-full ${
                 backendHealthy ? "bg-emerald-500" : "bg-rose-500"
               }`}
             />
-            <span className="text-[11.5px] font-medium text-zinc-800 dark:text-zinc-200">
+            <span className="text-xs font-medium text-fg">
               {backendHealthy ? "Local engine ready" : "Backend offline"}
             </span>
           </div>
-          <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+          <span className="font-mono text-2xs tabular-nums text-fg-subtle">
             {backendLatencyMs ? `${backendLatencyMs}ms` : "—"}
           </span>
         </div>
@@ -458,30 +466,30 @@ export function Sidebar({
             onClick={onCloseMobile}
             className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden"
           />
-          <aside className="fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-[#0E1014] md:hidden">
+          <aside className="fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-line bg-surface-panel md:hidden">
             {content}
           </aside>
         </>
       )}
 
       {collapsed ? (
-        <aside className="hidden h-full w-[56px] shrink-0 flex-col items-center gap-2 border-r border-zinc-200 bg-zinc-50 py-2.5 dark:border-zinc-800/80 dark:bg-[#0E1014] md:flex">
+        <aside className="hidden h-full w-[56px] shrink-0 flex-col items-center gap-2 border-r border-line bg-surface-panel py-2.5 md:flex">
           <OrchestratorLogo size={26} />
           <button
             type="button"
             onClick={() => setCollapsed(false)}
             title="Expand sidebar"
-            className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+            aria-label="Expand sidebar" className={buttonClass("ghost", "icon")}
           >
-            <Menu className="h-3.5 w-3.5" />
+            <Menu className="size-4" />
           </button>
           <button
             type="button"
             onClick={() => onNewSession?.()}
             title="New session"
-            className="rounded-md bg-zinc-900 p-1.5 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+            aria-label="New chat" className={buttonClass("inverse", "icon")}
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="size-4" />
           </button>
           <div className="mt-1 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto">
             {activeAgents.map((a) => (
@@ -490,11 +498,11 @@ export function Sidebar({
                 type="button"
                 onClick={() => onFocusAgent?.(a.id)}
                 title={`${a.name} (${a.executing ? "agent working" : a.live ? "shell open" : "shell closed"})`}
-                className="relative flex h-8 w-8 items-center justify-center rounded-md border border-zinc-200 bg-white font-mono text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+                aria-label={`${a.name} (${a.executing ? "agent working" : a.live ? "shell open" : "shell closed"})`} className="relative flex size-8 items-center justify-center rounded-md border border-line bg-surface-raised text-xs font-semibold text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
               >
                 {a.name.slice(0, 1)}
                 <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-zinc-50 dark:ring-[#0E1014] ${
+                  className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-surface-panel ${
                     a.live ? "bg-emerald-500" : "bg-zinc-400"
                   }`}
                 />
@@ -504,8 +512,8 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onView?.(view === "processes" ? "split" : "processes")}
-            title="Monitor view"
-            className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-500 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+            title="Monitor view" aria-label="Monitor view"
+            className={buttonClass("ghost", "icon")}
           >
             <TerminalIcon className="h-3.5 w-3.5" />
           </button>
@@ -513,15 +521,16 @@ export function Sidebar({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="rounded-md border border-zinc-200 bg-white p-1.5 text-zinc-500 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+              className={buttonClass("ghost", "icon")}
               title="Settings"
+              aria-label="Settings"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
             </button>
           )}
         </aside>
       ) : (
-        <aside className="hidden h-full w-[264px] shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800/80 dark:bg-[#0E1014] md:flex">
+        <aside className="hidden h-full w-[260px] shrink-0 flex-col border-r border-line bg-surface-panel md:flex">
           {content}
         </aside>
       )}
@@ -542,14 +551,10 @@ function GitField({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="w-11 shrink-0 font-mono text-[9.5px] uppercase text-zinc-500">
+      <span className="w-12 shrink-0 text-2xs font-medium uppercase tracking-wide text-fg-subtle">
         {label}
       </span>
-      <span
-        className={`flex-1 ${truncate ? "truncate" : ""} ${mono ? "font-mono" : ""} text-[11px] text-zinc-800 dark:text-zinc-200`}
-      >
-        {value}
-      </span>
+      <Truncate className={`flex-1 ${mono ? "font-mono" : ""} text-xs text-fg`}>{value}</Truncate>
     </div>
   );
 }

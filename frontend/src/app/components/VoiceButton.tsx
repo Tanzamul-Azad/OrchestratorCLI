@@ -114,12 +114,14 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
         type="button"
         title={supported ? `Voice dictation (${formatShortcut("⌘ ⇧ V")})` : "Voice dictation not supported in this browser"}
         onClick={supported ? (recording ? stop : start) : undefined}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition ${
+        aria-label={recording ? "Stop voice dictation" : "Voice dictation"}
+        aria-pressed={recording}
+        className={`relative flex size-8 items-center justify-center rounded-md border transition-colors ${
           recording
             ? "border-rose-400/60 bg-rose-500 text-white shadow-[0_0_18px_-3px_rgba(244,63,94,0.7)]"
             : !supported
-            ? "border-zinc-200/50 bg-zinc-50/40 text-zinc-400 cursor-not-allowed dark:border-white/[0.04] dark:bg-white/[0.01] dark:text-zinc-500"
-            : "border-zinc-200/70 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.05]"
+            ? "cursor-not-allowed border-transparent text-fg-subtle opacity-50"
+            : "border-transparent text-fg-muted hover:bg-surface-hover hover:text-fg"
         }`}
       >
         {recording ? (
@@ -130,7 +132,7 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
           <MicOff className="h-4 w-4" />
         )}
         {recording && (
-          <span className="absolute -inset-1 rounded-lg border border-rose-400/40 animate-ping" />
+          <span className="absolute -inset-1 rounded-lg border border-rose-400/40 motion-safe:animate-ping" />
         )}
       </button>
 
@@ -148,16 +150,16 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
                 </span>
-                <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-rose-600 dark:text-rose-400">
+                <span className="font-mono text-2xs uppercase tracking-[0.22em] text-rose-600 dark:text-rose-400">
                   recording
                 </span>
-                <span className="font-mono text-[10px] text-zinc-500">
+                <span className="font-mono text-2xs text-fg-subtle">
                   {duration.toFixed(1)}s
                 </span>
               </div>
               <button
                 onClick={stop}
-                className="rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300"
+                className="rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300"
               >
                 <X className="inline h-3 w-3" /> Cancel
               </button>
@@ -176,12 +178,12 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
               ))}
             </div>
             <div className="border-t border-zinc-200/70 px-4 py-3 dark:border-white/[0.06]">
-              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+              <div className="font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                 transcript
               </div>
-              <div className="mt-1 min-h-[24px] text-[13px] text-zinc-900 dark:text-zinc-100">
+              <div className="mt-1 min-h-[24px] text-ui text-zinc-900 dark:text-zinc-100">
                 {partial || (
-                  <span className="text-zinc-400">listening…</span>
+                  <span className="text-fg-subtle">listening…</span>
                 )}
               </div>
             </div>
@@ -192,7 +194,7 @@ export function VoiceButton({ onTranscript, onPartial }: Props) {
                   stop();
                 }}
                 disabled={!partial.trim()}
-                className="rounded-md bg-zinc-900 px-3 py-1.5 text-[11.5px] text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-white dark:text-zinc-900"
+                className="rounded-md bg-zinc-900 px-3 py-1.5 text-xs text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-white dark:text-zinc-900"
               >
                 Send transcript
               </button>

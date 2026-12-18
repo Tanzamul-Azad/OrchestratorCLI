@@ -11,7 +11,11 @@ import {
   type ReactNode,
 } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { FileCode2, GitCompareArrows, Globe, Terminal as TerminalIcon } from "lucide-react";
+import { AlertTriangle, FileCode2, GitCompareArrows, Globe, RotateCw, Terminal as TerminalIcon } from "lucide-react";
+import { MotionConfig } from "motion/react";
+import { Button } from "./components/ui/button";
+import { Badge } from "./components/ui/badge";
+import { EmptyState, Segmented, Spinner } from "./components/ui/surface";
 import { Loader } from "./components/Loader";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar, type View } from "./components/TopBar";
@@ -70,19 +74,19 @@ type WorkspaceTab = "terminals" | "changes" | "files" | "preview";
 const PROVIDER_LOOK: Record<string, { glyph: string; color: string; accent: string }> = {
   claude:   { glyph: "C", color: "text-amber-500",   accent: "#f59e0b" },
   gemini:   { glyph: "G", color: "text-blue-500",    accent: "#3b82f6" },
-  codex:    { glyph: "X", color: "text-emerald-500", accent: "#10b981" },
+  codex:    { glyph: "X", color: "text-emerald-700 dark:text-emerald-400", accent: "#10b981" },
   deepseek: { glyph: "D", color: "text-sky-500",     accent: "#0ea5e9" },
-  copilot:  { glyph: "H", color: "text-zinc-500 dark:text-zinc-300", accent: "#71717a" },
-  kimi:     { glyph: "K", color: "text-rose-500",    accent: "#f43f5e" },
+  copilot:  { glyph: "H", color: "text-fg-subtle dark:text-zinc-300", accent: "#71717a" },
+  kimi:     { glyph: "K", color: "text-rose-600 dark:text-rose-300",    accent: "#f43f5e" },
   cline:    { glyph: "L", color: "text-cyan-500",    accent: "#06b6d4" },
-  grok:     { glyph: "X", color: "text-zinc-500",    accent: "#71717a" },
+  grok:     { glyph: "X", color: "text-fg-subtle",    accent: "#71717a" },
 };
 
 function providerLook(id: string) {
   return (
     PROVIDER_LOOK[id] ?? {
       glyph: id.slice(0, 1).toUpperCase() || "A",
-      color: "text-zinc-500",
+      color: "text-fg-subtle",
       accent: "#71717a",
     }
   );
@@ -1071,7 +1075,7 @@ function Shell() {
 
   if (backendHydrated && !loading && !onboarded) {
     return (
-      <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
+      <div className="relative h-screen w-full overflow-hidden bg-surface-app font-sans text-fg antialiased">
         <Suspense fallback={null}>
           <Onboarding
             onDone={() => {
@@ -1171,7 +1175,7 @@ function Shell() {
   );
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-[#F8F9FA] font-sans text-zinc-900 antialiased dark:bg-[#0B0C0F] dark:text-zinc-100">
+    <div className="relative h-screen w-full overflow-hidden bg-surface-app font-sans text-fg antialiased">
       <Loader visible={loading || !backendHydrated} />
 
       <div className="flex h-full">
@@ -1220,12 +1224,20 @@ function Shell() {
 
           <TaskActivity monitor={view==="processes"} busy={Object.keys(sending).length>0 || workingAgents.size>0}
             openMonitor={()=>setView("processes")}/>
-          {projectError && <button onClick={() => setReloadProjects(n => n + 1)} className="bg-amber-500/10 py-2 text-xs">Projects unavailable · Retry</button>}
+          {projectError && (
+            <div role="alert" className="flex shrink-0 items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>Projects unavailable.</span>
+              <Button size="xs" variant="secondary" onClick={() => setReloadProjects(n => n + 1)}>
+                <RotateCw className="size-3" /> Retry
+              </Button>
+            </div>
+          )}
           <div key={project?.id} className="relative min-h-0 flex-1 overflow-hidden">
             {(view === "split" || view === "processes") && (
               <ViewErrorBoundary label="workspace">
                 <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-12 lg:grid-rows-1">
-                  <div className="flex min-h-0 flex-col border-b border-zinc-200 dark:border-zinc-800/80 lg:col-span-6 lg:border-b-0 lg:border-r xl:col-span-5">
+                  <div className="flex min-h-0 flex-col border-b border-line bg-surface-panel lg:col-span-6 lg:border-b-0 lg:border-r xl:col-span-5">
                     {chatPane}
                   </div>
                   <div className="min-h-0 lg:col-span-6 xl:col-span-7">
@@ -1247,42 +1259,18 @@ function Shell() {
                     </Suspense>
                     ) : (
                     <div className="flex h-full min-h-0 flex-col">
-                      <div className="flex shrink-0 items-center gap-1 border-b border-zinc-200 bg-zinc-50/80 px-2.5 py-1.5 dark:border-zinc-800 dark:bg-[#0E1014]">
-                        {(
-                          [
-                            ["terminals", "Terminals", TerminalIcon, activeAgents > 0 ? String(activeAgents) : null],
-                            ["changes", "Changes", GitCompareArrows, gitSnap?.is_repo && (gitSnap.files_changed ?? 0) > 0 ? String(gitSnap.files_changed) : null],
-                            ["files", "Files", FileCode2, null],
-                            ["preview", "Preview", Globe, null],
-                          ] as const
-                        ).map(([id, label, Icon, badge]) => {
-                          const active = workspaceTab === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => setWorkspaceTab(id)}
-                              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] transition ${
-                                active
-                                  ? "bg-white font-medium text-zinc-900 shadow-xs ring-1 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700"
-                                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100"
-                              }`}
-                            >
-                              <Icon className="h-3.5 w-3.5" />
-                              <span>{label}</span>
-                              {badge && (
-                                <span className={`rounded px-1 font-mono text-[9.5px] tabular-nums ${
-                                  id === "changes"
-                                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                    : "bg-zinc-200/80 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200"
-                                }`}>
-                                  {badge}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
+                      <div className="flex h-11 shrink-0 items-center border-b border-line bg-surface-panel px-2.5">
+                        <Segmented
+                          label="Workspace panels"
+                          value={workspaceTab}
+                          onChange={setWorkspaceTab}
+                          items={[
+                            { id: "terminals", label: "Terminals", icon: TerminalIcon, badge: activeAgents > 0 ? <Badge>{activeAgents}</Badge> : null },
+                            { id: "changes", label: "Changes", icon: GitCompareArrows, badge: gitSnap?.is_repo && (gitSnap.files_changed ?? 0) > 0 ? <Badge tone="warning">{gitSnap.files_changed}</Badge> : null },
+                            { id: "files", label: "Files", icon: FileCode2 },
+                            { id: "preview", label: "Preview", icon: Globe },
+                          ]}
+                        />
                       </div>
                       <div className="min-h-0 flex-1 overflow-hidden">
                         {/* Keep Terminals mounted so open PTY WebSockets survive tab switches. */}
@@ -1366,8 +1354,8 @@ function Shell() {
 
 function ViewFallback() {
   return (
-    <div className="flex h-full items-center justify-center font-mono text-[11px] text-zinc-500">
-      Loading view…
+    <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-fg-subtle">
+      <Spinner /> Loading view…
     </div>
   );
 }
@@ -1389,21 +1377,17 @@ class ViewErrorBoundary extends Component<
   render() {
     if (this.state.error) {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200">
-            The {this.props.label} view ran into an error.
-          </p>
-          <p className="max-w-md font-mono text-[11px] text-zinc-500">
-            {this.state.error.message}
-          </p>
-          <button
-            type="button"
-            onClick={() => this.setState({ error: null })}
-            className="rounded-md bg-zinc-900 px-3 py-1.5 text-[12px] text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
-          >
-            Reload view
-          </button>
-        </div>
+        <EmptyState
+          role="alert"
+          icon={AlertTriangle}
+          className="h-full"
+          title={`The ${this.props.label} view ran into an error.`}
+          description={<span className="font-mono text-xs">{this.state.error.message}</span>}
+        >
+          <Button variant="inverse" size="md" onClick={() => this.setState({ error: null })}>
+            <RotateCw className="size-3.5" /> Reload view
+          </Button>
+        </EmptyState>
       );
     }
     return this.props.children;
@@ -1414,6 +1398,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <ThemeProvider>
+        <MotionConfig reducedMotion="user">
         <StoreProvider>
           <Routes>
             <Route
@@ -1427,6 +1412,7 @@ export default function App() {
             <Route path="*" element={<Shell />} />
           </Routes>
         </StoreProvider>
+        </MotionConfig>
       </ThemeProvider>
     </BrowserRouter>
   );

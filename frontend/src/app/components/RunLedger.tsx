@@ -63,17 +63,18 @@ export function RunLedger({message}: {message: Msg}) {
     (!message.divisions?.length && message.plan_quality === "degraded");
   const settled = message.divisions?.every(d => d.status === "done");
   const status = active ? active + " running" : paused ? "Waiting" : failed ? "Needs attention" : settled ? "Complete" : "Queued";
-  return <details className="group rounded-lg border border-zinc-200 dark:border-zinc-800">
-    <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-xs focus-visible:outline-violet-500">
-      <span className={failed || paused ? "text-amber-700 dark:text-amber-300" : "text-teal-700 dark:text-teal-300"}>{status}</span>
-      <span className="ml-auto font-medium tabular-nums">{total ? format(total) + " reported tokens" : "Usage pending"}</span>
-      <ChevronDown size={14} className="transition-transform group-open:rotate-180"/>
+  return <details className="group rounded-lg border border-line bg-surface-raised">
+    <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2.5 text-xs hover:bg-surface-hover">
+      <span className={"inline-flex items-center gap-1.5 font-semibold " + (failed || paused ? "text-amber-700 dark:text-amber-300" : "text-teal-700 dark:text-teal-300")}><span className="size-1.5 rounded-full bg-current"/>{status}</span>
+      <span className="text-fg-subtle">Run receipt</span>
+      <span className="ml-auto font-medium tabular-nums text-fg">{total ? format(total) + " reported tokens" : "Usage pending"}</span>
+      <ChevronDown size={14} className="text-fg-subtle transition-transform group-open:rotate-180"/>
     </summary>
-    <div className="space-y-2 px-3 pb-3 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+    <div className="space-y-2.5 border-t border-line px-3 pb-3 pt-2.5 text-xs text-fg-muted">
       {budget>0 && <div className="space-y-1.5">
         <p className="flex flex-wrap justify-between gap-2"><span>Estimated {format(estimate)}</span><span>Token budget {format(budget)}</span></p>
         <progress className="block h-1.5 w-full accent-violet-500" value={Math.min(total,budget)} max={budget} aria-label="Reported usage against token budget"/>
-        {total>budget && <p className="text-amber-600">Usage exceeded the estimate limit during a call. Further assignments require approval.</p>}
+        {total>budget && <p className="text-amber-700 dark:text-amber-300">Usage exceeded the estimate limit during a call. Further assignments require approval.</p>}
       </div>}
       {breakdown && <>
         {partial && <p>Breakdown for reported stages only</p>}
@@ -90,18 +91,18 @@ export function RunLedger({message}: {message: Msg}) {
       {cacheWrites > 0 && <p>{format(cacheWrites)} cache write tokens are included in new input.</p>}
       {rows.some(({usage:u}) => u?.input_tokens != null && (u.cached_input_tokens ?? 0) > u.input_tokens) &&
         <p>The CLI reported more cache reads than input tokens. Only the reported total is used for this stage.</p>}
-      <ol className="divide-y divide-zinc-200 dark:divide-zinc-800">
+      <ol className="divide-y divide-line">
         {rows.map((r,i) => {
           const seconds = r.end && r.start ? Math.round((Date.parse(r.end)-Date.parse(r.start))/1000) : null;
           return <li key={i} className="flex items-center justify-between gap-3 py-1.5">
-            <div className="min-w-0 break-words"><strong className="font-medium">{r.label}</strong> · {r.provider} {r.account && " · "+r.account}
-              <div className="text-zinc-500 dark:text-zinc-400">{r.status}{seconds != null && Number.isFinite(seconds) && " · "+seconds+"s"}</div>
+            <div className="min-w-0 break-words"><strong className="font-semibold text-fg">{r.label}</strong> · {r.provider} {r.account && " · "+r.account}
+              <div className="capitalize text-fg-subtle">{r.status}{seconds != null && Number.isFinite(seconds) && " · "+seconds+"s"}</div>
             </div>
-            <span className="shrink-0 tabular-nums">{r.tokens == null ? "—" : format(r.tokens)}</span>
+            <span className="shrink-0 tabular-nums text-fg">{r.tokens == null ? "—" : format(r.tokens)}</span>
           </li>;
         })}
       </ol>
-      <p>{partial && "Only stages with reported usage are counted. "}Input includes cached reads when reported. Check your provider for quota and billing.</p>
+      <p className="text-fg-subtle">{partial && "Only stages with reported usage are counted. "}Input includes cached reads when reported. Check your provider for quota and billing.</p>
     </div>
   </details>;
 }

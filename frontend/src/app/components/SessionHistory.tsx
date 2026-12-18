@@ -57,7 +57,7 @@ const StatusBadge = ({ s }: { s: SessionEntry["status"] }) => {
   }[s];
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider ${map.cls}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-2xs uppercase tracking-wider ${map.cls}`}
     >
       <map.Icon className={`h-2.5 w-2.5 ${s === "active" ? "animate-spin" : ""}`} />
       {s}
@@ -133,9 +133,9 @@ export function SessionHistory() {
   if (sessions.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-zinc-300/70 bg-zinc-50/40 px-6 py-12 text-center dark:border-white/10 dark:bg-white/[0.02]">
-        <Clock className="mx-auto h-5 w-5 text-zinc-400" />
-        <div className="mt-3 text-[13px] text-zinc-700 dark:text-zinc-200">No sessions yet</div>
-        <p className="mt-1 text-[11.5px] text-zinc-500">
+        <Clock className="mx-auto h-5 w-5 text-fg-subtle" />
+        <div className="mt-3 text-ui text-zinc-700 dark:text-zinc-200">No sessions yet</div>
+        <p className="mt-1 text-xs text-fg-subtle">
           When you dispatch tasks to the orchestrator, completed runs land here.
         </p>
       </div>
@@ -146,12 +146,12 @@ export function SessionHistory() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-1 items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white/60 px-2 dark:border-white/[0.07] dark:bg-white/[0.02]">
-          <Search className="h-3 w-3 text-zinc-400" />
+          <Search className="h-3 w-3 text-fg-subtle" />
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search prompts, agents…"
-            className="w-full bg-transparent py-1.5 text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
+            className="w-full bg-transparent py-1.5 text-xs text-zinc-800 outline-none placeholder:text-fg-subtle dark:text-zinc-200"
           />
         </div>
         <button
@@ -162,7 +162,7 @@ export function SessionHistory() {
               });
             }
           }}
-          className="flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 py-1.5 text-[11px] text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+          className="flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 py-1.5 text-xs text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
         >
           <Trash2 className="h-3 w-3" /> Clear
         </button>
@@ -187,10 +187,10 @@ export function SessionHistory() {
               >
                 <StatusBadge s={s.status} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12.5px] text-zinc-900 dark:text-zinc-100">
+                  <div className="truncate text-ui text-zinc-900 dark:text-zinc-100">
                     {s.prompt}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-500">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-2xs text-fg-subtle">
                     <span>{fmtDate(s.startedAt)}</span>
                     <span>·</span>
                     <span>{fmtDuration(s)}</span>
@@ -203,7 +203,7 @@ export function SessionHistory() {
                   </div>
                 </div>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-zinc-400 transition ${open ? "rotate-180" : ""}`}
+                  className={`h-3.5 w-3.5 shrink-0 text-fg-subtle transition ${open ? "rotate-180" : ""}`}
                 />
               </button>
               <AnimatePresence initial={false}>
@@ -214,9 +214,9 @@ export function SessionHistory() {
                     exit={{ height: 0, opacity: 0 }}
                     className="overflow-hidden"
                   >
-                    <div className="space-y-3 border-t border-zinc-200/70 px-4 py-3 text-[12px] text-zinc-700 dark:border-white/[0.05] dark:text-zinc-300">
+                    <div className="space-y-3 border-t border-zinc-200/70 px-4 py-3 text-xs text-zinc-700 dark:border-white/[0.05] dark:text-zinc-300">
                       <div>
-                        <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500">
+                        <div className="mb-1 font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                           Summary
                         </div>
                         <p className="leading-relaxed">
@@ -225,14 +225,14 @@ export function SessionHistory() {
                       </div>
                       {(detail?.artifacts ?? s.artifacts).length > 0 && (
                         <div>
-                          <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500">
+                          <div className="mb-1 font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
                             Artifacts
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {(detail?.artifacts ?? s.artifacts).map((a) => (
                               <span
                                 key={a}
-                                className="inline-flex items-center gap-1 rounded-md border border-indigo-200/70 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300"
+                                className="inline-flex items-center gap-1 rounded-md border border-indigo-200/70 bg-indigo-50 px-1.5 py-0.5 font-mono text-2xs text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300"
                               >
                                 <FileText className="h-2.5 w-2.5" />
                                 {a}
@@ -249,7 +249,7 @@ export function SessionHistory() {
           );
         })}
         {filtered.length === 0 && (
-          <div className="rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/40 px-6 py-8 text-center text-[12px] text-zinc-500 dark:border-white/10 dark:bg-white/[0.02]">
+          <div className="rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/40 px-6 py-8 text-center text-xs text-fg-subtle dark:border-white/10 dark:bg-white/[0.02]">
             No sessions match "{q}".
           </div>
         )}

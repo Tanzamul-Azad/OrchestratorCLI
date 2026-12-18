@@ -1,84 +1,117 @@
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Design tokens.
+ *
+ * Surfaces, lines and text colours are defined once per theme here and exposed to
+ * Tailwind below (bg-surface-panel, border-line, text-fg-muted, …). Text tokens are
+ * tuned to meet WCAG AA (4.5:1) on every surface token in both themes:
+ *   fg        ≥ 15:1   primary text
+ *   fg-muted  ≥ 7:1    secondary text, descriptions
+ *   fg-subtle ≥ 4.6:1  metadata, timestamps, placeholders, hints
+ * Brand violet text uses accent-fg (≥ 5.5:1). Focus rings use focus-ring (≥ 3:1).
+ */
 :root {
   --font-size: 16px;
   --app-accent: #6366f1;
   --app-accent-soft: #6366f11a;
   --app-accent-ring: #6366f166;
-  --background: #ffffff;
-  --foreground: oklch(0.145 0 0);
-  --card: #ffffff;
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: #030213;
-  --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.95 0.0058 264.53);
-  --secondary-foreground: #030213;
-  --muted: #ececf0;
-  --muted-foreground: #717182;
-  --accent: #e9ebef;
-  --accent-foreground: #030213;
-  --destructive: #d4183d;
+
+  --surface-app: #f6f6f8;
+  --surface-panel: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f2f2f5;
+  --surface-hover: rgba(24, 24, 27, 0.05);
+  --surface-selected: rgba(109, 40, 217, 0.08);
+  --line: #e4e4e9;
+  --line-strong: #d0d0d7;
+  --fg: #18181b;
+  --fg-muted: #4f4f58;
+  --fg-subtle: #66666f;
+  --accent-solid: #6d28d9;
+  --accent-solid-hover: #5b21b6;
+  --accent-fg: #6d28d9;
+  --accent-soft: rgba(109, 40, 217, 0.08);
+  --accent-line: rgba(109, 40, 217, 0.28);
+  --focus-ring: #7c3aed;
+  --shadow-color: 240 10% 4%;
+
+  --background: var(--surface-app);
+  --foreground: var(--fg);
+  --card: var(--surface-raised);
+  --card-foreground: var(--fg);
+  --popover: var(--surface-raised);
+  --popover-foreground: var(--fg);
+  --primary: #18181b;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f1f4;
+  --secondary-foreground: #18181b;
+  --muted: #efeff2;
+  --muted-foreground: var(--fg-subtle);
+  --accent: #ececf0;
+  --accent-foreground: #18181b;
+  --destructive: #be123c;
   --destructive-foreground: #ffffff;
-  --border: rgba(0, 0, 0, 0.1);
+  --border: var(--line);
   --input: transparent;
-  --input-background: #f3f3f5;
+  --input-background: var(--surface-sunken);
   --switch-background: #cbced4;
   --font-weight-medium: 500;
   --font-weight-normal: 400;
-  --ring: oklch(0.708 0 0);
+  --ring: var(--focus-ring);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: #030213;
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: var(--surface-panel);
+  --sidebar-foreground: var(--fg);
+  --sidebar-primary: #18181b;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: var(--surface-hover);
+  --sidebar-accent-foreground: var(--fg);
+  --sidebar-border: var(--line);
+  --sidebar-ring: var(--focus-ring);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.145 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.145 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.985 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.396 0.141 25.723);
-  --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: oklch(0.269 0 0);
-  --input: oklch(0.269 0 0);
-  --ring: oklch(0.439 0 0);
-  --font-weight-medium: 500;
-  --font-weight-normal: 400;
+  --surface-app: #0b0c0f;
+  --surface-panel: #0f1014;
+  --surface-raised: #15171c;
+  --surface-sunken: #0d0e12;
+  --surface-hover: rgba(255, 255, 255, 0.05);
+  --surface-selected: rgba(167, 139, 250, 0.12);
+  --line: #24262d;
+  --line-strong: #33353d;
+  --fg: #f2f2f4;
+  --fg-muted: #b8b8c2;
+  --fg-subtle: #90909b;
+  --accent-solid: #7c3aed;
+  --accent-solid-hover: #6d28d9;
+  --accent-fg: #c4b5fd;
+  --accent-soft: rgba(167, 139, 250, 0.12);
+  --accent-line: rgba(167, 139, 250, 0.32);
+  --focus-ring: #a78bfa;
+  --shadow-color: 0 0% 0%;
+
+  --primary: #f2f2f4;
+  --primary-foreground: #18181b;
+  --secondary: #1c1e24;
+  --secondary-foreground: var(--fg);
+  --muted: #1c1e24;
+  --accent: #1c1e24;
+  --accent-foreground: var(--fg);
+  --destructive: #e11d48;
+  --destructive-foreground: #ffffff;
+  --input: #1c1e24;
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.269 0 0);
-  --sidebar-ring: oklch(0.439 0 0);
 }
 
 @theme inline {
@@ -108,10 +141,6 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -120,6 +149,50 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+
+  /* App surfaces and text (theme-aware). */
+  --color-surface-app: var(--surface-app);
+  --color-surface-panel: var(--surface-panel);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-selected: var(--surface-selected);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-solid-hover: var(--accent-solid-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-focus-ring: var(--focus-ring);
+
+  /*
+   * Radius set. xs: kbd and tiny chips · sm: badges · md: buttons, inputs, selects,
+   * menu rows · lg: cards, panels, popovers · xl: composer, large cards · 2xl: dialogs.
+   */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+
+  /*
+   * Type scale (px): 11 · 12 · 13 · 14 · 16 · 18 · 20 · 24.
+   * 2xs: badges, kbd, timestamps · xs: metadata, secondary UI · ui: controls and
+   * dense body · sm: chat body · base and up: headings.
+   */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+
+  /* Elevation. */
+  --shadow-popover: 0 12px 32px -12px hsl(var(--shadow-color) / 0.28), 0 2px 6px -2px hsl(var(--shadow-color) / 0.12);
+  --shadow-dialog: 0 32px 80px -24px hsl(var(--shadow-color) / 0.45), 0 4px 12px -4px hsl(var(--shadow-color) / 0.18);
 }
 
 @layer base {
@@ -127,58 +200,103 @@
     @apply border-border outline-ring/50;
   }
 
+  html {
+    font-size: var(--font-size);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
   body {
     @apply bg-background text-foreground;
   }
 
-  /**
-  * Default typography styles for HTML elements (h1-h4, p, label, button, input).
-  * These are in @layer base, so Tailwind utility classes (like text-sm, text-lg) automatically override them.
-  */
-
-  html {
-    font-size: var(--font-size);
+  ::selection {
+    background: color-mix(in srgb, var(--focus-ring) 28%, transparent);
   }
 
+  /*
+   * Default typography for headings. Tailwind utilities override these. Form controls
+   * inherit the surrounding size, so an unstyled button or input matches its context
+   * instead of jumping to 16px.
+   */
   h1 {
     font-size: var(--text-2xl);
-    font-weight: var(--font-weight-medium);
-    line-height: 1.5;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
   h2 {
     font-size: var(--text-xl);
-    font-weight: var(--font-weight-medium);
-    line-height: 1.5;
+    font-weight: 600;
+    line-height: 1.3;
   }
 
   h3 {
     font-size: var(--text-lg);
-    font-weight: var(--font-weight-medium);
-    line-height: 1.5;
+    font-weight: 600;
+    line-height: 1.4;
   }
 
   h4 {
     font-size: var(--text-base);
-    font-weight: var(--font-weight-medium);
+    font-weight: 600;
     line-height: 1.5;
   }
 
   label {
-    font-size: var(--text-base);
     font-weight: var(--font-weight-medium);
-    line-height: 1.5;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
   }
 
   button {
-    font-size: var(--text-base);
     font-weight: var(--font-weight-medium);
-    line-height: 1.5;
   }
 
-  input {
-    font-size: var(--text-base);
-    font-weight: var(--font-weight-normal);
-    line-height: 1.5;
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary,
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* Visible keyboard focus on every interactive element, in both themes. */
+  :where(a, button, input, select, textarea, summary, [tabindex], [contenteditable="true"]):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  :where(input, textarea, select):focus-visible {
+    outline-offset: 1px;
+  }
+
+  dialog::backdrop {
+    background: rgb(9 9 11 / 0.55);
+    backdrop-filter: blur(2px);
+  }
+}
+
+/*
+ * Utilities that Tailwind's outline-none removes the ring for: inputs that sit inside
+ * a styled field show focus on the field instead (see .field-shell in ui/field.tsx).
+ */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+@utility focus-ring-within {
+  &:focus-within {
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 22%, transparent);
   }
 }

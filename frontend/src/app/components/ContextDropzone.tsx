@@ -97,16 +97,16 @@ export function ContextDropzone({
         className="flex items-center justify-between border-b border-zinc-200/70 px-4 py-3 text-left dark:border-white/[0.06]"
       >
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500">
+          <span className="font-mono text-2xs uppercase tracking-[0.22em] text-fg-subtle">
             Workspace Context
           </span>
-          <span className="rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-[9px] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
+          <span className="rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
             shared · {agentCount > 0 ? `${agentCount} agents` : "workspace folder"}
           </span>
         </div>
         {onToggle && (
           <ChevronDown
-            className={`h-3.5 w-3.5 text-zinc-400 transition ${collapsed ? "" : "rotate-180"}`}
+            className={`h-3.5 w-3.5 text-fg-subtle transition ${collapsed ? "" : "rotate-180"}`}
           />
         )}
       </button>
@@ -124,10 +124,10 @@ export function ContextDropzone({
               <button
                 key={k}
                 onClick={() => setFilter(k)}
-                className={`rounded-md px-2 py-0.5 font-mono text-[10px] transition ${
+                className={`rounded-md px-2 py-0.5 font-mono text-2xs transition ${
                   filter === k
                     ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                    : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/5"
+                    : "text-fg-subtle hover:bg-zinc-100 dark:hover:bg-white/5"
                 }`}
               >
                 {l}
@@ -136,7 +136,7 @@ export function ContextDropzone({
             <button
               type="button"
               onClick={() => onResync?.()}
-              className="ml-auto flex items-center gap-1 text-[10px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
+              className="ml-auto flex items-center gap-1 text-2xs text-fg-subtle hover:text-zinc-700 dark:hover:text-zinc-200"
             >
               <RefreshCw className="h-3 w-3" />
               Resync
@@ -171,16 +171,16 @@ export function ContextDropzone({
                 }
               }}
             />
-            <Upload className="h-4 w-4 text-zinc-400" />
-            <div className="text-[12px] text-zinc-700 dark:text-zinc-300">Drop context files</div>
-            <div className="font-mono text-[9px] text-zinc-500">
+            <Upload className="h-4 w-4 text-fg-subtle" />
+            <div className="text-xs text-zinc-700 dark:text-zinc-300">Drop context files</div>
+            <div className="font-mono text-2xs text-fg-subtle">
               skill.md · plan.md · code snippets
             </div>
           </label>
 
           <div className="flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
             {visible.length === 0 && (
-              <div className="rounded-lg border border-dashed border-zinc-300/70 px-4 py-8 text-center text-[11px] text-zinc-500 dark:border-white/10">
+              <div className="rounded-lg border border-dashed border-zinc-300/70 px-4 py-8 text-center text-xs text-fg-subtle dark:border-white/10">
                 No files in <span className="font-mono">shared/</span> yet. Add{" "}
                 <span className="font-mono">skill.md</span>,{" "}
                 <span className="font-mono">plan.md</span>, etc. under your workspace.
@@ -203,21 +203,21 @@ export function ContextDropzone({
                   {f.source === "orchestrator" ? (
                     <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
                   ) : (
-                    <FileText className="h-3.5 w-3.5 text-zinc-500" />
+                    <FileText className="h-3.5 w-3.5 text-fg-subtle" />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
+                      <span className="truncate font-mono text-xs text-zinc-800 dark:text-zinc-200">
                         {f.name}
                       </span>
-                      {f.pinned && <Lock className="h-2.5 w-2.5 text-zinc-400" />}
-                      <span className="font-mono text-[9px] text-zinc-500">{f.size}</span>
+                      {f.pinned && <Lock className="h-2.5 w-2.5 text-fg-subtle" />}
+                      <span className="font-mono text-2xs text-fg-subtle">{f.size}</span>
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5">
                       {f.status === "synced" && (
                         <>
-                          <Check className="h-2.5 w-2.5 text-emerald-500" />
-                          <span className="font-mono text-[9px] text-emerald-600 dark:text-emerald-400">
+                          <Check className="h-2.5 w-2.5 text-emerald-700 dark:text-emerald-400" />
+                          <span className="font-mono text-2xs text-emerald-600 dark:text-emerald-400">
                             synced · {f.agents} agents
                           </span>
                         </>
@@ -225,7 +225,7 @@ export function ContextDropzone({
                       {f.status === "syncing" && (
                         <>
                           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
-                          <span className="font-mono text-[9px] text-amber-600 dark:text-amber-300">
+                          <span className="font-mono text-2xs text-amber-600 dark:text-amber-300">
                             propagating…
                           </span>
                         </>
@@ -233,13 +233,13 @@ export function ContextDropzone({
                       {f.status === "stale" && (
                         <>
                           <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                          <span className="font-mono text-[9px] text-rose-600 dark:text-rose-300">
+                          <span className="font-mono text-2xs text-rose-600 dark:text-rose-300">
                             stale · resync
                           </span>
                         </>
                       )}
                       {f.source === "orchestrator" && (
-                        <span className="ml-auto rounded border border-indigo-200/70 bg-white/60 px-1 font-mono text-[8px] uppercase tracking-wider text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300">
+                        <span className="ml-auto rounded border border-indigo-200/70 bg-white/60 px-1 font-mono text-2xs uppercase tracking-wider text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-300">
                           auto
                         </span>
                       )}
@@ -257,7 +257,7 @@ export function ContextDropzone({
                         }
                         setFiles((p) => p.filter((x) => x.id !== f.id));
                       }}
-                      className="rounded p-1 text-zinc-400 opacity-0 transition hover:bg-zinc-100 hover:text-zinc-700 group-hover:opacity-100 dark:hover:bg-white/5 dark:hover:text-zinc-200"
+                      className="rounded p-1 text-fg-subtle opacity-0 transition hover:bg-zinc-100 hover:text-zinc-700 group-hover:opacity-100 dark:hover:bg-white/5 dark:hover:text-zinc-200"
                     >
                       <X className="h-3 w-3" />
                     </button>

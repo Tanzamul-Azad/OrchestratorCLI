@@ -1,4 +1,7 @@
-import { BookOpen, ChevronRight, X, ArrowDownLeft } from "lucide-react";
+import { BookOpen, ChevronRight, ArrowDownLeft } from "lucide-react";
+import { buttonClass } from "./ui/button";
+import { NativeSelect } from "./ui/field";
+import { DialogHeader, dialogClass } from "./ui/surface";
 import { useEffect, useRef, useState } from "react";
 
 const topics = [
@@ -99,50 +102,49 @@ export function ProjectGuide({ onDraft, canDraft }: {
   return (
     <>
       <button type="button" onClick={open} aria-haspopup="dialog" aria-label="What's inside (F1)" title="What's inside (F1)"
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-900/30">
-        <BookOpen className="size-4" /><span>Guide</span>
+        className={buttonClass("ghost", "sm", "text-accent-fg hover:bg-accent-soft hover:text-accent-fg")}>
+        <BookOpen className="size-3.5" /><span className="hidden md:inline">Guide</span>
       </button>
       <dialog ref={dialog} aria-labelledby="guide-title" data-guide
-        className="m-auto h-[min(580px,90dvh)] w-[min(830px,94vw)] rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl backdrop:bg-zinc-950/45 dark:border-zinc-700 dark:bg-[#111318] dark:text-zinc-100">
+        className={dialogClass + " h-[min(580px,90dvh)] w-[min(830px,94vw)]"}>
         <div className="flex h-full flex-col">
-          <header className="flex items-center gap-3 border-b border-zinc-500/15 px-5 py-3">
-            <BookOpen className="size-5 text-violet-500" />
-            <h2 id="guide-title" className="flex-1 text-base font-semibold">What's inside</h2>
-            <button type="button" aria-label="Close guide" onClick={() => dialog.current?.close()} className="rounded-md p-2 hover:bg-zinc-500/10"><X className="size-4" /></button>
-          </header>
+          <DialogHeader title="What's inside" titleId="guide-title" icon={BookOpen} closeLabel="Close guide" onClose={() => dialog.current?.close()}>
+            <span className="hidden text-xs text-fg-subtle sm:inline">F1 opens this guide</span>
+          </DialogHeader>
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-            <nav aria-label="Guide topics" className="hidden w-56 shrink-0 overflow-auto border-r border-zinc-500/15 bg-zinc-500/5 p-3 sm:block">
+            <nav aria-label="Guide topics" className="hidden w-56 shrink-0 overflow-auto border-r border-line bg-surface-sunken p-2 sm:block">
               {topics.map((item, i) => (
                 <button type="button" key={item.title} onClick={() => select(i)} aria-current={index === i ? "page" : undefined}
-                  className="mb-1 flex w-full items-center justify-between gap-1 rounded-lg px-3 py-2.5 text-left text-[13px] hover:bg-zinc-500/10 aria-[current=page]:bg-violet-500/10 aria-[current=page]:font-semibold aria-[current=page]:text-violet-700 dark:aria-[current=page]:text-violet-300">
+                  className="mb-0.5 flex w-full items-center justify-between gap-1 rounded-md px-2.5 py-2 text-left text-ui text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg aria-[current=page]:bg-surface-selected aria-[current=page]:font-semibold aria-[current=page]:text-accent-fg">
                   {item.title}{index === i && <ChevronRight className="size-4 shrink-0" />}
                 </button>
               ))}
             </nav>
-            <select aria-label="Guide topic" value={index} onChange={e => select(Number(e.target.value))}
-              className="m-3 rounded-lg border border-zinc-500/20 bg-white p-2 text-sm dark:bg-zinc-900 sm:hidden">
+            <NativeSelect aria-label="Guide topic" size="md" value={index} onChange={e => select(Number(e.target.value))}
+              wrapperClassName="m-3 sm:hidden">
               {topics.map((item, i) => <option key={item.title} value={i}>{item.title}</option>)}
-            </select>
-            <article ref={article} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-[13px] leading-relaxed sm:px-8 sm:py-7">
+            </NativeSelect>
+            <article ref={article} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-ui leading-relaxed sm:px-8 sm:py-7">
               <h3 aria-live="polite" className="text-xl font-semibold tracking-tight">{topic.title}</h3>
-              <p className="mt-2 text-zinc-600 dark:text-zinc-400">{topic.intro}</p>
+              <p className="mt-2 text-fg-muted">{topic.intro}</p>
               <ol className="mt-5 space-y-4">
                 {topic.steps.map(([title, body], i) => (
                   <li key={title} className="flex gap-3">
-                    <span className="pt-0.5 font-mono text-xs text-violet-600 dark:text-violet-400">{String(i+1).padStart(2,"0")}</span>
-                    <div><h4 className="font-semibold">{title}</h4><p className="text-zinc-600 dark:text-zinc-400">{body}</p></div>
+                    <span className="pt-0.5 font-mono text-xs text-accent-fg">{String(i+1).padStart(2,"0")}</span>
+                    <div><h4 className="text-ui font-semibold">{title}</h4><p className="text-fg-muted">{body}</p></div>
                   </li>
                 ))}
               </ol>
               {topic.example && (
-                <div className="mt-5 border-l-2 border-violet-400 pl-4">
+                <div className="mt-6 rounded-lg border border-line bg-surface-sunken p-4">
+                  <p className="mb-1 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">Example</p>
                   <p>{topic.example}</p>
                   <button type="button" disabled={!canDraft}
-                    className="mt-2 inline-flex items-center gap-1 font-semibold text-violet-700 disabled:opacity-50 dark:text-violet-300"
+                    className={buttonClass("accent", "sm", "mt-3")}
                     onClick={() => { dialog.current?.close(); onDraft(topic.example!); }}>
-                    <ArrowDownLeft className="size-4" />Draft in Ask project
+                    <ArrowDownLeft className="size-3.5" />Draft in Ask project
                   </button>
-                  {!canDraft && <p className="text-xs text-zinc-500">Open a project and start with an empty message to use this example.</p>}
+                  {!canDraft && <p className="mt-2 text-xs text-fg-subtle">Open a project and start with an empty message to use this example.</p>}
                 </div>
               )}
             </article>

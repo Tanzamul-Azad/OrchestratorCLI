@@ -235,10 +235,10 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
         <div className="flex items-center gap-2">
           <OrchestratorLogo size={24} />
           <div className="leading-tight">
-            <div className="text-[12.5px] font-medium text-zinc-900 dark:text-zinc-100">
+            <div className="text-ui font-medium text-zinc-900 dark:text-zinc-100">
               {hasPlan ? "Active Session Plan Graph" : "Orchestrator Routing"}
             </div>
-            <div className="font-mono text-[9.5px] text-zinc-500">
+            <div className="font-mono text-2xs text-fg-subtle">
               {hasPlan
                 ? "task dependencies & parallel groups"
                 : routes.length > 0
@@ -246,7 +246,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                 : "no routing history yet"}
             </div>
           </div>
-          <span className="ml-2 inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+          <span className="ml-2 inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-2xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
             <Activity className="h-2.5 w-2.5" />
             {hasPlan ? "Active Plan" : routes.length > 0 ? "Live" : "Idle"}
           </span>
@@ -255,7 +255,7 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
           <div className="flex items-center gap-1">
             <button
               onClick={() => setRunning((r) => !r)}
-              className="flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-[10px] text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+              className="flex items-center gap-1 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-2xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
             >
               {running ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
               {running ? "Pause" : "Resume"}
@@ -490,23 +490,23 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
           {/* Details tooltip panel */}
           <div className="absolute inset-x-3 bottom-3 rounded-lg border border-zinc-200/80 bg-white/80 px-3 py-2 backdrop-blur dark:border-white/[0.06] dark:bg-black/50">
             {hasPlan ? (
-              <div className="font-mono text-[10.5px]">
+              <div className="font-mono text-2xs">
                 {hoveredAgent ? (
                   <div className="space-y-1">
                     <div className="flex items-center gap-1.5 font-bold">
                       <span style={{ color: hoveredAgent.color }}>{hoveredAgent.name}</span>
-                      <span className="text-[9px] uppercase border px-1 rounded dark:border-white/10">{hoveredAgent.status}</span>
-                      <span className="text-zinc-500">Group {hoveredAgent.parallelGroup}</span>
+                      <span className="text-2xs uppercase border px-1 rounded dark:border-white/10">{hoveredAgent.status}</span>
+                      <span className="text-fg-subtle">Group {hoveredAgent.parallelGroup}</span>
                     </div>
                     <div className="text-zinc-600 dark:text-zinc-300 truncate">{hoveredAgent.task}</div>
                     {hoveredAgent.ownsFiles.length > 0 && (
-                      <div className="text-[9.5px] text-zinc-500 truncate">
+                      <div className="text-2xs text-fg-subtle truncate">
                         Owns: {hoveredAgent.ownsFiles.join(", ")}
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="text-zinc-500 flex items-center gap-1">
+                  <div className="text-fg-subtle flex items-center gap-1">
                     <Sparkles className="h-3 w-3 text-indigo-500" />
                     Hover an agent to view task assignment & file ownership.
                   </div>
@@ -519,25 +519,25 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  className="flex items-center justify-between gap-2 font-mono text-[10.5px]"
+                  className="flex items-center justify-between gap-2 font-mono text-2xs"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <Sparkles className="h-3 w-3 shrink-0 text-zinc-500" />
+                    <Sparkles className="h-3 w-3 shrink-0 text-fg-subtle" />
                     <span className="truncate text-zinc-700 dark:text-zinc-300">
                       {routes[active]?.task}
                     </span>
-                    <span className="text-zinc-400">→</span>
+                    <span className="text-fg-subtle">→</span>
                     <span style={{ color: routes[active]?.color }} className="font-semibold">
                       {routes[active]?.target}
                     </span>
                   </div>
-                  <span className="shrink-0 rounded border border-zinc-200 px-1.5 py-0.5 text-[9px] text-zinc-500 dark:border-zinc-800">
+                  <span className="shrink-0 rounded border border-zinc-200 px-1.5 py-0.5 text-2xs text-fg-subtle dark:border-zinc-800">
                     live
                   </span>
                 </motion.div>
               </AnimatePresence>
             ) : (
-              <div className="font-mono text-[10.5px] text-zinc-500">
+              <div className="font-mono text-2xs text-fg-subtle">
                 No routing events yet. Send a prompt in Chat or dispatch a task below.
               </div>
             )}
@@ -546,16 +546,16 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
 
         <div className="flex min-h-0 flex-col rounded-lg border border-zinc-200/70 bg-zinc-50/50 dark:border-white/[0.06] dark:bg-black/40">
           <div className="flex items-center justify-between border-b border-zinc-200/70 px-3 py-2 dark:border-white/[0.04]">
-            <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-zinc-500">
+            <span className="font-mono text-2xs uppercase tracking-[0.2em] text-fg-subtle">
               orchestrator.log
             </span>
-            <span className="font-mono text-[9px] text-zinc-500">{logs.length} events</span>
+            <span className="font-mono text-2xs text-fg-subtle">{logs.length} events</span>
           </div>
-          <div className="flex-1 overflow-y-auto px-3 py-2 font-mono text-[10.5px] leading-[1.65]">
+          <div className="flex-1 overflow-y-auto px-3 py-2 font-mono text-2xs leading-[1.65]">
             {logs.map((l, i) => (
               <div
                 key={i}
-                className={i === 0 ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-500"}
+                className={i === 0 ? "text-zinc-900 dark:text-zinc-100" : "text-fg-subtle"}
                 style={{ opacity: Math.max(0.35, 1 - i * 0.045) }}
               >
                 {l}
@@ -589,11 +589,11 @@ export function OrchestratorGraph({ activeSessionId }: { activeSessionId?: numbe
             }}
             className="flex items-center gap-1.5 border-t border-zinc-200/70 bg-white/60 p-2 dark:border-white/[0.04] dark:bg-black/30"
           >
-            <span className="font-mono text-[11px] text-indigo-500">›</span>
+            <span className="font-mono text-xs text-indigo-500">›</span>
             <input
               name="prompt"
               placeholder="dispatch a master prompt to orchestrator…"
-              className="flex-1 bg-transparent font-mono text-[11px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-200"
+              className="flex-1 bg-transparent font-mono text-xs text-zinc-800 outline-none placeholder:text-fg-subtle dark:text-zinc-200"
             />
             <button className="rounded-md bg-indigo-500 p-1 text-white hover:bg-indigo-600">
               <Send className="h-3 w-3" />

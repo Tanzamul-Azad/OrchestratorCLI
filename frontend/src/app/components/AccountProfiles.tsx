@@ -89,7 +89,7 @@ export function AccountProfiles() {
 
   return <section aria-label="CLI accounts" className="mb-6 text-xs">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-      <p className="text-zinc-500">New tasks use the selected login. When it reaches its limit, approve another login for just that task. Reopen terminals after changing the default.</p>
+      <p className="text-fg-subtle">New tasks use the selected login. When it reaches its limit, approve another login for just that task. Reopen terminals after changing the default.</p>
       <button className={button} disabled={busy || !!login} onClick={() => void run(() => refresh(true))}>Refresh accounts</button>
     </div>
     {data.profiles.map(p => {
@@ -99,7 +99,7 @@ export function AccountProfiles() {
           <div>
             <strong>{names[p.slug]} · {p.label}</strong>
             {!!p.active && <span className="ml-2 text-indigo-500">Selected</span>}
-            <div className="mt-1 text-zinc-500">{p.account || (busy ? "Checking account…" : "Identity unverified")}
+            <div className="mt-1 text-fg-subtle">{p.account || (busy ? "Checking account…" : "Identity unverified")}
               {p.account && p.remaining != null && " · " + Math.round(p.remaining*100) + "% remaining"}
             </div>
           </div>
@@ -130,7 +130,7 @@ export function AccountProfiles() {
         </form>}
         {login?.slug === p.slug && login.profile === p.profile && <InlineLoginTerminal session={login}
           onClose={close} onVerified={() => void verify()} verification={feedback} checking={false}/>}
-        {rows.length > 0 && <details className="mt-2 text-zinc-500">
+        {rows.length > 0 && <details className="mt-2 text-fg-subtle">
           <summary className="cursor-pointer">Usage by account and model · {rows.reduce((s,r)=>s+r.calls,0)} {rows.reduce((s,r)=>s+r.calls,0)===1?"call":"calls"}
             {rows.every(r=>r.tokens!=null) && " · "+rows.reduce((s,r)=>s+(r.tokens||0),0).toLocaleString()+" CLI tokens"}</summary>
           {rows.map(r => <div className="mt-1 flex flex-wrap justify-between gap-1" key={r.account + r.model}>
@@ -139,6 +139,6 @@ export function AccountProfiles() {
         </details>}
       </div>;
     })}
-    <p className="mt-2 leading-relaxed text-zinc-500">Usage covers completed CLI calls recorded on this device. Provider billing and reset windows can differ. Google uses its current CLI login.</p>
+    <p className="mt-2 leading-relaxed text-fg-subtle">Usage covers completed CLI calls recorded on this device. Provider billing and reset windows can differ. Google uses its current CLI login.</p>
   </section>;
 }
