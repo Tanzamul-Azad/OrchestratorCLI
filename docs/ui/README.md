@@ -123,7 +123,7 @@ changed.
 | Removed or changed | Why |
 | --- | --- |
 | Animated glowing light trails over the 3D ring | Decoration on top of the artwork. The ring itself stays in the hero because the owner wants it. It sits on the page as a plain image, and the routing example is back in its own "How it works" section. |
-| Lilac second line of the headline | Colouring part of a headline is a template tell. The headline now states what the product does: "Run Claude Code, Codex and Antigravity on one project." |
+| Lilac second line of the headline | Colouring part of a headline is a template tell. The wording "One project. Your team of agents." stays, in one colour. |
 | "01 / HOW IT WORKS"-style uppercase monospace labels | These sections are not a sequence, so numbering them was misleading. Plain headings with one sentence of context replace them. Numbers stay on the setup steps and the stages, which are sequences. |
 | Purple gradient card, glowing dot, glow on CTA hover | Decoration. The card is a flat surface with a thin border, and the button is a solid accent. |
 | −6.6% letter-spacing on headings | Cramped. Now −2.5% or less. |
