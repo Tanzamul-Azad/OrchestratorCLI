@@ -46,7 +46,9 @@ class WorktreeCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name).resolve()
         self.app = self.tmp / "app"
-        environment = patch.dict(os.environ, {"ORCHESTRATOR_WORKTREES": str(self.app)})
+        self.patches = self.tmp / "patches"
+        environment = patch.dict(os.environ, {"ORCHESTRATOR_WORKTREES": str(self.app),
+                                              "ORCHESTRATOR_PATCHES": str(self.patches)})
         environment.start()
         self.addCleanup(environment.stop)
         self.addCleanup(worktrees._release_sessions)
@@ -79,6 +81,13 @@ class WorktreeCase(unittest.IsolatedAsyncioTestCase):
             "refs": git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)"),
             "worktrees": git(self.repo, "worktree", "list", "--porcelain"),
         }
+
+    def apply_patch(self, folder, patch_file, *options):
+        """`git apply` in a plain folder that holds the worker's starting files."""
+        env = dict(_ENV, GIT_CEILING_DIRECTORIES=str(Path(folder).parent))
+        proc = subprocess.run([GIT, "-c", "core.autocrlf=false", "apply", *options, str(patch_file)],
+                              cwd=folder, capture_output=True, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
 
     def leftovers(self):
         """Worktrees, markers and private data still in the app's folder."""
@@ -203,6 +212,76 @@ class WorktreeTests(WorktreeCase):
             await tree.close()
         self.assertEqual(self.read("src/new.js"), "user\n")
 
+    async def test_blocked_merge_keeps_the_workers_changes_as_a_patch(self):
+        before = self.state()
+        base = {"src/app.js": self.read("src/app.js"), "src/util.js": self.read("src/util.js")}
+        worker = {"src/app.js": base["src/app.js"].replace("line 3", "worker line 3"),
+                  "src/util.js": "export const util = 3;\n",
+                  "src/lib/new.js": "export const created = true;\n"}
+        tree = await worktrees.create(self.repo / "src", "workflow:7:0",
+                                      {"owns_files": ["app.js", "util.js", "lib/new.js"]})
+        try:
+            for name, text in worker.items():
+                self.write(name.removeprefix("src/"), text, tree.directory)
+            user = base["src/app.js"].replace("line 3", "user line 3")
+            self.write("src/app.js", user)
+            with self.assertRaises(worktrees.WorktreeError) as raised:
+                await tree.apply()
+        finally:
+            await tree.close()
+        kept = raised.exception.patch
+        self.assertIsNotNone(kept)
+        self.assertTrue(kept.is_file())
+        self.assertEqual(kept.parent, self.patches)
+        self.assertIn(f"`{kept}`", str(raised.exception))
+        self.assertIn("Nothing was applied", str(raised.exception))
+        # The project is exactly as the user left it.
+        self.assertEqual(self.read("src/app.js"), user)
+        self.assertEqual(self.read("src/util.js"), base["src/util.js"])
+        self.assertFalse((self.repo / "src" / "lib").exists())
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.leftovers(), [])
+        # Applied to the files the worker started from, the patch gives back the worker's files.
+        start = self.tmp / "start"
+        for name, text in base.items():
+            self.write(name, text, start)
+        self.apply_patch(start, kept, "--check")
+        self.apply_patch(start, kept)
+        for name, text in worker.items():
+            self.assertEqual(self.read(name, start), text)
+
+    async def test_patch_is_never_written_into_the_project(self):
+        with patch.dict(os.environ, {"ORCHESTRATOR_PATCHES": str(self.repo / "patches")}):
+            tree = await worktrees.create(self.repo, "job", {"owns_files": ["src/app.js"]})
+            try:
+                self.write("src/app.js", "worker\n", tree.directory)
+                self.write("src/app.js", "user\n")
+                with self.assertRaises(worktrees.WorktreeError) as raised:
+                    await tree.apply()
+            finally:
+                await tree.close()
+        self.assertIsNone(raised.exception.patch)
+        self.assertNotIn(".patch", str(raised.exception))
+        self.assertFalse((self.repo / "patches").exists())
+
+    async def test_old_and_oversized_patches_are_not_kept(self):
+        self.patches.mkdir()
+        (self.patches / "notes.txt").write_text("the user's own file")
+        tree = await worktrees.create(self.repo, "job", {"owns_files": ["src/app.js"]})
+        try:
+            edits = [("src/app.js", b"before\n", b"after\n")]
+            with patch.object(worktrees, "KEEP_PATCHES", 2):
+                kept = [tree._save_patch(edits) for _ in range(3)]
+            with patch.object(worktrees, "MAX_PATCH", 10):
+                self.assertIsNone(tree._save_patch(edits))
+        finally:
+            await tree.close()
+        self.assertEqual(len(set(kept)), 3)
+        left = sorted(path.name for path in self.patches.glob("*.patch"))
+        self.assertEqual(len(left), 2)
+        self.assertIn(kept[-1].name, left)
+        self.assertTrue((self.patches / "notes.txt").exists())
+
     async def test_delete_needs_a_copy_in_git(self):
         tree = await worktrees.create(self.repo, "job", {"owns_files": ["src/util.js"]})
         try:
@@ -223,6 +302,7 @@ class WorktreeTests(WorktreeCase):
             await tree.close()
         self.assertIn("deleted", str(raised.exception))
         self.assertEqual(self.read("README.md"), "# Project\nnotes that exist only here\n")
+        self.assertIn(b"deleted file mode", raised.exception.patch.read_bytes())
 
     async def test_non_git_folder_falls_back_to_staged_edit(self):
         plain = self.tmp / "plain"
@@ -439,6 +519,32 @@ class WorkflowWorktreeTests(WorktreeCase):
         self.assertFalse(any(folder.exists() for folder in folders))
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(self.state(), before)
+
+    async def test_blocked_merge_report_names_the_patch(self):
+        await self.queue(self.repo, [["src/app.js"], ["src/util.js"]])
+
+        async def worker(prompt, directory, *args, **kwargs):
+            if codex(prompt):
+                self.write("src/app.js", self.read("src/app.js", Path(directory)).replace("line 2", "worker 2"),
+                           Path(directory))
+                self.write("src/app.js", self.read("src/app.js").replace("line 2", "user 2"))  # the user, meanwhile
+            else:
+                self.write("src/util.js", "export const util = 2;\n", Path(directory))
+            return CompletionResult('{"status":"done","summary":"Edited."}', "m", "codex-cli", raw={})
+
+        runs = await self.run_both(worker)
+        self.assertEqual(runs["gemini"]["status"], "done")
+        self.assertEqual(runs["codex"]["status"], "failed")
+        kept = list(self.patches.glob("*.patch"))
+        self.assertEqual(len(kept), 1)
+        output = runs["codex"]["output"]
+        self.assertTrue(output.startswith("Could not apply the changes."))
+        self.assertIn(str(kept[0]), output)
+        self.assertIn("Worker report:\nEdited.", output)
+        self.assertIn("user 2", self.read("src/app.js"))
+        self.assertIn(b"+worker 2", kept[0].read_bytes())
+        self.assertIn("Changes not applied, kept as a patch",
+                      [a["label"] for a in runs["codex"]["attempts"][-1]["activity"]])
 
     async def test_cancel_removes_the_worktrees(self):
         await self.queue(self.repo, [["src/app.js"], ["src/util.js"]])

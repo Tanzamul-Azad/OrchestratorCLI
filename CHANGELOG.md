@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Antigravity workers show a live checklist too. Antigravity ends its run on a message without an action, so it cannot write a plan line. Its steps come from its own tool events while it works (read the files, edit each file, run checks), and its final report lists the steps it finished. A step it reports as not finished stays unticked, in amber.
 - Runs saved before beta.17 no longer read "Parallel copy" when they used a git worktree. The mode is read from the run's recorded activity, and a run that cannot be told apart reads "Isolated".
 - Team runs spend fewer tokens. Claude Code edit workers get only the file and shell tools, unless the task needs the web, images, notebooks, MCP or plugins. Each Claude turn re-sends every tool definition, and the two Claude tasks used 72% of the 605,581 tokens of the two-feature team run. A worker report with a note before or after it is now accepted, instead of the whole task being retried by another worker. In one earlier run such a retry cost 255,595 tokens.
+- A stopped parallel task no longer loses its work. Before its worktree is removed, its changes are saved as a patch outside your project, and the task's report says where, so you can review it or apply it yourself.
 
 ## 0.9.2-beta.17 · 18 December 2026
 
