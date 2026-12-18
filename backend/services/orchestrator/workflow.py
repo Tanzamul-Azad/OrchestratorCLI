@@ -427,7 +427,8 @@ async def _run_in_worktree(tree, invoke, on_activity):
     try:
         outcome = await tree.apply()
     except (OSError, ValueError) as exc:
-        on_activity("Changes not applied")
+        # A blocked merge keeps the worker's version as a patch; its path is in the message.
+        on_activity("Changes not applied, kept as a patch" if getattr(exc, "patch", None) else "Changes not applied")
         result.content = json.dumps({"status": "blocked",
                                      "summary": f"Could not apply the changes. {exc}\n\nWorker report:\n{summary}"})
         return result

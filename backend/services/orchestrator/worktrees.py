@@ -8,7 +8,8 @@ workspace and the files the division names are copied in as well.
 When the worker is done, only changes to the files the division owns are merged
 into the project, with a three-way merge under ``isolated.publish_lock``.
 Changes to any other file are discarded and listed in the report. Overlapping
-edits block the division instead of overwriting anything.
+edits block the division instead of overwriting anything; the worker's version
+of its files is then kept as a patch in ``patches()``, outside the project.
 
 Orchestrator never creates branches or refs here, never commits in the user's
 checkout, never touches the stash list and never writes the user's index.
@@ -22,6 +23,7 @@ Folders that are not git repositories keep using ``isolated.StagedEdit``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -49,6 +51,9 @@ MAX_NAMES = 40                    # owned plus declared read files
 MAX_SIZE = 4 * 1024 * 1024        # one owned file
 MAX_COPY = 64 * 1024 * 1024       # named read files together, and untracked files together
 MAX_UNTRACKED = 2000              # untracked files copied into one worktree
+MAX_PATCH = 4 * 1024 * 1024       # a patch kept for a blocked task
+KEEP_PATCHES = 50                 # patches kept, newest first
+_PATCH_NAME = re.compile(r"\d{8}-\d{6}-[A-Za-z0-9_-]+\.patch")
 GUIDES = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "GEMINI.md")
 _BINARY = re.compile(
     r"\.(?:png|jpe?g|gif|bmp|ico|icns|webp|avif|tiff?|psd|pdf|docx?|xlsx?|pptx?|zip|gz|tgz|bz2|xz|7z|rar|"
@@ -78,6 +83,8 @@ _SESSIONS_LOCK = threading.Lock()
 
 class WorktreeError(ValueError):
     """A user-facing reason why a worktree run could not start or be applied."""
+
+    patch: Path | None = None  # where the worker's blocked changes were kept, if anywhere
 
 
 class _Conflict(Exception):
@@ -116,6 +123,34 @@ def root() -> Path:
     if override:
         return Path(override)
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / ".orchestrator-cli" / "worktrees"
+
+
+def patches() -> Path:
+    """Folder that keeps the changes of blocked worktree tasks, outside every project."""
+    override = os.environ.get("ORCHESTRATOR_PATCHES")
+    if override:
+        return Path(override)
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / ".orchestrator-cli" / "patches"
+
+
+def _prune_patches(folder: Path, newest: Path) -> None:
+    """Keep `newest` and the most recent other patches the app wrote, KEEP_PATCHES in all.
+
+    Only files named like the app's patches are removed; anything else in the folder is left alone.
+    """
+    saved = []
+    for entry in folder.iterdir():
+        try:
+            if (entry.name != newest.name and _PATCH_NAME.fullmatch(entry.name)
+                    and entry.is_file() and not entry.is_symlink()):
+                saved.append((entry.stat().st_mtime_ns, entry.name, entry))
+        except OSError:
+            continue
+    for _mtime, _name, old in sorted(saved, reverse=True)[max(KEEP_PATCHES - 1, 0):]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
 
 # --------------------------------------------------------------------------- helpers
@@ -883,20 +918,91 @@ class Worktree:
         outcome = Outcome(discarded=discarded, refs=self._changed_refs())
         if not edits:
             return outcome
-        with isolated.publish_lock:
-            steps, conflicts = [], []
-            for name, before, after in edits:
-                try:
-                    step = self._plan(name, before, after)
-                except _Conflict:
-                    conflicts.append(name)
-                    continue
-                if step:
-                    steps.append(step)
-            if conflicts:
-                raise WorktreeError(self._conflict_message(conflicts))
-            outcome.applied = self._apply(steps)
+        try:
+            with isolated.publish_lock:
+                steps, conflicts = [], []
+                for name, before, after in edits:
+                    try:
+                        step = self._plan(name, before, after)
+                    except _Conflict:
+                        conflicts.append(name)
+                        continue
+                    if step:
+                        steps.append(step)
+                if conflicts:
+                    raise WorktreeError(self._conflict_message(conflicts))
+                outcome.applied = self._apply(steps)
+        except (WorktreeError, OSError) as exc:
+            # _plan writes nothing and _apply rolls back what it wrote, so the worker's
+            # version would be lost with the worktree. Keep it for the user to review.
+            saved = self._save_patch(edits)
+            if saved is None:
+                raise
+            reason = str(exc).rstrip()
+            if reason and reason[-1] not in ".!?":
+                reason += "."
+            error = WorktreeError(f"{reason} The worker's version is saved as a patch: `{saved}`. "
+                                  "To apply the parts that still fit, run `git apply --reject` with it "
+                                  "from the repository's top folder.")
+            error.patch = saved
+            raise error from exc
         return outcome
+
+    def _save_patch(self, edits) -> Path | None:
+        """Write the worker's owned changes as a git patch in patches(). Best effort.
+
+        Paths are relative to the repository top and the patch applies to the files
+        the worker started from. Returns None when it is too large, would land inside
+        the project or its git folder, or cannot be written.
+        """
+        try:
+            folder = patches()
+            if any(_within(folder, place) for place in (self.repo.top, self.repo.common, self.workspace)):
+                logger.warning("Not saving a patch inside the project: %s", folder)
+                return None
+            with tempfile.TemporaryDirectory(prefix="patch-", dir=self.data) as temp:
+                for side in ("a", "b"):
+                    os.mkdir(os.path.join(temp, side))
+                for name, before, after in edits:
+                    parts = PurePosixPath(self.repo.prefix + name).parts
+                    for side, data in (("a", before), ("b", after)):
+                        if data is not None:
+                            path = Path(temp, side, *parts)
+                            if not _within(path, Path(temp, side)):
+                                raise WorktreeError(f"Unexpected file name: {name}")
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(data)
+                # Raw bytes on both sides: no line-ending conversion, attributes or diff drivers.
+                proc = _git(["-c", "core.autocrlf=false", "-c", f"core.attributesFile={Path(temp) / 'none'}",
+                             "diff", "--no-index", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
+                             "--no-renames", "--no-prefix", "a", "b"],
+                            temp, env={"GIT_CEILING_DIRECTORIES": str(Path(temp).parent)}, timeout=120, check=False)
+            if proc.returncode not in (0, 1) or not proc.stdout:
+                logger.warning("Could not make a patch of the worker's changes: %s", _last_line(proc.stderr))
+                return None
+            if len(proc.stdout) > MAX_PATCH:
+                logger.warning("The worker's changes are too large to keep as a patch (%s bytes).", len(proc.stdout))
+                return None
+            folder.mkdir(parents=True, exist_ok=True)
+            stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{self.key}"
+            for attempt in range(100):
+                target = folder / (f"{stem}.patch" if not attempt else f"{stem}-{attempt}.patch")
+                try:
+                    handle = open(_long(target), "xb")
+                except FileExistsError:
+                    continue
+                try:
+                    with handle:
+                        handle.write(proc.stdout)
+                except OSError:
+                    with contextlib.suppress(OSError):
+                        os.unlink(_long(target))  # no half-written patch
+                    raise
+                _prune_patches(folder, target)
+                return target
+        except (OSError, WorktreeError) as exc:
+            logger.warning("Could not keep the worker's changes as a patch: %s", exc)
+        return None
 
     async def apply(self) -> Outcome:
         """publish() in a thread. A cancel waits for it, so the worktree is never removed mid-write."""

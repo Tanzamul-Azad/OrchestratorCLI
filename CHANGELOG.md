@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Parallel copies use git worktrees in git projects. Each parallel edit task works in its own worktree outside your project, starting from your current files, uncommitted changes included. A task can now own up to 10 files instead of one.
 - Only changes to a task's own files are merged back, three ways, so your edits made meanwhile are kept. If you changed the same lines, nothing is applied and the task stops and says why. Changes to other files are discarded and listed in the task's report.
+- A stopped parallel task no longer loses its work. Before its worktree is removed, its changes are saved as a patch outside your project, and the task's report says where, so you can review it or apply it yourself.
 - Orchestrator never commits, creates branches, touches your stash or writes your git index. Worktrees are removed after every run, including failed and cancelled ones, and on the next start after a crash. Folders without git keep using single-file copies.
 
 ## 0.9.2-beta.16 · 17 December 2026
