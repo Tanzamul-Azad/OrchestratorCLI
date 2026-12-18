@@ -1,4 +1,4 @@
-AI Orchestrator for Windows | 0.9.2-beta.17 | Public beta · Tanzamul-Azad/OrchestratorCLI
+AI Orchestrator for Windows | 1.0.0-rc.1 | Public beta · Tanzamul-Azad/OrchestratorCLI
 
 1. Check that Windows is x64. Compare the installer SHA-256 with the checksum from the distributor. This build is unsigned, so SmartScreen may say "Windows protected your PC". If the checksum matches, select More info, then Run anyway. If it does not match, delete the file and download it again.
 2. Run Setup, select a folder, then open AI Orchestrator Beta. Start with a disposable copy of a project.

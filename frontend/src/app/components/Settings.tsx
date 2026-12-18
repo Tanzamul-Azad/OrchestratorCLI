@@ -1712,7 +1712,7 @@ function AboutPanel() {
   >("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "0.9.2-beta.17";
+  const appVersion = window.electronAPI?.appVersion ?? "1.0.0-rc.1";
 
   useEffect(() => {
     const api = window.electronAPI;

@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => ({
       name: 'windows-download',
       transformIndexHtml(html) {
         const base = mode === 'windows-beta' ? './downloads' :
-          'https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v0.9.2-beta.17'
+          'https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v1.0.0-rc.1'
         const hash = process.env.BETA_SHA256 || 'b96917d6aac761d34dd55ae090cb26a413a314c76080d5f0fc5f6fddffcff8a2'
         const bytes = Number(process.env.BETA_BYTES || 169559372)
         if (!/^[0-9a-f]{64}$/.test(hash) || !(bytes > 0)) throw new Error('Missing beta checksum or size')

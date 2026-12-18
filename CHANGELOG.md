@@ -5,7 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## Unreleased
+## 1.0.0-rc.1 · 18 December 2026
+
+- First release candidate for 1.0. A cleaner interface in the app and on the download page: no gradients, glow, glass blur or sparkle icons; one accent colour, shared colour tokens, one type scale, and a visible focus ring. Settings switches and setup fields have names for screen readers, and file actions in Changes work from the keyboard. New chats suggest four first tasks.
 
 - Antigravity workers show a live checklist too. Antigravity ends its run on a message without an action, so it cannot write a plan line. Its steps come from its own tool events while it works (read the files, edit each file, run checks), and its final report lists the steps it finished. A step it reports as not finished stays unticked, in amber.
 - Runs saved before beta.17 no longer read "Parallel copy" when they used a git worktree. The mode is read from the run's recorded activity, and a run that cannot be told apart reads "Isolated".
