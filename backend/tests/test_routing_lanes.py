@@ -101,12 +101,15 @@ class ReplyLanguageTests(unittest.TestCase):
                 self.assertIn("Banglish", reply_language_rule(text))
         self.assertIn("Bengali", reply_language_rule("ডেকোরেটর কী? ছোট করে বলো"))
 
-    def test_english_and_hindi_get_none(self):
+    def test_latin_text_answers_in_its_own_language(self):
+        # A Bengali chat history must not turn an English question into a Bengali answer.
         from backend.services.orchestrator.intent import reply_language_rule
         for text in ("Is Rust memory safe? One sentence.", "Decorator kya hai? Short mein batao",
                      "Add a summary command to budget.py", "Explain the key idea of this function"):
             with self.subTest(text=text):
-                self.assertEqual(reply_language_rule(text), "")
+                rule = reply_language_rule(text)
+                self.assertIn("language of the user's latest message", rule)
+                self.assertNotIn("Banglish", rule)
 
 
 if __name__ == "__main__":

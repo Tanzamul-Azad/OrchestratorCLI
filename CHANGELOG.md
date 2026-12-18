@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## Unreleased
+
+- "Run my project" starts the project's own dev command (from package.json, or Django's runserver) in one of the project's terminal panels, as Claude Code keeps a background shell. The server keeps running after the reply, which gives the local URL, an error, or the question the server is waiting on (such as Next.js offering an upgrade). A server already running in a panel is not started twice. Before, a worker started it in a read-only sandbox or the server ended with the worker.
+- Questions about the terminal ("can you see the terminal?", "what is it asking?") include the recent output of the project's open panels, with secrets masked. Workers still cannot type into a panel.
+- Questions such as "Can I add my newest work?" or "How do I add a project?" read the project files and name the file and fields to change, instead of going to the planner with no files.
+- A worker asked to install, build or serve may run commands even when the plan marked it read-only; it still does not edit source files.
+- An English message gets an English answer, even after earlier messages in Bengali.
+- Workers and terminals no longer inherit the app's own PORT, so a dev server does not try to take the app's port.
+- Codex remembers for a week which model works on your plan, so it no longer spends about six seconds retrying the default model after every restart.
+
 ## 1.0.0-rc.1 · 18 December 2026
 
 - First release candidate for 1.0. A cleaner interface in the app and on the download page: no gradients, glow, glass blur or sparkle icons; one accent colour, shared colour tokens, one type scale, and a visible focus ring. Settings switches and setup fields have names for screen readers, and file actions in Changes work from the keyboard. New chats suggest four first tasks.

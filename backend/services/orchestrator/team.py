@@ -54,6 +54,37 @@ def creates_tests(divisions) -> bool:
     return any(_TEST_FILE.search(name.replace("\\", "/")) for d in divisions for name in d.owns_files)
 
 
+_RUNS_COMMANDS = re.compile(
+    r"(?i)\b(?:npm|pnpm|yarn|bun|npx)(?:\.cmd)?\s+(?:run|install|i|ci|start|dev|build|exec)\b"
+    r"|\b(?:pip|uv|poetry|bundle|composer|cargo|go)\s+(?:install|run|build|sync)\b"
+    r"|\b(?:start|launch|run|serve|boot|spin up)s?\b.{0,40}\b(?:dev server|server|app|site|portfolio|project|locally|in local|localhost)\b"
+    r"|\bdocker(?:-compose| compose)?\s+(?:up|run|build)\b"
+    r"|\b(?:install|build) (?:the )?(?:dependencies|deps|packages|project|app|site)\b")
+_READ_ONLY_REQUEST = re.compile(
+    r"(?i)read[- ]only|\bwithout (?:editing|changing|modifying|running|touching)\b"
+    r"|\b(?:don'?t|do not|never) (?:edit|change|modify|run|touch|install)\b|\bno (?:edits|changes|commands)\b"
+    r"|শুধু পড়|কিছু বদলাবে না|\b(?:edit|change|run) (?:koro|korba|koris|korbe) na\b")
+
+
+def allow_commands(divisions, request: str) -> list:
+    """Let read-only tasks that run, install, build or serve the project write.
+
+    Starting a dev server or installing packages writes caches and build output, so a
+    read-only sandbox blocks it (Codex reported "cannot start npm run dev under this
+    session's read-only restriction"). Source files stay off limits through the task text.
+    An explicit read-only request from the user wins.
+    """
+    if _READ_ONLY_REQUEST.search(request or ""):
+        return []
+    changed = [d for d in divisions
+               if d.read_only and not d.independent_review and not d.owns_files and _RUNS_COMMANDS.search(d.task)]
+    for d in changed:
+        d.read_only = False
+        d.task += (" You may run the needed commands; they can write caches, dependencies and build output."
+                   " Do not edit source files unless the request asks for it.")
+    return changed
+
+
 def drop_test_runs(divisions) -> list:
     """Drop read-only tasks that only run the test suite.
 

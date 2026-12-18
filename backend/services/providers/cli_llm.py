@@ -123,9 +123,41 @@ _CODEX_REJECTED = re.compile(
     r"model is not supported when using codex|model metadata for [^\n]* not found", re.I)
 
 
+_CODEX_MODELS_DAYS = 7
+
+
+def _codex_models_file() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / ".orchestrator-cli" / "codex-models.json"
+
+
 def _codex_models_seen() -> Dict[str, Any]:
+    """What this Codex login refused and what worked, kept for a week across app starts.
+
+    Without it every app start first tried the refused default again, about six seconds
+    and a failed turn before the first answer.
+    """
     home = build_subscription_env("codex").get("CODEX_HOME") or str(Path.home() / ".codex")
-    return _CODEX_MODELS.setdefault(home, {"good": None, "bad": set()})
+    if home not in _CODEX_MODELS:
+        seen: Dict[str, Any] = {"good": None, "bad": set()}
+        try:
+            saved = json.loads(_codex_models_file().read_text(encoding="utf-8")).get(home) or {}
+            if time.time() - float(saved.get("at", 0)) < _CODEX_MODELS_DAYS * 86400:
+                seen = {"good": saved.get("good") or None, "bad": set(saved.get("bad") or [])}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        _CODEX_MODELS[home] = seen
+    return _CODEX_MODELS[home]
+
+
+def _save_codex_models() -> None:
+    path = _codex_models_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {home: {"good": seen["good"], "bad": sorted(seen["bad"]), "at": time.time()}
+                for home, seen in _CODEX_MODELS.items()}
+        path.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        logger.debug("Could not save the Codex model choice", exc_info=True)
 
 
 def codex_configured_model() -> Optional[str]:
@@ -163,8 +195,19 @@ def build_subscription_env(binary: str, profile=None) -> Dict[str, str]:
     env.setdefault("NO_COLOR", "1")
     env.setdefault("CI", "1")
     strip_auth_overrides(env, binary)
+    strip_app_env(env)
     env.update(accounts.profile_env(binary, profile or accounts.profile_for(binary)))
     return env
+
+
+# Variables that configure Orchestrator itself. A user's dev server reads PORT, so an
+# inherited PORT put the project on the app's own port.
+APP_ONLY_ENV = ("PORT", "API_PORT", "HOST")
+
+
+def strip_app_env(env: Dict[str, str]) -> None:
+    for key in APP_ONLY_ENV:
+        env.pop(key, None)
 
 
 def strip_auth_overrides(env: Dict[str, str], binary: str) -> None:
@@ -1458,6 +1501,7 @@ class CLISubscriptionProvider(LLMProvider):
             raise RuntimeError(f"{self.display_name}: {_summarize_cli_error(self.binary, stdout, stderr, rc)}")
         if codex_seen is not None and model_fell_back and model:
             codex_seen["good"] = model
+            _save_codex_models()
         try:
             content, reported_model, tokens, usage = self._parse_result(stdout)
         except RuntimeError:

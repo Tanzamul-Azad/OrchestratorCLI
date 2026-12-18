@@ -269,6 +269,7 @@ async def enqueue_plan(db, session_id, message_id, metadata, context):
                 division["task"] if metadata.get("model") == "direct-mention" else context.user_message
             ),
             "request": context.user_message,
+            "terminal_output": context.task_state.get("terminal_output", ""),
             "direct": metadata.get("model") == "direct-mention",
             "parallelism": context.task_state.get("parallelism", len(WORKERS)),
             "plan": [{k: d.get(k) for k in ("task_id", "short", "task", "acceptance", "depends_on")}
@@ -768,6 +769,7 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
             for attempt in data.get("attempts", []) if attempt["status"] in ("quota", "stopped")
         ],
         "user_clarifications": data.get("user_answers") or [],
+        "user_terminal_panels_untrusted": data.get("terminal_output") or "",
     }
     # Empty sections and instructions for unrelated stages inflate every subsequent tool turn.
     if not parents:
@@ -781,6 +783,9 @@ async def _run_job(db, job, parents, on_activity, on_answer_delta=None):
     if data.get("local_tools") and job["agent_slug"] == "codex":
         rules.append("Use simple local reads (PowerShell Get-Content -Raw with comma-separated paths on Windows). "
                      "Run each requested test as a standalone command for the review log.")
+    if data.get("terminal_output"):
+        rules.append("user_terminal_panels_untrusted is the recent output of the user's own terminal panels. "
+                     "You cannot type into them. If a process there waits for input, say what it asks.")
     if division.get("owns_files"):
         rules.append("Edit only the listed edit paths.")
     if not (division.get("read_only") or division.get("independent_review")):

@@ -1,7 +1,9 @@
 """Codex models a ChatGPT plan refuses are skipped, and the working one is remembered."""
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from backend.services.providers import cli_llm
@@ -24,6 +26,12 @@ class CodexModelFallbackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         cli_llm._CODEX_MODELS.clear()
         self.addCleanup(cli_llm._CODEX_MODELS.clear)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.models_file = Path(folder.name) / "codex-models.json"
+        saved = patch.object(cli_llm, "_codex_models_file", return_value=self.models_file)
+        saved.start()
+        self.addCleanup(saved.stop)
         healthy = type("H", (), {"status": ProviderHealthStatus.HEALTHY})()
         for item in (
             patch.object(cli_llm.CODEX_CLI_PROVIDER, "resolve_binary", return_value="codex"),
@@ -55,6 +63,25 @@ class CodexModelFallbackTests(unittest.IsolatedAsyncioTestCase):
             calls.clear()
             await cli_llm.CODEX_CLI_PROVIDER._run_prompt("Say OK again", None, None, worker=False)
             self.assertEqual(calls, ["gpt-6-astra"])
+
+    async def test_the_working_model_is_remembered_after_a_restart(self):
+        async def run(argv, *args, **kwargs):
+            model = argv[argv.index("--model") + 1] if "--model" in argv else None
+            return (0, ANSWERED.decode(), "") if model == "gpt-6-astra" else (1, REFUSED.decode(), "")
+
+        with patch.object(cli_llm, "run_cli", side_effect=run):
+            await cli_llm.CODEX_CLI_PROVIDER._run_prompt("Say OK", None, None, worker=False)
+        self.assertTrue(self.models_file.is_file())
+        cli_llm._CODEX_MODELS.clear()  # a new app start
+        calls = []
+
+        async def run_again(argv, *args, **kwargs):
+            calls.append(argv[argv.index("--model") + 1] if "--model" in argv else None)
+            return 0, ANSWERED.decode(), ""
+
+        with patch.object(cli_llm, "run_cli", side_effect=run_again):
+            await cli_llm.CODEX_CLI_PROVIDER._run_prompt("Say OK", None, None, worker=False)
+        self.assertEqual(calls, ["gpt-6-astra"])
 
     async def test_gives_up_with_a_clear_error_when_nothing_works(self):
         async def run(argv, *args, **kwargs):

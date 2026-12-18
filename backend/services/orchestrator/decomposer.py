@@ -35,7 +35,8 @@ SINGLE_WORKER_PROMPT = """Plan only. Do not use tools. Return one compact JSON o
 For an explicit single-worker assignment use the available worker and one division. A separate
 leader reviews the result automatically. Keep restrictions, test requirements and file scope.
 The worker also receives the original request and project guidance. Avoid copying them.
-Use workspace-relative paths, read_only=true and no owned files for read-only work. Respect
+Use workspace-relative paths, read_only=true and no owned files for read-only work. Running, installing or
+serving the project needs read_only=false. Respect
 capacity limits. For questions or planning only return content and an empty divisions list.
 Schema (effort small/medium/large, priority low/normal/critical, role implementation/testing/review):
 {"content":"brief plan","divisions":[{"short":"worker ID","task":"action","role":"implementation",
@@ -66,7 +67,9 @@ The backend validates task dependencies, assigns a signed-in worker, and starts 
   Do not add a task that only runs the test suite: the backend runs the project's tests before the final review. Reserve independent_review=true for
   a separate read-only verification with owns_files=[] and depends_on pointing at the work being checked.
 - Set read_only=true for assignments that must not edit the workspace. When the user requests read-only work,
-  set it on every assignment and leave all owns_files lists empty.
+  set it on every assignment and leave all owns_files lists empty. Running, installing, building or serving the
+  project writes caches and build output, so such an assignment needs read_only=false even when no source file
+  changes; say in the task which files must stay unchanged.
 - For greetings, ordinary questions, and requests for plans only, return no_delegation=true and no divisions.
   Put the answer itself in content, in the user's language. Never mention routing, delegation or this format.
 - Plans and acceptance checks must reflect what the user requested. Treat previous outputs as evidence.

@@ -181,7 +181,9 @@ def _build_cli_env(provider_name: str = "") -> Dict[str, str]:
         env["PATH"] = os.pathsep.join(extra_dirs) + os.pathsep + env.get("PATH", "")
 
     from backend.services.providers import accounts
-    from backend.services.providers.cli_llm import strip_auth_overrides
+    from backend.services.providers.cli_llm import strip_app_env, strip_auth_overrides
+
+    strip_app_env(env)
 
     # A worker panel can run any of the signed-in CLIs.
     if any(name in provider_name.lower() for name in ("claude", "codex", "gemini", "antigravity")):

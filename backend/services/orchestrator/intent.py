@@ -59,6 +59,24 @@ def _how_to_question(text: str, value: str) -> bool:
         _HOW_TO_QUESTION.search(value)) and not _IMPERATIVE.search(value)
 
 
+# "Can I add my newest work to the portfolio?" asks whether and how. The answer needs the files.
+_CAPABILITY_QUESTION = re.compile(
+    r"^(?:(?:can|could|should|may) (?:i|we)|how (?:do|can|should|would) (?:i|we)|how to|where (?:do|should) (?:i|we)"
+    r"|is it possible|do i need|is there a way|kivabe|kibhabe|কীভাবে|কিভাবে)\b"
+    r"|\b(?:korte parbo|kora jabe|kora jay|parbo)$|(?:করা যাবে|করতে পারব|পারব)$",
+    re.I,
+)
+
+
+_SEQUENCE = re.compile(r"\b(?:and then|then|after that|and also)\b", re.I)
+
+
+def _capability_question(text: str, value: str) -> bool:
+    # "How do I deploy this and then update the readme?" asks for work in steps, not how-to help.
+    return ("?" in text and not _SEQUENCE.search(value) and bool(_CAPABILITY_QUESTION.search(value))
+            and bool(_PROJECT_SCOPE.search(value)))
+
+
 def _write_intent(text: str, value: str) -> bool:
     """Write or team intent, except how-to questions about running or building."""
     match = _WRITE_OR_TEAM_INTENT.search(value)
@@ -121,6 +139,8 @@ def is_project_question(text: str) -> bool:
     value = _normalized(text)
     if not value or len(value) > 600 or "\n" in text or "http://" in value or "https://" in value:
         return False
+    if _capability_question(text, value):
+        return True
     if _write_intent(text, value):
         return False
     if is_workspace_inspection(text):
@@ -217,5 +237,9 @@ def reply_language_rule(text: str) -> str:
     if len({m.group(0).casefold() for m in _BANGLISH.finditer(text)}) >= 2:
         return (" The user writes Bengali in Latin letters (Banglish). Reply in Banglish, "
                 "not Hindi or Urdu. Keep code, file names and technical terms in English.")
+    if re.search(r"[A-Za-z]{3,}", text):
+        # Earlier turns may be in another language; the latest message decides.
+        return (" Reply in the language of the user's latest message (English unless it is clearly "
+                "another language), even if earlier messages used Bengali.")
     return ""
 
