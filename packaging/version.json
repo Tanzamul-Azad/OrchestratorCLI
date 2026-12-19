@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "release_date": "2026-12-19",
-  "build_number": 19,
-  "release_notes": "A lead agent runs every Auto request in a project, hands work to teammates in parallel and uses far fewer tokens",
+  "build_number": 20,
+  "release_notes": "Updates itself in the background; resizable, collapsible panes",
   "min_requirements": {
     "windows": {
       "os": "Windows 10 or later",

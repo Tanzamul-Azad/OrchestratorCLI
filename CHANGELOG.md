@@ -5,9 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## Unreleased
+## 1.0.0-rc.3 · 19 December 2026
 
 - **Orchestrator updates itself.** It looks for a newer GitHub release when it starts and every four hours, downloads it in the background, checks its SHA-512 and shows a bar with Restart to update; closing the app installs it too. Release candidates now get updates (before, only final builds looked for them), and an rc build moves on to the final release. Settings > About shows the download progress and a Restart to update button. Builds before 1.0.0-rc.3 still need one manual download.
+- **Panes you can resize and hide.** Drag the edge of the sidebar or the line between chat and the workspace pane; double-click it to reset. Ctrl+B collapses the sidebar and Ctrl+J hides the workspace pane (also a button in the top bar). Sizes are remembered. Chat and the workspace sit as bordered cards on a darker background, so the areas are easy to tell apart, and the terminals pane has one header row instead of three. On narrow windows chat gets three fifths of the height.
 
 ## 1.0.0-rc.2 · 19 December 2026
 

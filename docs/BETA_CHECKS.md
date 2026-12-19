@@ -39,6 +39,18 @@ Changes:
 
 After: not measured yet. The live re-run of the same task needs Claude Code, and its sign-in on this machine had expired ("OAuth session expired"). The quality bar for the re-run is 43 or more tests and 11 of 11 behaviour checks.
 
+## 19 December 2026 · 1.0.0-rc.3
+
+Orchestrator now updates itself, and the panes can be resized and hidden. On Windows 10, 262 backend tests, 8 frontend tests, 3 updater tests and the type checks passed. The packaged app started in 2.4 s, refused requests without the session key, and kept chats after a restart. Given a local feed that offered its own installer as 1.0.0-rc.99, the unpacked rc.3 app found the update, downloaded it and checked its SHA-512. Running the downloaded installer after Restart to update has not been tested on this machine; builds before rc.3 need one manual download.
+
+The unsigned installer is 169,592,338 bytes.
+
+SHA-256 for the unsigned 1.0.0-rc.3 installer
+
+```text
+6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64
+```
+
 ## 19 December 2026 · 1.0.0-rc.2
 
 A lead agent now runs every Auto request in a project, can hand tasks to teammates in parallel, and spends far fewer tokens. On Windows 10, 262 backend tests and the type checks passed. The packaged app started in 2.3 s, kept chats after a restart, refused lead tool calls without a live turn token, answered a project question from the files, started a site that kept running in the project's terminal panel, and read that panel. On a portfolio, a two-part audit ran on Antigravity and Codex at the same time; the lead used 123,921 tokens, down from 1,695,336, with the same findings. Claude Code as lead has not been tested live, because the Claude CLI on the test machine was signed out.

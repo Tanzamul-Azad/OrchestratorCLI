@@ -1713,7 +1713,7 @@ function AboutPanel() {
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "1.0.0-rc.2";
+  const appVersion = window.electronAPI?.appVersion ?? "1.0.0-rc.3";
 
   useEffect(() => {
     const api = window.electronAPI;

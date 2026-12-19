@@ -14,7 +14,7 @@ python packaging/fetch_python.py
 npm run dist:beta --prefix desktop
 ```
 
-A successful run stages the installer, checksum and local website together under `release/1.0.0-rc.2/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
+A successful run stages the installer, checksum and local website together under `release/1.0.0-rc.3/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
 
 ## Other packaging targets
 

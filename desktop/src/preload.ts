@@ -54,9 +54,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   appVersion: (() => {
     try {
       const v = ipcRenderer.sendSync("app-version") as string;
-      return typeof v === "string" && v ? v : "1.0.0-rc.2";
+      return typeof v === "string" && v ? v : "1.0.0-rc.3";
     } catch {
-      return "1.0.0-rc.2";
+      return "1.0.0-rc.3";
     }
   })(),
 });
