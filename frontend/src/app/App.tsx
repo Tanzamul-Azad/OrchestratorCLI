@@ -1267,12 +1267,12 @@ function Shell() {
                   className={`flex h-full min-h-0 flex-col gap-1.5 p-1.5 lg:flex-row lg:gap-0 ${workspaceOpen ? "" : "[&>*:nth-child(n+2)]:hidden"}`}
                   style={{ ["--chat-w" as string]: `${chatWidth}px` }}
                 >
-                  <div className={`${paneCard} min-h-0 flex-1 ${workspaceOpen ? "lg:w-[min(var(--chat-w),calc(100%-380px))] lg:flex-none" : ""}`}>
+                  <div className={`${paneCard} min-h-0 flex-[3] lg:flex-1 ${workspaceOpen ? "lg:w-[min(var(--chat-w),calc(100%-380px))] lg:flex-none" : ""}`}>
                     {chatPane}
                   </div>
                   <ResizeHandle label="Resize chat" size={chatWidth} onSize={setChatWidth}
                     min={360} max={1100} defaultSize={520} className="hidden lg:block" />
-                  <div className={`${paneCard} min-h-0 flex-1 lg:min-w-[380px]`}>
+                  <div className={`${paneCard} min-h-0 flex-[2] lg:flex-1 lg:min-w-[380px]`}>
                     {view === "processes" ? (
                     <Suspense fallback={<ViewFallback />}>
                       <ProcessesView

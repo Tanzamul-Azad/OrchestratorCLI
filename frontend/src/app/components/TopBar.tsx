@@ -248,7 +248,7 @@ export function TopBar({
               aria-pressed={workspaceOpen}
               aria-label={workspaceOpen ? "Hide workspace pane" : "Show workspace pane"}
               title={`${workspaceOpen ? "Hide" : "Show"} workspace pane (Ctrl+J)${activeAgents > 0 ? ` · ${activeAgents} running` : ""}`}
-              className={cn(iconBtn, "relative hidden lg:inline-flex")}
+              className={cn(iconBtn, "relative")}
             >
               {workspaceOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
               {activeAgents > 0 && (
