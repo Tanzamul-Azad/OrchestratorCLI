@@ -28,9 +28,9 @@ type QuotaApiRow = {
  * list shape (0–1 pct fractions, ok/warn/exhausted/unlimited statuses) into a
  * slug-keyed map with 0–100 percentages and the UI's preempt tier.
  */
-export async function fetchQuota(): Promise<QuotaMap> {
+export async function fetchQuota(signal?: AbortSignal): Promise<QuotaMap> {
   try {
-    const res = await apiFetch("/orchestrator/quota", { timeoutMs: 6_000 });
+    const res = await apiFetch("/orchestrator/quota", { timeoutMs: 6_000, signal });
     if (!res.ok) return {};
     const data = (await res.json()) as unknown;
     if (!Array.isArray(data)) return {};
@@ -135,7 +135,7 @@ export function useQuota(pollMs = 30_000): QuotaMap {
 
   usePolling(
     async (signal) => {
-      const q = await fetchQuota();
+      const q = await fetchQuota(signal);
       if (!signal.aborted) setQuota(q);
     },
     pollMs,

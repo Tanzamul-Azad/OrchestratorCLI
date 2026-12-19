@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiFetch } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
 import { usePolling } from "../lib/usePolling";
 
 type AgentRow = {
@@ -17,6 +18,7 @@ type ToolRow = {
 export function AgentsToolsPanel() {
   const [agents, setAgents] = useState<AgentRow[]>([]);
   const [tools, setTools] = useState<ToolRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
   usePolling(async (signal) => {
@@ -26,11 +28,29 @@ export function AgentsToolsPanel() {
         apiFetch("/tools/mcp", { signal }),
       ]);
       if (signal.aborted) return;
-      if (aRes.ok) setAgents(await aRes.json());
-      if (tRes.ok) setTools(await tRes.json());
-      setErr(null);
+
+      const errors: string[] = [];
+      if (aRes.ok) {
+        const data = await aRes.json();
+        setAgents(Array.isArray(data) ? data : []);
+      } else {
+        errors.push(`Agents: ${await parseApiError(aRes)}`);
+      }
+      if (tRes.ok) {
+        const data = await tRes.json();
+        setTools(Array.isArray(data) ? data : []);
+      } else {
+        errors.push(`Tools: ${await parseApiError(tRes)}`);
+      }
+      if (!signal.aborted) {
+        setErr(errors.length > 0 ? errors.join(" · ") : null);
+        setLoading(false);
+      }
     } catch (e) {
-      if (!signal.aborted) setErr(String(e));
+      if (!signal.aborted) {
+        setErr(e instanceof Error ? e.message : String(e));
+        setLoading(false);
+      }
     }
   }, 20000);
 
@@ -51,7 +71,9 @@ export function AgentsToolsPanel() {
             </li>
           ))}
           {agents.length === 0 && (
-            <li className="text-xs text-fg-subtle">No agents registered.</li>
+            <li className="text-xs text-fg-subtle">
+              {loading ? "Loading agents…" : err ? "Could not load agents." : "No agents registered."}
+            </li>
           )}
         </ul>
       </div>
@@ -72,11 +94,17 @@ export function AgentsToolsPanel() {
             </li>
           ))}
           {tools.length === 0 && (
-            <li className="text-xs text-fg-subtle">No MCP tools exposed.</li>
+            <li className="text-xs text-fg-subtle">
+              {loading ? "Loading MCP tools…" : err ? "Could not load MCP tools." : "No MCP tools exposed."}
+            </li>
           )}
         </ul>
       </div>
-      {err && <p className="col-span-full text-xs text-rose-600 dark:text-rose-300">{err}</p>}
+      {err && (
+        <p role="alert" className="col-span-full text-xs text-rose-600 dark:text-rose-300">
+          {err}
+        </p>
+      )}
     </div>
   );
 }

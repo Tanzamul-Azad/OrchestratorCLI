@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.dependencies import get_current_user_id, get_db
 from backend.config import settings
-from backend.utils.credentials import encrypt_credential
+from backend.utils.credentials import encrypt_credential, is_masked_credential
 from backend.utils.paths import normalize_workspace_path
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -100,21 +100,20 @@ async def _upsert_workspace(
     row = await cur.fetchone()
     if row:
         wid = int(row["id"])
+        # Release the current selection before claiming the unique active slot.
+        await db.execute(
+            "UPDATE workspaces SET is_active = 0 WHERE user_id = ? AND is_active = 1 AND id != ?",
+            (user_id, wid),
+        )
         await db.execute(
             "UPDATE workspaces SET name = ?, path = ?, is_active = 1, updated_at = ? WHERE id = ?",
             (name, path_resolved, now, wid),
         )
-        # Mark all others inactive.
-        await db.execute(
-            "UPDATE workspaces SET is_active = 0, updated_at = ? "
-            "WHERE user_id = ? AND id != ?",
-            (now, user_id, wid),
-        )
         return wid
 
     await db.execute(
-        "UPDATE workspaces SET is_active = 0, updated_at = ? WHERE user_id = ?",
-        (now, user_id),
+        "UPDATE workspaces SET is_active = 0 WHERE user_id = ? AND is_active = 1",
+        (user_id,),
     )
     cur = await db.execute(
         """
@@ -163,7 +162,7 @@ async def _upsert_credential(
     """Encrypt + store/refresh a credential row for this provider. Returns True if stored."""
     if cfg.method in {"account", "oauth"}:
         return False
-    if not cfg.secret:
+    if not cfg.secret or is_masked_credential(cfg.secret):
         return False
 
     now = utc_now_iso()
@@ -286,8 +285,9 @@ async def complete_onboarding(
         existing = next(row for row in rows if row["name"] == name)
         managed = name in {"claude", "codex", "gemini"}
         is_selected = name in selected if managed or name in selected else bool(existing["is_enabled"])
-        # Keep orchestrator LLM + infra providers enabled regardless of CLI picks
-        if name in ORCHESTRATOR_LLM_NAMES or name in INFRA_PROVIDER_NAMES:
+        # Keep orchestrator HTTP LLM providers enabled regardless of CLI picks;
+        # preserve existing is_enabled for INFRA_PROVIDER_NAMES rather than forcing True.
+        if name in ORCHESTRATOR_LLM_NAMES:
             is_selected = True
         enabled_map[name] = is_selected
         cfg = payload.cli_configs.get(name)
@@ -308,7 +308,7 @@ async def complete_onboarding(
     ]
     for name in all_provider_names:
         cfg = payload.cli_configs.get(name)
-        forced = name in ORCHESTRATOR_LLM_NAMES or name in INFRA_PROVIDER_NAMES
+        forced = name in ORCHESTRATOR_LLM_NAMES
         pref_pairs.append((f"cli.{name}.enabled", enabled_map.get(name, name in selected), "cli"))
         pref_pairs.append((f"cli.{name}.configured", bool(cfg) or forced, "cli"))
         if cfg:
@@ -445,9 +445,10 @@ async def _probe_single_cli_auth(spec: Dict[str, Any], *, fresh: bool = False) -
         profile = result["profile"]
 
         async def _check_health():
-            return await provider.health_check(
-                ProviderConfig(provider.provider_id, provider.display_name), force=fresh,
-            )
+            with accounts.for_request(cli_id, None, profile=profile):
+                return await provider.health_check(
+                    ProviderConfig(provider.provider_id, provider.display_name), force=fresh,
+                )
 
         async def _check_identity():
             # Claude's health_check already populates accounts.identities from `claude auth status`.
@@ -507,7 +508,8 @@ async def account_list(db=Depends(get_db), user_id: int = Depends(get_current_us
     async with db.execute("SELECT * FROM cli_profiles ORDER BY slug, active DESC, rowid") as cur:
         profiles = [dict(row) for row in await cur.fetchall()]
     async with db.execute(
-        """SELECT slug,profile,account,model,SUM(tokens) AS tokens, COUNT(*) AS calls
+        """SELECT slug,profile,account,model,
+                  CASE WHEN COUNT(tokens)=COUNT(*) THEN SUM(tokens) END AS tokens, COUNT(*) AS calls
            FROM cli_usage_receipts GROUP BY slug,profile,account,model ORDER BY MAX(id) DESC"""
     ) as cur:
         usage = [dict(row) for row in await cur.fetchall()]
@@ -558,13 +560,25 @@ async def verify_profile(slug: str, profile: str, activate: bool = False, db=Dep
                 raise HTTPException(409, "This provider is working. Switch after the current task finishes.")
             await db.execute("UPDATE cli_profiles SET active=0 WHERE slug=?", (slug,))
             await db.execute("UPDATE cli_profiles SET active=1 WHERE slug=? AND profile=?", (slug,profile))
+            # Wake this provider's automatic quota waits only. A manual
+            # handoff or a pending decision must survive an account switch.
+            if accounts.active.get(slug, "default") != profile:
+                await db.execute(
+                    """UPDATE task_queue SET payload=json_remove(payload,'$.wait_until','$.wait_reason')
+                       WHERE status='queued' AND division_id LIKE 'workflow:%' AND agent_slug=?
+                         AND json_valid(payload) AND json_extract(payload,'$.wait_until') IS NOT NULL
+                         AND COALESCE(json_extract(payload,'$.wait_for'),json_extract(payload,'$.handoff_to'),
+                                      json_extract(payload,'$.approval'),json_extract(payload,'$.budget_hold'),
+                                      json_extract(payload,'$.handoff_hold'),json_extract(payload,'$.pending_question'))
+                             IS NULL""",
+                    (slug,),
+                )
             await db.commit()
             accounts.active[slug] = profile
             WORKERS[slug]._auth_cache = None
             capacity.invalidate_capacity(slug)
-            await db.execute("""UPDATE task_queue SET payload=json_remove(payload,'$.wait_until','$.wait_reason')
-                               WHERE status='queued' AND division_id LIKE 'workflow:%' AND json_valid(payload)""")
-            await db.commit()
+            from backend.services.orchestrator.router import invalidate_health_cache
+            invalidate_health_cache(f"{slug}-cli")
     return {"account": account, "active": accounts.profile_for(slug) == profile}
 
 
@@ -629,31 +643,44 @@ async def start_cli_login_terminal(
     await db.commit()
     runtime_id = int(cur.lastrowid or 0)
     pty_manager.bind_loop(asyncio.get_running_loop())
-    try:
-        session = await asyncio.to_thread(
+    creation = asyncio.create_task(
+        asyncio.to_thread(
             pty_manager.create,
             runtime_id=runtime_id, provider_id=None,
             provider_name=f"{spec['name']} sign-in", cwd=str(cwd), user_id=user_id,
             argv=argv, env=env,
         )
-    except (PtyLimitError, RuntimeError) as exc:
+    )
+    try:
+        session = await asyncio.wait_for(asyncio.shield(creation), timeout=10)
+        if session.pid is not None:
+            await db.execute(
+                "UPDATE cli_runtimes SET process_id = ? WHERE id = ?",
+                (session.pid, runtime_id),
+            )
+            await db.commit()
+        token = pty_manager.generate_ws_token(runtime_id)
+    except (Exception, asyncio.CancelledError) as exc:
+        # A timed-out thread can still create a terminal after its HTTP
+        # request ends. Reap it as soon as creation finishes.
+        def cleanup(task):
+            if not task.cancelled() and task.exception() is None:
+                pty_manager.remove(runtime_id)
+
+        creation.add_done_callback(cleanup)
         await db.execute(
             "UPDATE cli_runtimes SET status = 'failed', completed_at = ? WHERE id = ?",
             (utc_now_iso(), runtime_id),
         )
         await db.commit()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        if isinstance(exc, asyncio.TimeoutError):
+            raise HTTPException(504, "Timed out opening the sign-in window. Try again.") from None
         if isinstance(exc, PtyLimitError):
             raise HTTPException(status_code=409, detail=str(exc)) from None
         logger.exception("Could not start %s account sign-in", canon)
         raise HTTPException(status_code=503, detail="Could not open the provider sign-in window.") from None
-    if session.pid is not None:
-        await db.execute(
-            "UPDATE cli_runtimes SET process_id = ? WHERE id = ?",
-            (session.pid, runtime_id),
-        )
-        await db.commit()
-
-    token = pty_manager.generate_ws_token(runtime_id)
     return {
         "runtime_id": runtime_id,
         "ws_url": f"/ws/terminals/{runtime_id}?token={token}",

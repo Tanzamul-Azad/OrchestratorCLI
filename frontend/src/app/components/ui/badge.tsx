@@ -29,7 +29,7 @@ export function Kbd({ className, ...props }: HTMLAttributes<HTMLElement>) {
   return (
     <kbd
       className={cn(
-        "inline-flex h-5 items-center rounded-xs border border-line bg-surface-sunken px-1.5 font-mono text-2xs leading-none text-fg-subtle",
+        "inline-flex h-5 items-center rounded-xs border border-line bg-surface-sunken px-1.5 font-mono text-2xs leading-none text-fg-muted",
         className,
       )}
       {...props}

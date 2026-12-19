@@ -25,11 +25,20 @@ export function usePolling(
     const controller = new AbortController();
     let timer: number | null = null;
     let lastRun = 0;
+    let inFlight = false;
 
     const run = () => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || inFlight || document.hidden) return;
+      inFlight = true;
       lastRun = Date.now();
-      void fnRef.current(controller.signal);
+      void Promise.resolve()
+        .then(() => {
+          if (!controller.signal.aborted) return fnRef.current(controller.signal);
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
     };
 
     const schedule = () => {

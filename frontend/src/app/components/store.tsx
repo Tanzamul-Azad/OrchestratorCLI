@@ -9,7 +9,10 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
-import { apiPath, apiFetch } from "../lib/api";
+import { apiFetch } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
+import { writeSettings } from "../lib/settingsWrites";
+import { useTheme } from "./theme";
 import {
   orchestratorFromApi,
   orchestratorToApiPayload,
@@ -385,6 +388,35 @@ function migrateLegacyBlob(): void {
 export const ACCENT_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#f43f5e", "#a855f7"] as const;
 const DEFAULT_ACCENT_COLOR = ACCENT_COLORS[0];
 
+const ACCENT_THEME_TOKENS: Record<
+  string,
+  {
+    light: { solid: string; hover: string; fg: string; ring: string };
+    dark: { solid: string; hover: string; fg: string; ring: string };
+  }
+> = {
+  "#6366f1": {
+    light: { solid: "#4f46e5", hover: "#4338ca", fg: "#4f46e5", ring: "#6366f1" },
+    dark: { solid: "#4f46e5", hover: "#4338ca", fg: "#a5b4fc", ring: "#818cf8" },
+  },
+  "#10b981": {
+    light: { solid: "#047857", hover: "#065f46", fg: "#047857", ring: "#10b981" },
+    dark: { solid: "#047857", hover: "#065f46", fg: "#6ee7b7", ring: "#34d399" },
+  },
+  "#f59e0b": {
+    light: { solid: "#b45309", hover: "#92400e", fg: "#b45309", ring: "#d97706" },
+    dark: { solid: "#b45309", hover: "#92400e", fg: "#fcd34d", ring: "#fbbf24" },
+  },
+  "#f43f5e": {
+    light: { solid: "#be123c", hover: "#9f1239", fg: "#be123c", ring: "#f43f5e" },
+    dark: { solid: "#e11d48", hover: "#be123c", fg: "#fda4af", ring: "#fb7185" },
+  },
+  "#a855f7": {
+    light: { solid: "#7e22ce", hover: "#6b21a8", fg: "#7e22ce", ring: "#9333ea" },
+    dark: { solid: "#9333ea", hover: "#7e22ce", fg: "#d8b4fe", ring: "#c084fc" },
+  },
+};
+
 function isHexColor(value: unknown): value is string {
   return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
 }
@@ -392,6 +424,8 @@ function isHexColor(value: unknown): value is string {
 function colorWithAlpha(color: string, alphaHex: string): string {
   return `${color}${alphaHex}`;
 }
+
+const FIXED_PROVIDER_NAMES = new Set(["gemini", "gemini-api", "deepseek-api"]);
 
 const DEFAULT_STATE: AppState = {
   onboarded: false,
@@ -425,10 +459,29 @@ type CliRegistryEntry = {
   required?: boolean;
 };
 
+type CliRegistryCustomEntry = Partial<CustomCli> & {
+  slug?: string;
+  name?: string;
+};
+
 type CliRegistryApiResponse = {
   clis?: CliRegistryEntry[];
-  custom_clis?: CustomCli[];
+  custom_clis?: CliRegistryCustomEntry[];
 };
+
+function normalizeCustomCli(c: CliRegistryCustomEntry): CustomCli {
+  const slug = String(c.slug ?? "");
+  return {
+    slug,
+    display_name: c.display_name ?? c.name ?? slug,
+    command: c.command ?? "",
+    args_template: c.args_template ?? "{prompt}",
+    description: c.description ?? null,
+    enabled: c.enabled ?? true,
+    created_at: c.created_at ?? "",
+    updated_at: c.updated_at ?? "",
+  };
+}
 
 const PROVIDER_BY_CLI_SLUG: Record<string, string> = {
   "claude-code": "claude",
@@ -481,6 +534,11 @@ function applyRemotePreferences(base: AppState, preferences: Record<string, unkn
         typeof preferences[`${prefix}endpoint`] === "string"
           ? (preferences[`${prefix}endpoint`] as string)
           : provider.endpoint,
+      dailyCap:
+        typeof preferences[`${prefix}dailyCap`] === "number" &&
+        Number.isFinite(preferences[`${prefix}dailyCap`] as number)
+          ? Math.max(0, preferences[`${prefix}dailyCap`] as number)
+          : provider.dailyCap,
       accountEmail:
         typeof preferences[`${prefix}accountEmail`] === "string"
           ? (preferences[`${prefix}accountEmail`] as string)
@@ -509,8 +567,11 @@ function applyRemotePreferences(base: AppState, preferences: Record<string, unkn
         ? (preferences["ui.onboarded"] as boolean)
         : base.onboarded,
     workspace:
-      typeof workspacePath === "string" && typeof workspaceName === "string"
-        ? { path: workspacePath, name: workspaceName }
+      typeof workspacePath === "string" &&
+      workspacePath.trim().length > 0 &&
+      typeof workspaceName === "string" &&
+      workspaceName.trim().length > 0
+        ? { path: workspacePath.trim(), name: workspaceName.trim() }
         : base.workspace,
     providers: nextProviders,
     orchestrator: {
@@ -576,9 +637,13 @@ function applyCliRegistry(baseProviders: Provider[], registryEntries: CliRegistr
     if (!entry) return provider;
     return {
       ...provider,
-      name: typeof entry.name === "string" ? entry.name : provider.name,
+      name:
+        FIXED_PROVIDER_NAMES.has(provider.id)
+          ? provider.name
+          : typeof entry.name === "string"
+          ? entry.name
+          : provider.name,
       description: typeof entry.description === "string" ? entry.description : provider.description,
-      enabled: entry.required ? true : provider.enabled,
     };
   });
 }
@@ -600,7 +665,7 @@ function toBackendPreferences(state: AppState): Record<string, unknown> {
       : DEFAULT_ACCENT_COLOR,
   };
 
-  if (state.workspace) {
+  if (state.workspace && state.workspace.path.trim() && state.workspace.name.trim()) {
     preferences["ui.workspace.path"] = state.workspace.path;
     preferences["ui.workspace.name"] = state.workspace.name;
   }
@@ -611,6 +676,7 @@ function toBackendPreferences(state: AppState): Record<string, unknown> {
     preferences[`${prefix}configured`] = provider.configured;
     preferences[`${prefix}authMethod`] = provider.authMethod;
     preferences[`${prefix}model`] = provider.model;
+    preferences[`${prefix}dailyCap`] = provider.dailyCap;
     if (provider.endpoint) preferences[`${prefix}endpoint`] = provider.endpoint;
     if (provider.accountEmail) preferences[`${prefix}accountEmail`] = provider.accountEmail;
     if (provider.accountProvider) preferences[`${prefix}accountProvider`] = provider.accountProvider;
@@ -650,11 +716,15 @@ function loadInitial(): AppState {
   return {
     ...DEFAULT_STATE,
     onboarded: !!onboarded,
-    workspace: workspace ?? null,
+    workspace: typeof workspace?.path === "string" && typeof workspace.name === "string" ? workspace : null,
     providers: Array.isArray(providersRaw) && providersRaw.length
       ? mergeProviders(providersRaw)
       : DEFAULT_PROVIDERS,
-    customClis: Array.isArray(customClis) ? customClis : [],
+    customClis: Array.isArray(customClis)
+      ? customClis
+          .filter((c) => c && typeof c.slug === "string")
+          .map(normalizeCustomCli)
+      : [],
     orchestrator: migratedOrchestrator,
     prefs: {
       ...DEFAULT_STATE.prefs,
@@ -685,7 +755,9 @@ function mergeProviders(stored: any[]): Provider[] {
     return {
       ...def,
       ...s,
-      dbId: typeof s.dbId === "number" ? s.dbId : def.dbId,
+      name: FIXED_PROVIDER_NAMES.has(def.id) ? def.name : (typeof s.name === "string" && s.name ? s.name : def.name),
+      // A database restore can reassign IDs. Bind only to the current catalog.
+      dbId: undefined,
       authMethod,
       authMethods: def.authMethods,
       model,
@@ -695,6 +767,7 @@ function mergeProviders(stored: any[]): Provider[] {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const { theme } = useTheme();
   const [state, setState] = useState<AppState>(loadInitial);
   const [backendHydrated, setBackendHydrated] = useState(false);
 
@@ -702,23 +775,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const saveTimer = useRef<number | null>(null);
   const backendSyncTimer = useRef<number | null>(null);
   const orchestratorSyncTimer = useRef<number | null>(null);
+  const resettingRef = useRef(false);
 
   useEffect(() => {
     const accent = isHexColor(state.prefs.accentColor)
-      ? state.prefs.accentColor
+      ? state.prefs.accentColor.toLowerCase()
       : DEFAULT_ACCENT_COLOR;
+    const isDark = theme === "dark";
+    const preset = ACCENT_THEME_TOKENS[accent]?.[isDark ? "dark" : "light"];
     const root = document.documentElement;
+    const solid = preset?.solid ?? (isDark ? accent : `color-mix(in srgb, ${accent} 80%, black)`);
+    const hover = preset?.hover ?? `color-mix(in srgb, ${solid} 85%, black)`;
+    const fg =
+      preset?.fg ??
+      (isDark
+        ? `color-mix(in srgb, ${accent} 65%, white)`
+        : `color-mix(in srgb, ${accent} 68%, black)`);
+    const ring = preset?.ring ?? accent;
+
     root.style.setProperty("--app-accent", accent);
     root.style.setProperty("--app-accent-soft", colorWithAlpha(accent, "1a"));
     root.style.setProperty("--app-accent-ring", colorWithAlpha(accent, "66"));
-    root.style.setProperty("--ring", accent);
-  }, [state.prefs.accentColor]);
+    root.style.setProperty("--accent-solid", solid);
+    root.style.setProperty("--accent-solid-hover", hover);
+    root.style.setProperty("--accent-fg", fg);
+    root.style.setProperty("--accent-soft", colorWithAlpha(accent, isDark ? "20" : "14"));
+    root.style.setProperty("--accent-line", colorWithAlpha(accent, isDark ? "52" : "47"));
+    root.style.setProperty("--surface-selected", colorWithAlpha(accent, isDark ? "20" : "14"));
+    root.style.setProperty("--focus-ring", ring);
+    root.style.setProperty("--ring", ring);
+  }, [state.prefs.accentColor, theme]);
 
   useEffect(() => {
-    // The UI uses absolute px type styles, so the font-size preference scales
-    // the whole app like an editor zoom level.
-    const zoom = { sm: "0.92", md: "1", lg: "1.08" }[state.prefs.fontSize] ?? "1";
-    document.documentElement.style.setProperty("zoom", zoom);
+    // Scale via root font-size (--font-size -> html { font-size }) instead of
+    // CSS zoom so Windows native titlebar overlay & portal positions stay aligned.
+    const fontSize = { sm: "14.5px", md: "16px", lg: "17.5px" }[state.prefs.fontSize] ?? "16px";
+    const root = document.documentElement;
+    root.style.removeProperty("zoom");
+    root.style.setProperty("--font-size", fontSize);
   }, [state.prefs.fontSize]);
 
   // Per-slice persistence with debouncing. We track the last-persisted state
@@ -728,8 +822,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const lastPersistedRef = useRef<AppState>(state);
 
   useEffect(() => {
+    if (resettingRef.current) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
+      if (resettingRef.current) return;
       const prev = lastPersistedRef.current;
       if (prev.onboarded !== state.onboarded) {
         writeSlice("onboarded", state.onboarded);
@@ -760,88 +856,93 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
 
     const hydrateFromBackend = async () => {
-      try {
-        const response = await apiFetch("/settings", { cache: "no-store" });
-        if (response.ok) {
-          const payload = (await response.json()) as SettingsApiResponse;
-          if (!cancelled && payload.preferences) {
-            setState((prev) => applyRemotePreferences(prev, payload.preferences as Record<string, unknown>));
-          }
-        }
-      } catch {
-        // Local-first fallback: if backend is unavailable, local settings still work.
-      }
+      const [settingsResult, providersResult, registryResult, orchestratorResult] =
+        await Promise.allSettled([
+          apiFetch("/settings", { cache: "no-store" }).then((r) =>
+            r.ok ? (r.json() as Promise<SettingsApiResponse>) : null,
+          ),
+          apiFetch("/providers?enabled_only=false", { cache: "no-store" }).then((r) =>
+            r.ok ? r.json() : null,
+          ),
+          apiFetch("/settings/cli-registry", { cache: "no-store" }).then((r) =>
+            r.ok ? (r.json() as Promise<CliRegistryApiResponse>) : null,
+          ),
+          apiFetch("/orchestrator/config", { cache: "no-store" }).then((r) =>
+            r.ok ? (r.json() as Promise<OrchestratorConfigApi>) : null,
+          ),
+        ]);
 
-      try {
-        const provRes = await apiFetch("/providers?enabled_only=false", {
-          cache: "no-store",
-        });
-        if (provRes.ok) {
-          const body = await provRes.json();
-          const rows: {
-            id: number;
-            name: string;
-            display_name: string;
-            is_enabled: boolean | number;
-            default_model: string | null;
-          }[] = body.providers ?? [];
-          if (!cancelled && rows.length) {
-            setState((prev) => ({
-              ...prev,
-              providers: prev.providers.map((p) => {
-                const r = rows.find((x) => x.name === p.id);
-                if (!r) return p;
-                return {
-                  ...p,
-                  dbId: r.id,
-                  name: p.id === "gemini" ? p.name : r.display_name || p.name,
-                  enabled: Boolean(r.is_enabled),
-                  model: (r.default_model as string) || p.model,
-                };
-              }),
-            }));
-          }
-        }
-      } catch {
-        /* optional */
-      }
+      if (cancelled) return;
 
-      try {
-        const response = await apiFetch("/settings/cli-registry", { cache: "no-store" });
-        if (response.ok) {
-          const payload = (await response.json()) as CliRegistryApiResponse;
-          const clis = Array.isArray(payload.clis) ? payload.clis : [];
-          const custom = Array.isArray(payload.custom_clis) ? payload.custom_clis : [];
-          if (!cancelled && (clis.length > 0 || custom.length > 0)) {
-            setState((prev) => ({
-              ...prev,
-              providers: clis.length > 0 ? applyCliRegistry(prev.providers, clis) : prev.providers,
-              customClis: custom.length > 0 ? custom : prev.customClis,
-            }));
-          }
-        }
-      } catch {
-        // Registry sync is optional during local development.
-      }
+      const settingsPayload =
+        settingsResult.status === "fulfilled" ? settingsResult.value : null;
+      const providersPayload =
+        providersResult.status === "fulfilled" ? providersResult.value : null;
+      const registryPayload =
+        registryResult.status === "fulfilled" ? registryResult.value : null;
+      const orchestratorPayload =
+        orchestratorResult.status === "fulfilled" ? orchestratorResult.value : null;
 
-      try {
-        const response = await apiFetch("/orchestrator/config", { cache: "no-store" });
-        if (response.ok) {
-          const payload = (await response.json()) as OrchestratorConfigApi;
-          if (!cancelled) {
-            setState((prev) => ({
-              ...prev,
-              orchestrator: orchestratorFromApi(prev.orchestrator, payload),
-            }));
-          }
-        }
-      } catch {
-        // Orchestrator config is optional until DB is initialized.
-      }
+      setState((prev) => {
+        let next = prev;
 
-      if (!cancelled) {
-        setBackendHydrated(true);
-      }
+        if (settingsPayload?.preferences) {
+          next = applyRemotePreferences(
+            next,
+            settingsPayload.preferences as Record<string, unknown>,
+          );
+        }
+
+        const rows: {
+          id: number;
+          name: string;
+          display_name: string;
+          is_enabled: boolean | number;
+          default_model: string | null;
+        }[] = Array.isArray(providersPayload?.providers) ? providersPayload.providers : [];
+        if (rows.length > 0) {
+          next = {
+            ...next,
+            providers: next.providers.map((p) => {
+              const r = rows.find((x) => x.name === p.id);
+              if (!r) return p;
+              return {
+                ...p,
+                dbId: r.id,
+                name: FIXED_PROVIDER_NAMES.has(p.id) ? p.name : r.display_name || p.name,
+                enabled: Boolean(r.is_enabled),
+                model: (r.default_model as string) || p.model,
+              };
+            }),
+          };
+        }
+
+        if (registryPayload) {
+          const clis = Array.isArray(registryPayload.clis) ? registryPayload.clis : [];
+          const hasCustomField = Array.isArray(registryPayload.custom_clis);
+          const custom = hasCustomField
+            ? registryPayload.custom_clis!
+                .filter((c): c is CliRegistryCustomEntry => Boolean(c && typeof c.slug === "string"))
+                .map(normalizeCustomCli)
+            : next.customClis;
+          next = {
+            ...next,
+            providers: clis.length > 0 ? applyCliRegistry(next.providers, clis) : next.providers,
+            customClis: custom,
+          };
+        }
+
+        if (orchestratorPayload) {
+          next = {
+            ...next,
+            orchestrator: orchestratorFromApi(next.orchestrator, orchestratorPayload),
+          };
+        }
+
+        return next;
+      });
+
+      setBackendHydrated(true);
     };
 
     void hydrateFromBackend();
@@ -850,13 +951,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const [syncState, setSyncState] = useState<SyncState>("synced");
+  const [settingsSyncState, setSettingsSyncState] = useState<SyncState>("synced");
+  const [orchestratorSyncState, setOrchestratorSyncState] = useState<SyncState>("synced");
+  const syncState: SyncState =
+    settingsSyncState === "error" || orchestratorSyncState === "error"
+      ? "error"
+      : settingsSyncState === "saving" || orchestratorSyncState === "saving"
+      ? "saving"
+      : "synced";
 
-  const settingsRetryCount = useRef(0);
+  const settingsWriteVersion = useRef(0);
   const settingsRetryTimer = useRef<number | null>(null);
+  const settingsBaselineInitialized = useRef(false);
+  const lastSyncedSettingsJson = useRef<string>("");
 
-  const orchestratorRetryCount = useRef(0);
+  const orchestratorWriteVersion = useRef(0);
   const orchestratorRetryTimer = useRef<number | null>(null);
+  const orchBaselineInitialized = useRef(false);
+  const lastSyncedOrchJson = useRef<string>("");
 
   const stateRef = useRef(state);
   useEffect(() => {
@@ -864,32 +976,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state]);
 
   const performSettingsSync = useCallback(function sync(retryAttempt = 0) {
-    if (!stateRef.current.prefs.autoSync) return;
-    setSyncState("saving");
+    if (resettingRef.current) return;
+    setSettingsSyncState("saving");
     if (settingsRetryTimer.current) window.clearTimeout(settingsRetryTimer.current);
 
-    const payload = {
-      preferences: toBackendPreferences(stateRef.current),
-    };
+    const preferences = toBackendPreferences(stateRef.current);
+    const serialized = JSON.stringify(preferences);
+    const version = ++settingsWriteVersion.current;
 
-    void apiFetch("/settings", {
+    // An in-flight write invalidates the previous baseline. Reverting a
+    // field while saving must still enqueue a write of the original value.
+    lastSyncedSettingsJson.current = "";
+    void writeSettings("/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ preferences }),
     })
       .then((res) => {
+        if (resettingRef.current || version !== settingsWriteVersion.current) return;
         if (res.ok) {
-          settingsRetryCount.current = 0;
-          setSyncState((curr) => (curr === "error" ? "error" : "synced"));
+          lastSyncedSettingsJson.current = serialized;
+          if (JSON.stringify(toBackendPreferences(stateRef.current)) === serialized) {
+            setSettingsSyncState("synced");
+          }
         } else {
           throw new Error("Settings sync failed");
         }
       })
       .catch(() => {
-        setSyncState("error");
+        if (resettingRef.current || version !== settingsWriteVersion.current) return;
+        setSettingsSyncState("error");
         if (retryAttempt < 5) {
           const delay = Math.pow(2, retryAttempt) * 1000;
-          settingsRetryCount.current = retryAttempt + 1;
           settingsRetryTimer.current = window.setTimeout(() => {
             sync(retryAttempt + 1);
           }, delay);
@@ -900,28 +1018,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const performOrchestratorSync = useCallback(function sync(retryAttempt = 0) {
-    if (!stateRef.current.prefs.autoSync) return;
-    setSyncState("saving");
+    if (resettingRef.current) return;
+    setOrchestratorSyncState("saving");
     if (orchestratorRetryTimer.current) window.clearTimeout(orchestratorRetryTimer.current);
 
-    void apiFetch("/orchestrator/config", {
+    const payload = orchestratorToApiPayload(stateRef.current.orchestrator);
+    const serialized = JSON.stringify(payload);
+    const version = ++orchestratorWriteVersion.current;
+
+    lastSyncedOrchJson.current = "";
+    void writeSettings("/orchestrator/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(orchestratorToApiPayload(stateRef.current.orchestrator)),
+      body: JSON.stringify(payload),
     })
       .then((res) => {
+        if (resettingRef.current || version !== orchestratorWriteVersion.current) return;
         if (res.ok) {
-          orchestratorRetryCount.current = 0;
-          setSyncState((curr) => (curr === "error" ? "error" : "synced"));
+          lastSyncedOrchJson.current = serialized;
+          if (JSON.stringify(orchestratorToApiPayload(stateRef.current.orchestrator)) === serialized) {
+            setOrchestratorSyncState("synced");
+          }
         } else {
           throw new Error("Orchestrator config sync failed");
         }
       })
       .catch(() => {
-        setSyncState("error");
+        if (resettingRef.current || version !== orchestratorWriteVersion.current) return;
+        setOrchestratorSyncState("error");
         if (retryAttempt < 5) {
           const delay = Math.pow(2, retryAttempt) * 1000;
-          orchestratorRetryCount.current = retryAttempt + 1;
           orchestratorRetryTimer.current = window.setTimeout(() => {
             sync(retryAttempt + 1);
           }, delay);
@@ -932,19 +1058,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const retrySync = useCallback(() => {
-    settingsRetryCount.current = 0;
-    orchestratorRetryCount.current = 0;
     performSettingsSync(0);
     performOrchestratorSync(0);
   }, [performSettingsSync, performOrchestratorSync]);
 
   useEffect(() => {
-    if (!backendHydrated || !state.onboarded) return;
-    if (!state.prefs.autoSync) {
-      if (backendSyncTimer.current) window.clearTimeout(backendSyncTimer.current);
-      if (settingsRetryTimer.current) window.clearTimeout(settingsRetryTimer.current);
+    if (!backendHydrated || resettingRef.current) return;
+    const serialized = JSON.stringify(toBackendPreferences(state));
+    if (!settingsBaselineInitialized.current) {
+      settingsBaselineInitialized.current = true;
+      lastSyncedSettingsJson.current = serialized;
       return;
     }
+    if (!state.onboarded) return;
+    if (serialized === lastSyncedSettingsJson.current) return;
+
     if (backendSyncTimer.current) window.clearTimeout(backendSyncTimer.current);
     if (settingsRetryTimer.current) window.clearTimeout(settingsRetryTimer.current);
 
@@ -956,15 +1084,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (backendSyncTimer.current) window.clearTimeout(backendSyncTimer.current);
       if (settingsRetryTimer.current) window.clearTimeout(settingsRetryTimer.current);
     };
-  }, [backendHydrated, state.onboarded, state.workspace, state.providers, state.prefs]);
+  }, [
+    backendHydrated,
+    state.onboarded,
+    state.workspace,
+    state.providers,
+    state.prefs,
+    state.orchestrator,
+    performSettingsSync,
+  ]);
 
   useEffect(() => {
-    if (!backendHydrated || !state.onboarded) return;
-    if (!state.prefs.autoSync) {
-      if (orchestratorSyncTimer.current) window.clearTimeout(orchestratorSyncTimer.current);
-      if (orchestratorRetryTimer.current) window.clearTimeout(orchestratorRetryTimer.current);
+    if (!backendHydrated || resettingRef.current) return;
+    const serialized = JSON.stringify(orchestratorToApiPayload(state.orchestrator));
+    if (!orchBaselineInitialized.current) {
+      orchBaselineInitialized.current = true;
+      lastSyncedOrchJson.current = serialized;
       return;
     }
+    if (!state.onboarded) return;
+    if (serialized === lastSyncedOrchJson.current) return;
+
     if (orchestratorSyncTimer.current) window.clearTimeout(orchestratorSyncTimer.current);
     if (orchestratorRetryTimer.current) window.clearTimeout(orchestratorRetryTimer.current);
 
@@ -976,7 +1116,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (orchestratorSyncTimer.current) window.clearTimeout(orchestratorSyncTimer.current);
       if (orchestratorRetryTimer.current) window.clearTimeout(orchestratorRetryTimer.current);
     };
-  }, [backendHydrated, state.onboarded, state.orchestrator, state.prefs.autoSync]);
+  }, [backendHydrated, state.onboarded, state.orchestrator, performOrchestratorSync]);
 
   // Stable action identities + memoized context value: without this every
   // StoreProvider render re-renders all useStore consumers.
@@ -1028,8 +1168,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         try {
           const res = await apiFetch("/sessions?confirm=true", { method: "DELETE" });
           if (!res.ok) {
-            const detail = await res.text().catch(() => "");
-            toast.error(detail ? detail.slice(0, 160) : "Failed to clear sessions.");
+            toast.error(await parseApiError(res));
             return false;
           }
           return true;
@@ -1039,24 +1178,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       },
       reset: async () => {
-        // Wipe every persisted slice plus the legacy monolithic key
-        // (in case the user reset mid-migration before reload).
+        if (resettingRef.current) return;
+        // Stop any debounced localStorage/backend sync timers before wiping keys.
+        resettingRef.current = true;
+        for (const timerRef of [
+          saveTimer,
+          backendSyncTimer,
+          settingsRetryTimer,
+          orchestratorSyncTimer,
+          orchestratorRetryTimer,
+        ]) {
+          if (timerRef.current) {
+            window.clearTimeout(timerRef.current);
+            timerRef.current = null;
+          }
+        }
+        // Only clear the browser after the backend acknowledges the reset.
+        // A failed request used to restore the old settings silently on reload.
         try {
+          const result = await writeSettings("/settings/reset", { method: "POST" });
+          if (!result.ok) throw new Error();
+        } catch {
+          resettingRef.current = false;
+          toast.error("Could not reset preferences. Reconnect to the engine and try again.");
+          setState((current) => ({ ...current, prefs: { ...current.prefs }, orchestrator: { ...current.orchestrator } }));
+          return;
+        }
+        // Wipe every orch.* and layout.* key (slices, lastSessionId, recent_workspaces, layout.*).
+        try {
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && (k.startsWith("orch.") || k.startsWith("layout."))) {
+              keysToRemove.push(k);
+            }
+          }
+          for (const k of keysToRemove) {
+            localStorage.removeItem(k);
+          }
           for (const k of Object.values(SLICE_KEYS)) {
             localStorage.removeItem(k);
           }
           localStorage.removeItem(KEY);
         } catch {}
-        setState({
-          ...DEFAULT_STATE,
-          onboarded: false,
-          workspace: null,
-        });
-        try {
-          await apiFetch("/settings/reset", { method: "POST" });
-        } catch {
-          // Local reset still works; backend will be overwritten on the next successful sync.
-        }
         window.location.reload();
       },
     }),

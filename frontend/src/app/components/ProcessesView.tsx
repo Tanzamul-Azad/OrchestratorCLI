@@ -24,11 +24,14 @@ export const ProcessesView = forwardRef<
     onResyncShared?: () => void;
     onRuntime?: (providerId: number | undefined, runtimeId: number | undefined) => void;
     activeSessionId?: number | null;
+    workspacePath?: string;
+    onDispatched?: (sessionId: number) => void;
+    dispatchDisabled?: boolean;
     onReviewOutputs?: (agentSlugs?: string[]) => void;
     reviewing?: boolean;
   }
 >(function ProcessesView(
-  { clis, parallelism = 4, highlightAgentId = null, files: filesProp, setFiles: setFilesProp, onResyncShared, onRuntime, activeSessionId = null, onReviewOutputs },
+  { clis, parallelism = 4, highlightAgentId = null, files: filesProp, setFiles: setFilesProp, onResyncShared, onRuntime, activeSessionId = null, onReviewOutputs, onDispatched, dispatchDisabled, workspacePath },
   ref,
 ) {
   const [localFiles, setLocalFiles] = useState<CtxFile[]>([]);
@@ -38,6 +41,7 @@ export const ProcessesView = forwardRef<
   const [tab, setTab] = useState<Tab>("all");
   const [orchOpen, setOrchOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
+  const [accountUsageOpen, setAccountUsageOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
@@ -50,8 +54,9 @@ export const ProcessesView = forwardRef<
   const activeRuntimes = clis.filter((c) => c.runtimeId != null).length;
 
   const handleDeleteShared = async (file: CtxFile) => {
-    if (!file.id) return false;
-    const res = await apiFetch(`/workspace/shared?path=${encodeURIComponent(file.id)}`, {
+    if (!file.id || !workspacePath) return false;
+    const query = new URLSearchParams({ path: file.id, workspace_path: workspacePath });
+    const res = await apiFetch(`/workspace/shared?${query}`, {
       method: "DELETE",
     });
     if (!res.ok) return false;
@@ -73,8 +78,9 @@ export const ProcessesView = forwardRef<
           open={orchOpen}
           onToggle={() => setOrchOpen((o) => !o)}
         >
-          <div className="h-[360px] sm:h-[420px]">
-            <OrchestratorGraph activeSessionId={activeSessionId} />
+          <div className="@container min-h-[360px]">
+            <OrchestratorGraph key={activeSessionId ?? "draft"} activeSessionId={activeSessionId}
+              onDispatched={onDispatched} dispatchDisabled={dispatchDisabled} />
           </div>
         </Section>
 
@@ -100,6 +106,7 @@ export const ProcessesView = forwardRef<
                   onClick={(e) => {
                     e.stopPropagation();
                     setTab(k);
+                    setTermsOpen(true);
                   }}
                   className={`rounded-md px-2 py-0.5 font-mono text-2xs transition ${
                     tab === k
@@ -130,7 +137,7 @@ export const ProcessesView = forwardRef<
                     highlighted={highlightAgentId === c.id.toLowerCase()}
                     onReviewAgent={onReviewOutputs ? (slug) => onReviewOutputs([slug]) : undefined}
                   />
-                  {Object.keys(quota).length > 0 && (
+                  {Boolean(qs) && (
                     <div className="rounded-b-xl border-x border-b border-zinc-200/70 bg-white/60 px-3 py-2 dark:border-white/[0.06] dark:bg-zinc-950/40">
                       <QuotaBar
                         providerId={qId}
@@ -152,9 +159,12 @@ export const ProcessesView = forwardRef<
           </div>
         </Section>
 
-        <details className="rounded-xl border border-zinc-200/70 p-3 dark:border-white/10">
+        <details
+          className="rounded-xl border border-zinc-200/70 p-3 dark:border-white/10"
+          onToggle={(e) => setAccountUsageOpen(e.currentTarget.open)}
+        >
           <summary className="cursor-pointer text-sm font-medium">Account usage</summary>
-          <div className="pt-3"><AccountMonitor /></div>
+          {accountUsageOpen && <div className="pt-3"><AccountMonitor /></div>}
         </details>
         <details className="space-y-3 rounded-xl border border-zinc-200/70 p-3 dark:border-white/10">
           <summary className="cursor-pointer text-sm font-medium">Tools and diagnostics</summary>
@@ -182,7 +192,7 @@ export const ProcessesView = forwardRef<
             open={logsOpen}
             onToggle={() => setLogsOpen((o) => !o)}
           >
-            <RuntimeLogPanel runtimeId={clis.find((c) => c.runtimeId)?.runtimeId} />
+            <RuntimeLogPanel workspacePath={workspacePath} runtimeId={clis.find((c) => c.runtimeId)?.runtimeId} />
           </Section>
 
           <Section
@@ -224,28 +234,22 @@ function Section({
 }) {
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-surface-panel">
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onToggle}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onToggle();
-          }
-        }}
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left sm:px-5"
-      >
-        <div className="min-w-0">
-          <div className="text-ui tracking-tight text-fg">{title}</div>
-          <div className="truncate font-mono text-2xs text-fg-subtle">{sub}</div>
-        </div>
-        <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
-          {right}
+      <div className="flex w-full items-center gap-3 pr-4 sm:pr-5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-4 text-left sm:pl-5"
+        >
+          <span className="min-w-0">
+            <span className="block text-ui tracking-tight text-fg">{title}</span>
+            <span className="block truncate font-mono text-2xs text-fg-subtle">{sub}</span>
+          </span>
           <ChevronDown
             className={`h-3.5 w-3.5 text-fg-subtle transition ${open ? "rotate-180" : ""}`}
           />
-        </div>
+        </button>
+        {right}
       </div>
       <AnimatePresence initial={false}>
         {open && (

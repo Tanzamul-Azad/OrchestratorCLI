@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   FileCode2,
@@ -11,10 +11,13 @@ import {
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { parseDiffLines } from "../lib/studioText";
 import { apiFetch } from "../lib/api";
 import { buttonClass } from "./ui/button";
 import { fieldClass } from "./ui/field";
 import { gitStatusPoller } from "../lib/appPollers";
+import { useSharedPoller } from "../lib/sharedPoller";
+import { formatShortcut } from "../lib/shortcuts";
 
 type ChangedFile = {
   path: string;
@@ -36,6 +39,85 @@ type DiffResponse = {
   truncated: boolean;
   diff: string;
 };
+
+const DiffView = memo(function DiffView({
+  diffData,
+  diffLoading,
+  diffError,
+  scrollKey,
+}: {
+  diffData: DiffResponse | null;
+  diffLoading: boolean;
+  diffError: boolean;
+  scrollKey: string;
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+      scrollRef.current.scrollLeft = 0;
+    }
+  }, [scrollKey]);
+
+  const parsedLines = useMemo(
+    () => (diffData && !diffData.binary && diffData.diff.trim() ? parseDiffLines(diffData.diff) : []),
+    [diffData],
+  );
+
+  return (
+    <div ref={scrollRef} className="flex-1 overflow-auto font-mono text-xs leading-5">
+      {diffLoading ? (
+        <div className="p-4 text-xs text-fg-subtle">Loading diff…</div>
+      ) : diffError ? (
+        <p role="alert" className="p-4 text-xs text-rose-700 dark:text-rose-300">Could not load this diff. Refresh Git status to try again.</p>
+      ) : !diffData ? (
+        <div className="p-4 text-xs text-fg-subtle">Select a file to inspect its changes.</div>
+      ) : diffData.binary ? (
+        <div className="p-4 text-xs text-fg-subtle">Binary file changed — preview unavailable.</div>
+      ) : parsedLines.length === 0 ? (
+        <div className="p-4 text-xs text-fg-subtle">No textual diff in this view.</div>
+      ) : (
+        <pre className="min-w-max py-2">
+          {parsedLines.map((line, i) => {
+            const cls =
+              line.kind === "add"
+                ? "bg-emerald-500/12 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200"
+                : line.kind === "del"
+                ? "bg-rose-500/12 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200"
+                : line.kind === "hunk"
+                ? "bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                : line.kind === "meta"
+                ? "text-fg-subtle"
+                : "text-fg-muted";
+            return (
+              <div key={i} className={`flex px-2 ${cls}`}>
+                <span
+                  aria-hidden
+                  className="w-10 shrink-0 select-none pr-2 text-right text-2xs tabular-nums text-fg-subtle/70"
+                >
+                  {line.oldNum ?? ""}
+                </span>
+                <span
+                  aria-hidden
+                  className="w-10 shrink-0 select-none border-r border-line/60 pr-2 text-right text-2xs tabular-nums text-fg-subtle/70"
+                >
+                  {line.newNum ?? ""}
+                </span>
+                <span className="pl-2.5">{line.text || " "}</span>
+              </div>
+            );
+          })}
+        </pre>
+      )}
+      {diffData?.truncated && (
+        <div className="border-t border-zinc-200 px-3 py-2 text-xs text-amber-600 dark:border-zinc-800 dark:text-amber-400">
+          Only part of this diff is shown. Open the file to review the rest.
+        </div>
+      )}
+    </div>
+  );
+});
 
 function statusBadge(f: ChangedFile) {
   if (f.untracked) return { label: "U", cls: "text-emerald-600 dark:text-emerald-400" };
@@ -60,6 +142,8 @@ export function GitChangesPanel({
   onOpenFile?: (relPath: string) => void;
 }) {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [diffError, setDiffError] = useState(false);
   const [isRepo, setIsRepo] = useState(true);
   const [branch, setBranch] = useState("");
   const [files, setFiles] = useState<ChangedFile[]>([]);
@@ -70,12 +154,25 @@ export function GitChangesPanel({
   const [commitMsg, setCommitMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
 
-  const loadChanges = useCallback(async () => {
-    setLoading(true);
+  const { snap: gitSnap } = useSharedPoller(gitStatusPoller);
+  const prevGitSnapRef = useRef(gitSnap);
+  const changesAbortRef = useRef<AbortController | null>(null);
+
+  const loadChanges = useCallback(async (opts?: { silent?: boolean }) => {
+    changesAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    changesAbortRef.current = ctrl;
+    if (!opts?.silent) setLoading(true);
     try {
-      const res = await apiFetch("/workspace/git/changes", { cache: "no-store", timeoutMs: 10_000 });
+      const res = await apiFetch("/workspace/git/changes", {
+        cache: "no-store",
+        timeoutMs: 10_000,
+        signal: ctrl.signal,
+      });
       if (!res.ok) throw new Error("Could not read git changes");
       const data = await res.json();
+      if (ctrl.signal.aborted) return;
+      setLoadError(false);
       setIsRepo(Boolean(data.is_repo));
       setBranch(data.branch || "");
       const nextFiles: ChangedFile[] = Array.isArray(data.files) ? data.files : [];
@@ -84,54 +181,90 @@ export function GitChangesPanel({
         if (prev && nextFiles.some((f) => f.path === prev)) return prev;
         return nextFiles[0]?.path ?? null;
       });
-    } catch {
-      toast.error("Failed to load git changes.");
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
+      setLoadError(true);
     } finally {
-      setLoading(false);
+      if (!ctrl.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    setFiles([]);
+    setSelected(null);
+    setDiffData(null);
+    setViewStaged(false);
+    setCommitMsg("");
+    setBranch("");
+    setIsRepo(true);
     void loadChanges();
+    return () => {
+      changesAbortRef.current?.abort();
+    };
   }, [loadChanges, workspacePath]);
 
+  useEffect(() => {
+    if (prevGitSnapRef.current === gitSnap) return;
+    prevGitSnapRef.current = gitSnap;
+    if (gitSnap) {
+      void loadChanges({ silent: true });
+    }
+  }, [gitSnap, loadChanges]);
+
   const selectedFile = files.find((f) => f.path === selected) ?? null;
+  const showStagedDiff = Boolean(
+    selectedFile &&
+      (viewStaged || !selectedFile.unstaged) &&
+      selectedFile.staged &&
+      !selectedFile.untracked,
+  );
 
   useEffect(() => {
     if (!selectedFile) {
       setDiffData(null);
+      setDiffLoading(false);
       return;
     }
-    const showStaged = (viewStaged || !selectedFile.unstaged) && selectedFile.staged && !selectedFile.untracked;
-    let cancelled = false;
+    const ctrl = new AbortController();
     setDiffLoading(true);
+    setDiffError(false);
     void apiFetch(
-      `/workspace/git/diff?path=${encodeURIComponent(selectedFile.path)}&staged=${showStaged}`,
-      { cache: "no-store", timeoutMs: 10_000 },
+      `/workspace/git/diff?path=${encodeURIComponent(selectedFile.path)}&staged=${showStagedDiff}`,
+      { cache: "no-store", timeoutMs: 10_000, signal: ctrl.signal },
     )
       .then(async (res) => {
         if (!res.ok) throw new Error();
         const data = (await res.json()) as DiffResponse;
-        if (!cancelled) setDiffData(data);
+        if (!ctrl.signal.aborted) {
+          setDiffData((prev) => prev?.path === data.path && prev.staged === data.staged &&
+            prev.diff === data.diff && prev.binary === data.binary && prev.truncated === data.truncated ? prev : data);
+        }
       })
       .catch(() => {
-        if (!cancelled) setDiffData(null);
+        if (!ctrl.signal.aborted) {
+          setDiffData(null);
+          setDiffError(true);
+        }
       })
       .finally(() => {
-        if (!cancelled) setDiffLoading(false);
+        if (!ctrl.signal.aborted) setDiffLoading(false);
       });
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
-  }, [selectedFile, viewStaged]);
+  }, [selectedFile, showStagedDiff]);
+
+  const displayedDiff = diffData?.path === selectedFile?.path && diffData?.staged === showStagedDiff ? diffData : null;
+  const actionsDisabled = busy !== null || loadError || loading;
 
   const stageFiles = async (paths: string[], unstage: boolean, all = false) => {
+    if (actionsDisabled) return;
     setBusy(all ? (unstage ? "unstage-all" : "stage-all") : paths[0] || "stage");
     try {
       const res = await apiFetch("/workspace/git/stage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paths, unstage, all }),
+        body: JSON.stringify({ workspace_path: workspacePath, paths, unstage, all }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -147,6 +280,7 @@ export function GitChangesPanel({
   };
 
   const revertFile = async (file: ChangedFile) => {
+    if (actionsDisabled) return;
     const prompt = file.untracked
       ? `Delete untracked file "${file.path}"? This cannot be undone.`
       : `Revert all changes in "${file.path}" back to HEAD?`;
@@ -156,7 +290,7 @@ export function GitChangesPanel({
       const res = await apiFetch("/workspace/git/revert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: file.path, confirm: true }),
+        body: JSON.stringify({ workspace_path: workspacePath, path: file.path, confirm: true }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -176,13 +310,14 @@ export function GitChangesPanel({
 
   const handleCommit = async () => {
     const msg = commitMsg.trim();
-    if (!msg) return;
+    if (!msg || actionsDisabled) return;
     setBusy("commit");
     try {
       const res = await apiFetch("/workspace/git/commit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: msg, stage_all: stagedCount === 0 }),
+        body: JSON.stringify({ workspace_path: workspacePath, message: msg, stage_all: stagedCount === 0 }),
+        timeoutMs: 35_000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Commit failed");
@@ -197,6 +332,17 @@ export function GitChangesPanel({
     }
   };
 
+  if (loadError) {
+    return (
+      <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-xs text-fg-muted">
+        Could not read Git changes.
+        <button type="button" disabled={loading} className={buttonClass("secondary", "sm")} onClick={() => void loadChanges()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   if (!isRepo) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
@@ -206,6 +352,8 @@ export function GitChangesPanel({
       </div>
     );
   }
+
+  const commitShortcut = formatShortcut("⌘ ↵");
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0E1014]">
@@ -223,7 +371,7 @@ export function GitChangesPanel({
             <>
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={actionsDisabled}
                 onClick={() => void stageFiles([], false, true)}
                 className={buttonClass("secondary", "sm")}
               >
@@ -232,7 +380,7 @@ export function GitChangesPanel({
               {stagedCount > 0 && (
                 <button
                   type="button"
-                  disabled={busy !== null}
+                  disabled={actionsDisabled}
                   onClick={() => void stageFiles([], true, true)}
                   className={buttonClass("secondary", "sm")}
                 >
@@ -258,28 +406,33 @@ export function GitChangesPanel({
         <div className="flex items-center gap-2 border-b border-zinc-200 bg-zinc-50/60 px-3 py-2 dark:border-zinc-800 dark:bg-[#111318]">
           <input
             value={commitMsg}
+            disabled={busy === "commit"}
+            maxLength={2000}
+            aria-label="Commit message"
             onChange={(e) => setCommitMsg(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && commitMsg.trim()) {
+              if (!e.repeat && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === "Enter" && commitMsg.trim()) {
                 e.preventDefault();
                 void handleCommit();
               }
             }}
             placeholder={
               stagedCount > 0
-                ? `Commit message (${stagedCount} staged)…`
-                : "Commit message (will stage all changes)…"
+                ? `Commit message (${stagedCount} staged) · ${commitShortcut}`
+                : `Commit message (will stage all) · ${commitShortcut}`
             }
             className={fieldClass + " h-8 min-w-0 flex-1 text-xs"}
           />
           <button
             type="button"
-            disabled={!commitMsg.trim() || busy !== null}
+            disabled={!commitMsg.trim() || actionsDisabled}
             onClick={() => void handleCommit()}
+            title={`Commit (${commitShortcut})`}
             className={buttonClass("inverse", "md", "shrink-0 text-xs")}
           >
             <GitCommitHorizontal className="h-3.5 w-3.5" />
             {busy === "commit" ? "Committing…" : stagedCount > 0 ? "Commit" : "Stage & commit"}
+            <span className="hidden font-mono text-2xs opacity-70 sm:inline">{commitShortcut}</span>
           </button>
         </div>
       )}
@@ -314,13 +467,13 @@ export function GitChangesPanel({
                   <span className={`w-3 shrink-0 font-mono text-2xs font-bold ${badge.cls}`}>
                     {badge.label}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{name}</div>
-                    {dir && <div className="truncate font-mono text-2xs text-fg-subtle">{dir}</div>}
-                  </div>
+                  <button type="button" className="min-w-0 flex-1 text-left" aria-label={"View diff for " + f.path} aria-pressed={active}>
+                    <span className="block truncate font-medium">{name}</span>
+                    {dir && <span className="block truncate font-mono text-2xs text-fg-subtle">{dir}</span>}
+                  </button>
                   {f.staged && (
                     <span className="rounded bg-emerald-500/15 px-1 font-mono text-2xs text-emerald-700 dark:text-emerald-300">
-                      staged
+                      {f.unstaged ? "partial" : "staged"}
                     </span>
                   )}
                   {(f.additions > 0 || f.deletions > 0) && (
@@ -330,20 +483,41 @@ export function GitChangesPanel({
                     </span>
                   )}
                   <div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+                    {(f.unstaged || f.untracked || !f.staged) && (
+                      <button
+                        type="button"
+                        disabled={actionsDisabled}
+                        title="Stage file"
+                        aria-label={`Stage ${f.path}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void stageFiles([f.path], false);
+                        }}
+                        className="rounded-sm p-1 text-fg-subtle hover:bg-surface-hover hover:text-fg"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    )}
+                    {f.staged && (
+                      <button
+                        type="button"
+                        disabled={actionsDisabled}
+                        title="Unstage file"
+                        aria-label={`Unstage ${f.path}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void stageFiles([f.path], true);
+                        }}
+                        className="rounded-sm p-1 text-fg-subtle hover:bg-surface-hover hover:text-fg"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      title={f.staged && !f.unstaged ? "Unstage file" : "Stage file"}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void stageFiles([f.path], f.staged && !f.unstaged);
-                      }}
-                      className="rounded-sm p-1 text-fg-subtle hover:bg-surface-hover hover:text-fg"
-                    >
-                      {f.staged && !f.unstaged ? <Minus className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                    </button>
-                    <button
-                      type="button"
+                      disabled={actionsDisabled}
                       title={f.untracked ? "Delete untracked file" : "Revert changes"}
+                      aria-label={f.untracked ? `Delete ${f.path}` : `Revert ${f.path}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         void revertFile(f);
@@ -382,7 +556,7 @@ export function GitChangesPanel({
                       </button>
                     </div>
                   )}
-                  {onOpenFile && !selectedFile.worktree_status.includes("D") && (
+                  {onOpenFile && !selectedFile.worktree_status.includes("D") && !selectedFile.index_status.includes("D") && (
                     <button
                       type="button"
                       onClick={() => onOpenFile(selectedFile.path)}
@@ -391,17 +565,29 @@ export function GitChangesPanel({
                       <FileCode2 className="h-3 w-3" /> Edit
                     </button>
                   )}
+                  {(selectedFile.unstaged || selectedFile.untracked || !selectedFile.staged) && (
+                    <button
+                      type="button"
+                      disabled={actionsDisabled}
+                      onClick={() => void stageFiles([selectedFile.path], false)}
+                      className={buttonClass("secondary", "xs")}
+                    >
+                      Stage
+                    </button>
+                  )}
+                  {selectedFile.staged && (
+                    <button
+                      type="button"
+                      disabled={actionsDisabled}
+                      onClick={() => void stageFiles([selectedFile.path], true)}
+                      className={buttonClass("secondary", "xs")}
+                    >
+                      Unstage
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={busy !== null}
-                    onClick={() => void stageFiles([selectedFile.path], selectedFile.staged && !selectedFile.unstaged)}
-                    className={buttonClass("secondary", "xs")}
-                  >
-                    {selectedFile.staged && !selectedFile.unstaged ? "Unstage" : "Stage"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
+                    disabled={actionsDisabled}
                     onClick={() => void revertFile(selectedFile)}
                     className={buttonClass("danger", "xs")}
                   >
@@ -411,45 +597,12 @@ export function GitChangesPanel({
                 </div>
               </div>
             )}
-            <div className="flex-1 overflow-auto font-mono text-xs leading-5">
-              {diffLoading ? (
-                <div className="p-4 text-xs text-fg-subtle">Loading diff…</div>
-              ) : !diffData ? (
-                <div className="p-4 text-xs text-fg-subtle">Select a file to inspect its changes.</div>
-              ) : diffData.binary ? (
-                <div className="p-4 text-xs text-fg-subtle">Binary file changed — preview unavailable.</div>
-              ) : !diffData.diff.trim() ? (
-                <div className="p-4 text-xs text-fg-subtle">No textual diff in this view.</div>
-              ) : (
-                <pre className="min-w-max py-2">
-                  {diffData.diff.split("\n").map((line, i) => {
-                    const isAdd = line.startsWith("+") && !line.startsWith("+++");
-                    const isDel = line.startsWith("-") && !line.startsWith("---");
-                    const isHunk = line.startsWith("@@");
-                    const isMeta = line.startsWith("diff --git") || line.startsWith("index ") || line.startsWith("---") || line.startsWith("+++");
-                    const cls = isAdd
-                      ? "bg-emerald-500/12 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200"
-                      : isDel
-                      ? "bg-rose-500/12 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200"
-                      : isHunk
-                      ? "bg-violet-500/10 text-violet-700 dark:text-violet-300"
-                      : isMeta
-                      ? "text-fg-subtle"
-                      : "text-fg-muted";
-                    return (
-                      <div key={i} className={`px-3 ${cls}`}>
-                        {line || " "}
-                      </div>
-                    );
-                  })}
-                </pre>
-              )}
-              {diffData?.truncated && (
-                <div className="border-t border-zinc-200 px-3 py-2 text-xs text-amber-600 dark:border-zinc-800 dark:text-amber-400">
-                  Diff truncated at 250 KB for responsiveness.
-                </div>
-              )}
-            </div>
+            <DiffView
+              diffData={displayedDiff}
+              diffLoading={diffLoading && !displayedDiff}
+              diffError={Boolean(selectedFile) && diffError}
+              scrollKey={`${selectedFile?.path ?? ""}:${showStagedDiff}`}
+            />
           </div>
         </div>
       )}

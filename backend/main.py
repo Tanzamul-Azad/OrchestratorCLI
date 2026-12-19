@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from datetime import datetime, timezone
 
 from backend.config import settings
+from backend.api.origins import DEV_ORIGIN, allows_browser_origin
 from backend.database.models import HealthCheckResponse, ErrorResponse
 from backend.api.dependencies import get_db_connection, close_db_connection
 from backend.database.init_db import init_database
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         logger.info("Database initialized and connection established")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
+        await close_db_connection()
         raise
 
     # Create necessary directories
@@ -110,11 +112,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
         warmup.cancel()
         await _asyncio.gather(worker, warmup, return_exceptions=True)
 
-    # Shutdown
+        await _shutdown_backend()
+
+
+async def _shutdown_backend() -> None:
+    """Release runtime resources even if lifespan exits through an exception."""
     logger.info("Shutting down AI Orchestrator Backend...")
 
     # Stop any live PTY sessions cleanly.
     pty_manager.shutdown()
+
+    # Release CLI background exit monitors and active git worktree sessions.
+    try:
+        from backend.services.providers import cli_llm
+        getattr(cli_llm, "shutdown_background_exits", lambda: None)()
+    except Exception as e:
+        logger.debug("cli_llm shutdown hook skipped: %s", e)
+
+    try:
+        from backend.services.orchestrator import worktrees
+        getattr(worktrees, "_release_sessions", lambda: None)()
+    except Exception as e:
+        logger.debug("worktrees shutdown hook skipped: %s", e)
 
     # Stop connection manager heartbeat task (CONC-07)
     from backend.api.websockets import connection_manager
@@ -149,10 +168,12 @@ if _desktop_key:
 
 
 # Configure CORS middleware
+# Allow explicitly configured origins (including desktop static server ports)
+# plus standard local frontend/backend dev ports only (no arbitrary localhost ports).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=r"https?://(127\.0\.0\.1|localhost):\d+",
+    allow_origin_regex=DEV_ORIGIN,
     allow_credentials=settings.cors_allow_credentials,
     allow_methods=settings.cors_allow_methods,
     allow_headers=settings.cors_allow_headers,
@@ -174,12 +195,17 @@ def _error_json(
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Handle request validation errors."""
-    logger.warning(f"Validation error: {exc.errors()}")
+    # Validation inputs can include entire prompts, credentials or uploaded data.
+    problems = [
+        f"{'.'.join(map(str, err['loc']))}: {err['msg']}"
+        for err in exc.errors()[:10]
+    ]
+    logger.warning("Invalid request to %s (%d validation errors)", request.url.path, len(problems))
     return _error_json(
         "Validation Error",
-        str(exc.errors()),
+        " | ".join(problems),
         "VALIDATION_ERROR",
-        status.HTTP_422_UNPROCESSABLE_ENTITY,
+        422,
     )
 
 
@@ -219,6 +245,8 @@ async def health_check(response: Response) -> HealthCheckResponse:
     if instance and app_status == "healthy":
         response.headers["X-Orchestrator-Desktop-Instance"] = instance
 
+    if app_status != "healthy":
+        response.status_code = 503
     return HealthCheckResponse(
         status=app_status,
         database=db_status,
@@ -233,17 +261,22 @@ async def health_check_api(response: Response) -> HealthCheckResponse:
     return await health_check(response)
 
 
-# Root endpoint
-@app.get("/", tags=["root"])
-async def root():
-    """Root endpoint with API information."""
-    return {
-        "name": settings.app_name,
-        "version": settings.app_version,
-        "status": "running",
-        "docs": "/docs",
-        "health": "/health"
-    }
+_bundled = os.getenv("ORCHESTRATOR_BUNDLED", "").strip().lower() in ("1", "true", "yes")
+_dist_dir = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+_serve_bundled_frontend = _bundled and _dist_dir.is_dir()
+
+# Root endpoint (only when not serving bundled StaticFiles at "/")
+if not _serve_bundled_frontend:
+    @app.get("/", tags=["root"])
+    async def root():
+        """Root endpoint with API information."""
+        return {
+            "name": settings.app_name,
+            "version": settings.app_version,
+            "status": "running",
+            "docs": "/docs",
+            "health": "/health"
+        }
 
 
 # Register API routes
@@ -267,6 +300,10 @@ app.include_router(ws_terminals.router)
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     """Log all incoming requests."""
+    # CORS controls response visibility. Check browser writes before routing,
+    # including form uploads that a browser can send without preflight.
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and not allows_browser_origin(request.headers):
+        return _error_json("Forbidden", "Open the app to make this change.", "INVALID_ORIGIN", 403)
     start_time = datetime.now(timezone.utc)
     logger.info(f"Request: {request.method} {request.url.path}")
     response = await call_next(request)
@@ -278,9 +315,7 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-_bundled = os.getenv("ORCHESTRATOR_BUNDLED", "").strip().lower() in ("1", "true", "yes")
-_dist_dir = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-if _bundled and _dist_dir.is_dir():
+if _serve_bundled_frontend:
     app.mount("/", StaticFiles(directory=str(_dist_dir), html=True), name="frontend")
 
 

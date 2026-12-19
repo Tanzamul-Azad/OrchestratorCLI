@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
+import { lineRange } from "../lib/studioText";
 import { gitStatusPoller } from "../lib/appPollers";
 
 type TreeEntry = {
@@ -38,11 +39,14 @@ const lastOpen = new Map<string, string>();
 function warnBeforeExit(e: BeforeUnloadEvent) {
   if (drafts.size) { e.preventDefault(); e.returnValue = true; }
 }
+function syncBeforeUnload() {
+  if (drafts.size) window.addEventListener("beforeunload", warnBeforeExit);
+  else window.removeEventListener("beforeunload", warnBeforeExit);
+}
 function updateDraft(key: string, file: FileContentResp, draft: string) {
   if (file.content === draft) drafts.delete(key);
   else drafts.set(key, { file, draft });
-  if (drafts.size) window.addEventListener("beforeunload", warnBeforeExit);
-  else window.removeEventListener("beforeunload", warnBeforeExit);
+  syncBeforeUnload();
 }
 
 export function FileBrowserPanel({
@@ -52,7 +56,7 @@ export function FileBrowserPanel({
   onAskAboutFile,
 }: {
   workspacePath?: string;
-  request: { path: string } | null;
+  request: { path: string; line?: number } | null;
   onRequestHandled: (request: null) => void;
   onAskAboutFile?: (relPath: string) => void;
 }) {
@@ -64,12 +68,14 @@ export function FileBrowserPanel({
   const [fileMeta, setFileMeta] = useState<FileContentResp | null>(null);
   const [conflict, setConflict] = useState(false);
   const operation = useRef(0);
+  const [location, setLocation] = useState<{ line?: number } | null>(null);
   const restoring = useRef(true);
   const workspace = workspacePath ?? "";
   const fileKey = useCallback((path: string) => workspace + "\0" + path, [workspace]);
   const [loadingFile, setLoadingFile] = useState(false);
   const [saving, setSaving] = useState(false);
   const [treeLoading, setTreeLoading] = useState(false);
+  const [treeError, setTreeError] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
 
@@ -80,11 +86,13 @@ export function FileBrowserPanel({
         cache: "no-store",
         timeoutMs: 8000,
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error();
       const data = await res.json();
+      if (!relPath) setTreeError(false);
       setTreeMap((prev) => ({ ...prev, [relPath]: data.entries ?? [] }));
     } catch {
-      // ignore transient errors
+      if (!relPath) setTreeError(true);
+      else toast.error("Could not load folder: " + relPath);
     } finally {
       if (!relPath) setTreeLoading(false);
     }
@@ -94,9 +102,34 @@ export function FileBrowserPanel({
     setTreeMap({});
     setExpanded({});
     void loadFolder("");
-  }, [workspacePath, loadFolder]);
+    return () => {
+      operation.current++;
+      restoring.current = true;
+    };
+  }, [workspace, loadFolder]);
 
-  const openFile = useCallback(async (relPath: string, reload = false) => {
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !location) return;
+    if (location.line) {
+      const { start, end, row } = lineRange(editor.value, location.line);
+      editor.focus({ preventScroll: true });
+      editor.setSelectionRange(start, end);
+      const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+      editor.scrollTop = Math.max(0, (row - 1) * lineHeight - editor.clientHeight / 3);
+    } else {
+      editor.scrollTop = 0;
+    }
+    editor.scrollLeft = 0;
+    if (gutterRef.current) gutterRef.current.scrollTop = editor.scrollTop;
+  }, [location]);
+
+  const refreshTree = useCallback(async () => {
+    const dirs = ["", ...Object.keys(expanded).filter((dir) => expanded[dir])];
+    await Promise.all(dirs.map((dir) => loadFolder(dir)));
+  }, [expanded, loadFolder]);
+
+  const openFile = useCallback(async (relPath: string, reload = false, line?: number) => {
     const id = ++operation.current;
     const key = fileKey(relPath);
     const pending = drafts.get(key);
@@ -115,7 +148,11 @@ export function FileBrowserPanel({
           const err = await res.json().catch(() => ({}));
           throw new Error(err.detail || "Could not open file");
         }
-        data = await res.json();
+        const raw = (await res.json()) as FileContentResp;
+        data = {
+          ...raw,
+          content: typeof raw.content === "string" ? raw.content.replace(/\r\n/g, "\n") : "",
+        };
       }
       if (id !== operation.current) return;
       if (reload) updateDraft(key, data, data.content);
@@ -123,6 +160,7 @@ export function FileBrowserPanel({
       setActivePath(relPath);
       setDraft(pending && !reload ? pending.draft : data.content);
       setFileMeta(data);
+      setLocation({ line });
       setConflict(false);
       // Auto-expand ancestor folders for visibility.
       const parts = relPath.split("/");
@@ -147,7 +185,7 @@ export function FileBrowserPanel({
     const path = request?.path ?? (restoring.current && lastOpen.get(workspace));
     restoring.current = false;
     if (request) onRequestHandled(null);
-    if (path) void openFile(path);
+    if (path) void openFile(path, false, request?.line);
   }, [request, openFile, workspace, onRequestHandled, saving]);
 
   const dirty = !!fileMeta?.revision && draft !== fileMeta.content;
@@ -185,22 +223,24 @@ export function FileBrowserPanel({
   }, [activePath, dirty, draft, saving, loadingFile, fileMeta, fileKey, conflict]);
 
   const toggleDir = (dirPath: string) => {
-    setExpanded((prev) => {
-      const next = !prev[dirPath];
-      if (next && !treeMap[dirPath]) void loadFolder(dirPath);
-      return { ...prev, [dirPath]: next };
-    });
+    const next = expanded[dirPath] !== true;
+    if (next && !Array.isArray(treeMap[dirPath])) void loadFolder(dirPath);
+    setExpanded((prev) => ({ ...prev, [dirPath]: next }));
   };
 
-  const lineCount = useMemo(() => Math.max(1, draft.split("\n").length), [draft]);
+  const lineCount = useMemo(() => draft.split("\n").length, [draft]);
+  // Keep a single text node even for files with hundreds of thousands of lines.
+  const gutterText = useMemo(
+    () => Array.from({ length: lineCount }, (_, idx) => idx + 1).join("\n"), [lineCount],
+  );
   const q = filter.trim().toLowerCase();
 
   const renderEntries = (dirPath: string, depth: number): React.ReactNode => {
-    const entries = treeMap[dirPath] ?? [];
+    const entries = Array.isArray(treeMap[dirPath]) ? treeMap[dirPath] : [];
     return entries
       .filter((entry) => !q || entry.is_dir || entry.name.toLowerCase().includes(q) || entry.path.toLowerCase().includes(q))
       .map((entry) => {
-        const isOpen = Boolean(expanded[entry.path]);
+        const isOpen = expanded[entry.path] === true;
         const isSelected = activePath === entry.path;
         return (
           <div key={entry.path}>
@@ -235,8 +275,18 @@ export function FileBrowserPanel({
       });
   };
 
+  const isReadOnly = saving || !fileMeta?.revision;
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0E1014] lg:flex-row">
+    <div
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          void saveFile();
+        }
+      }}
+      className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0E1014] lg:flex-row"
+    >
       {/* File explorer sidebar */}
       <div className="flex max-h-48 shrink-0 flex-col border-b border-line lg:max-h-none lg:w-56 lg:border-b-0 lg:border-r">
         <div className="flex items-center gap-1.5 border-b border-zinc-200 px-2 py-1.5 dark:border-zinc-800">
@@ -249,15 +299,20 @@ export function FileBrowserPanel({
           />
           <button
             type="button"
-            onClick={() => void loadFolder("")}
+            onClick={() => void refreshTree()}
             title="Refresh explorer"
+            aria-label="Refresh explorer"
             className="rounded p-1 text-fg-subtle hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
           >
             <RefreshCw className={`h-3 w-3 ${treeLoading ? "animate-spin" : ""}`} />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto py-1">
-          {(treeMap[""] ?? []).length === 0 && !treeLoading ? (
+          {treeError && !treeLoading ? (
+            <p role="alert" className="px-3 py-4 text-xs text-fg-muted">
+              Could not load the file tree. <button className="underline" onClick={() => void refreshTree()}>Retry</button>
+            </p>
+          ) : (treeMap[""] ?? []).length === 0 && !treeLoading ? (
             <p className="px-3 py-4 text-xs text-fg-subtle">No files found.</p>
           ) : (
             renderEntries("", 0)
@@ -284,16 +339,16 @@ export function FileBrowserPanel({
                     <MessageSquarePlus className="h-3 w-3" /> Ask AI
                   </button>
                 )}
-                {(dirty || conflict) && (
-                  <button
-                    type="button"
-                    disabled={loadingFile || saving}
-                    onClick={() => void openFile(activePath, true)}
-                    className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-2xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
-                  >
-                    <RotateCcw className="h-3 w-3" /> Reload
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={loadingFile || saving}
+                  onClick={() => void openFile(activePath, true)}
+                  title="Reload file from disk"
+                  aria-label="Reload file from disk"
+                  className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2 py-0.5 text-2xs text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+                >
+                  <RotateCcw className="h-3 w-3" /> Reload
+                </button>
                 <button
                   type="button"
                   disabled={!dirty || saving || loadingFile || conflict}
@@ -321,38 +376,78 @@ export function FileBrowserPanel({
                 <div
                   ref={gutterRef}
                   aria-hidden
-                  className="select-none overflow-hidden border-r border-zinc-200 bg-zinc-50 px-2.5 py-3 text-right text-xs tabular-nums text-fg-subtle dark:border-zinc-800 dark:bg-[#0B0D11] dark:text-zinc-600"
+                  className="shrink-0 select-none whitespace-pre overflow-hidden border-r border-zinc-200 bg-zinc-50 px-2.5 pt-3 pb-5 text-right text-xs leading-5 tabular-nums text-fg-subtle dark:border-zinc-800 dark:bg-[#0B0D11] dark:text-zinc-600"
                 >
-                  {Array.from({ length: lineCount }, (_, idx) => (
-                    <div key={idx}>{idx + 1}</div>
-                  ))}
+                  {gutterText}
                 </div>
                 <textarea
                   ref={editorRef}
                   value={draft}
+                  aria-label={"Edit " + activePath}
+                  wrap="off"
                   spellCheck={false}
-                  readOnly={saving || !fileMeta?.revision}
+                  readOnly={isReadOnly}
                   onChange={(e) => edit(e.target.value)}
                   onScroll={(e) => {
                     if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop;
                   }}
                   onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-                      e.preventDefault();
-                      void saveFile();
-                    } else if (e.key === "Tab") {
+                    if (e.key === "Tab") {
+                      if (isReadOnly) return;
                       e.preventDefault();
                       const el = e.currentTarget;
                       const start = el.selectionStart;
                       const end = el.selectionEnd;
-                      const next = draft.slice(0, start) + "  " + draft.slice(end);
-                      edit(next);
-                      requestAnimationFrame(() => {
-                        el.selectionStart = el.selectionEnd = start + 2;
-                      });
+                      if (!e.shiftKey && start === end) {
+                        const next = draft.slice(0, start) + "  " + draft.slice(end);
+                        edit(next);
+                        requestAnimationFrame(() => {
+                          el.selectionStart = el.selectionEnd = start + 2;
+                        });
+                        return;
+                      }
+                      const lineStart = start === 0 ? 0 : draft.lastIndexOf("\n", start - 1) + 1;
+                      const effectiveEnd = end > start && draft[end - 1] === "\n" ? end - 1 : end;
+                      const nextNewline = draft.indexOf("\n", effectiveEnd);
+                      const lineEnd = nextNewline === -1 ? draft.length : nextNewline;
+                      const block = draft.slice(lineStart, lineEnd);
+                      const lines = block.split("\n");
+                      if (!e.shiftKey) {
+                        const updated = lines.map((line) => "  " + line).join("\n");
+                        const next = draft.slice(0, lineStart) + updated + draft.slice(lineEnd);
+                        const nextStart = start === lineStart ? lineStart : start + 2;
+                        const nextEnd = end + lines.length * 2;
+                        edit(next);
+                        requestAnimationFrame(() => {
+                          el.selectionStart = nextStart;
+                          el.selectionEnd = nextEnd;
+                        });
+                      } else {
+                        let removedFirst = 0;
+                        let removedTotal = 0;
+                        const updated = lines
+                          .map((line, idx) => {
+                            let rm = 0;
+                            if (line.startsWith("  ")) rm = 2;
+                            else if (line.startsWith(" ") || line.startsWith("\t")) rm = 1;
+                            if (idx === 0) removedFirst = rm;
+                            removedTotal += rm;
+                            return line.slice(rm);
+                          })
+                          .join("\n");
+                        if (removedTotal === 0) return;
+                        const next = draft.slice(0, lineStart) + updated + draft.slice(lineEnd);
+                        const nextStart = Math.max(lineStart, start - removedFirst);
+                        const nextEnd = Math.max(nextStart, end - removedTotal);
+                        edit(next);
+                        requestAnimationFrame(() => {
+                          el.selectionStart = nextStart;
+                          el.selectionEnd = nextEnd;
+                        });
+                      }
                     }
                   }}
-                  className="min-w-0 flex-1 resize-none overflow-auto whitespace-pre bg-transparent p-3 text-zinc-900 outline-none dark:text-zinc-100"
+                  className="min-w-0 flex-1 resize-none overflow-auto whitespace-pre bg-transparent px-3 pt-3 pb-5 font-mono text-xs leading-5 text-zinc-900 outline-none dark:text-zinc-100"
                 />
               </div>
             )}
@@ -360,7 +455,7 @@ export function FileBrowserPanel({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">
             <FileCode2 className="mb-2 h-5 w-5 text-fg-subtle" />
-            <p className="font-medium text-fg">Select a file to view or edit</p>
+            <p className="font-medium text-fg">{loadingFile ? "Opening file..." : "Select a file to view or edit"}</p>
             <p className="mt-1 max-w-xs">Click any file in the explorer, in Git Changes, or in an agent answer to open it inline (`Ctrl+S` to save).</p>
           </div>
         )}

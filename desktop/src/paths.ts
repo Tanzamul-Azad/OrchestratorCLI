@@ -70,15 +70,10 @@ export function resolvePythonExecutable(): string | null {
       ? path.join(backendDir, "venv", "Scripts", "python.exe")
       : path.join(backendDir, "venv", "bin", "python");
 
-  // A venv (with deps installed) wins when present.
+  const bundled = getBundledPython();
+  if (bundled) return bundled;
   if (fs.existsSync(venvPython)) {
     return venvPython;
-  }
-
-  // Otherwise prefer a bundled interpreter so the app is self-contained.
-  const bundled = getBundledPython();
-  if (bundled) {
-    return bundled;
   }
 
   if (process.platform === "win32") {

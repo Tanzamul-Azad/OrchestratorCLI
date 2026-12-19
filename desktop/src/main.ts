@@ -122,9 +122,10 @@ async function createWindow(loadUrl: string): Promise<void> {
   });
 
   const allowedOrigin = new URL(loadUrl).origin;
+  const sharedSession = mainWindow.webContents.session;
   if (!isDev && backend) {
     const key = backend.sessionKey;
-    const network = mainWindow.webContents.session.webRequest;
+    const network = sharedSession.webRequest;
     const socketOrigin = allowedOrigin.replace(/^http:/, "ws:");
     network.onBeforeSendHeaders((details, callback) => {
       const url = new URL(details.url);
@@ -146,9 +147,59 @@ async function createWindow(loadUrl: string): Promise<void> {
     }
   };
 
+  const isAllowedChildWindowUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      return (
+        parsed.origin === allowedOrigin &&
+        (/^\/terminal\//.test(parsed.pathname) ||
+          /^\/api\/workspace\/context\//.test(parsed.pathname))
+      );
+    } catch {
+      return false;
+    }
+  };
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedChildWindowUrl(url)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          icon,
+          frame: true,
+          backgroundColor: "#101119",
+          autoHideMenuBar: true,
+          webPreferences: {
+            session: sharedSession,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true,
+          },
+        },
+      };
+    }
     openExternally(url);
     return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("did-create-window", (childWindow) => {
+    childWindow.webContents.setWindowOpenHandler(({ url }) => {
+      openExternally(url);
+      return { action: "deny" };
+    });
+    childWindow.webContents.on("will-navigate", (event, url) => {
+      let origin: string | null = null;
+      try {
+        origin = new URL(url).origin;
+      } catch {
+        /* fallthrough to block */
+      }
+      if (origin !== allowedOrigin) {
+        event.preventDefault();
+        openExternally(url);
+      }
+    });
   });
 
   // Keep the window pinned to the app's own origin; anything else goes to the
@@ -185,7 +236,7 @@ async function bootstrap(): Promise<void> {
     console.error(`[app] backend failed to start: ${message}`);
     dialog.showErrorBox(
       "AI Orchestrator — Backend",
-      `${message}\n\nEnsure Python 3.8+ is installed and restart the app.\nLog: ${logFile}`,
+      `${message}\n\nRestart the app. If this continues, check the startup log.\nLog: ${logFile}`,
     );
     app.quit();
     return;
@@ -208,7 +259,13 @@ async function bootstrap(): Promise<void> {
   }
 
   lastLoadUrl = loadUrl;
-  await createWindow(loadUrl);
+  try {
+    await createWindow(loadUrl);
+  } catch (error) {
+    console.error("[ui] Window startup failed", error);
+    dialog.showErrorBox("AI Orchestrator", `Could not load the interface. Restart the app.\nLog: ${logFile}`);
+    app.quit();
+  }
 }
 
 async function shutdown(): Promise<void> {

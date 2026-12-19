@@ -1,10 +1,13 @@
+import { toast } from "sonner";
+import { parseFileCitation } from "../lib/studioText";
 import { RunLedger } from "./RunLedger";
+import { DocumentReadStatus, type DocumentRead } from "./DocumentReadStatus";
 import { OrchestratorLogo } from "./OrchestratorLogo";
 import { apiPath } from "../lib/api";
 import { isolationLabel } from "../lib/isolation";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { memo, useEffect, useRef, useState } from "react";
+import { isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Badge, type BadgeTone } from "./ui/badge";
 import { Button, buttonClass } from "./ui/button";
 import { fieldClass } from "./ui/field";
@@ -13,11 +16,15 @@ import { Truncate } from "./ui/tooltip";
 import { cn } from "./ui/utils";
 import {
   AlertTriangle,
+  ArrowDown,
+  Check,
   CheckCircle2,
   ChevronDown,
   Circle,
+  Copy,
   LoaderCircle,
   PauseCircle,
+  RotateCw,
   SquareCheck,
   XCircle,
   ChevronRight,
@@ -129,8 +136,10 @@ export type Msg = {
   plan_quality_reason?: string;
   repo_url?: string;
   pending?: boolean;
+  error?: boolean;
+  retryPrompt?: string;
   resumed?: boolean;
-  attachments?: { filename: string; is_image?: boolean; context_file_id?: number | null }[];
+  attachments?: { filename: string; is_image?: boolean; context_file_id?: number | null; document_read?: DocumentRead }[];
   account?: string | null;
   auth_source?: string | null;
   cli_usage?: CliUsage | null;
@@ -182,51 +191,130 @@ function StatusPill({ s }: { s: Division["status"] }) {
   );
 }
 
-const FILE_CODE_RE = /^(?:(?!\.{1,2}\/|\.git\/)[\w.-]+\/)+(?:[\w.-]+\.[a-zA-Z0-9]{1,8})$|^(?:Dockerfile|[\w.-]+\.(?:py|[cm]?[jt]sx?|html|css|md|json|toml|ya?ml|txt|rs|go|mod|java|vue|svelte|cpp|c))$/i;
+function extractTextContent(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractTextContent).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractTextContent(node.props.children);
+  }
+  return "";
+}
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  let lang = "";
+  if (isValidElement<{ className?: string }>(children)) {
+    const match = children.props.className?.match(/language-([\w#+.-]+)/i);
+    if (match) lang = match[1];
+  }
+  const rawCode = extractTextContent(children).replace(/\n$/, "");
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(rawCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Could not copy the code. Check clipboard access.");
+    }
+  };
+
+  return (
+    <div className="my-2 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+      <div className="flex items-center justify-between border-b border-zinc-800/90 bg-zinc-900/90 px-3 py-1.5 text-2xs text-zinc-400">
+        <span className="font-mono uppercase tracking-wider text-zinc-400">
+          {lang || "code"}
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          aria-label="Copy code block"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+        >
+          {copied ? (
+            <>
+              <Check className="size-3 text-emerald-400" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy className="size-3" />
+              Copy
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-auto p-3 text-xs leading-relaxed text-zinc-100">
+        {children}
+      </pre>
+    </div>
+  );
+}
 
 function MarkdownBody({
   text,
   onOpenFile,
 }: {
   text: string;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: (relPath: string, line?: number) => void;
 }) {
   return (
-    <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h3]:text-sm [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_li]:my-1 [&_li]:marker:text-fg-subtle [&_code]:rounded-xs [&_code]:bg-surface-sunken [&_code]:px-1 [&_code]:py-px [&_code]:text-[0.9em] [&_code]:ring-1 [&_code]:ring-line [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-zinc-800 [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre]:leading-relaxed [&_pre]:text-zinc-100 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:ring-0 [&_blockquote]:border-l-2 [&_blockquote]:border-accent-line [&_blockquote]:pl-3 [&_blockquote]:text-fg-muted [&_table]:text-ui [&_td]:border [&_td]:border-line [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-line [&_th]:bg-surface-sunken [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_hr]:border-line">
+    <div className="space-y-3 [&_h1]:text-lg [&_h2]:text-base [&_h3]:text-sm [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_li]:my-1 [&_li]:marker:text-fg-subtle [&_code]:rounded-xs [&_code]:bg-surface-sunken [&_code]:px-1 [&_code]:py-px [&_code]:text-[0.9em] [&_code]:ring-1 [&_code]:ring-line [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:ring-0 [&_blockquote]:border-l-2 [&_blockquote]:border-accent-line [&_blockquote]:pl-3 [&_blockquote]:text-fg-muted [&_table]:text-ui [&_td]:border [&_td]:border-line [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-line [&_th]:bg-surface-sunken [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_hr]:border-line">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children }) =>
-            href && /^https?:\/\//i.test(href) ? (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent-fg underline underline-offset-2 hover:decoration-2"
-              >
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
+          pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+          a: ({ href, children }) => {
+            if (href && /^https?:\/\//i.test(href)) {
+              return (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent-fg underline underline-offset-2 hover:decoration-2"
+                >
+                  {children}
+                </a>
+              );
+            }
+            if (href && onOpenFile) {
+              const cleaned = href.replace(/^\.\//, "");
+              const safePath = parseFileCitation(cleaned);
+              if (safePath) {
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(safePath.path, safePath.line)}
+                    title={`Open ${safePath.path} in inline editor`}
+                    className="inline text-accent-fg underline underline-offset-2 hover:decoration-2"
+                  >
+                    {children}
+                  </button>
+                );
+              }
+            }
+            return <span>{children}</span>;
+          },
           img: ({ alt }) => <span>{alt}</span>,
           table: ({ children }) => (
             <div className="overflow-auto">
               <table>{children}</table>
             </div>
           ),
-          code: ({ className, children, ...rest }) => {
-            const raw = String(children ?? "").trim();
-            const isInline = !className && !raw.includes("\n");
-            if (isInline && onOpenFile && FILE_CODE_RE.test(raw)) {
+          code: ({ node: _node, className, children, ...rest }) => {
+            const rawStr = String(children ?? "");
+            const trimmed = rawStr.trim();
+            const isInline = !className && !rawStr.includes("\n");
+            const filePath = isInline && onOpenFile ? parseFileCitation(trimmed) : null;
+            if (filePath && onOpenFile) {
               return (
                 <button
                   type="button"
-                  onClick={() => onOpenFile(raw)}
-                  title={`Open ${raw} in inline editor`}
+                  onClick={() => onOpenFile(filePath.path, filePath.line)}
+                  title={`Open ${filePath.path} in inline editor`}
                   className="inline rounded-xs bg-accent-soft px-1 py-px font-mono text-[0.9em] text-accent-fg underline decoration-accent-line underline-offset-2 hover:decoration-current"
                 >
-                  {raw}
+                  {trimmed}
                 </button>
               );
             }
@@ -271,16 +359,16 @@ function QuestionPromptCard({
   };
 
   return (
-    <div className="mt-3 rounded-lg border border-accent-line bg-accent-soft p-3.5 text-ui">
+    <div className="ml-8 mt-3 rounded-lg border border-accent-line bg-accent-soft p-3.5 text-ui">
       <div className="font-semibold text-fg">{question}</div>
       {summary && summary !== question && (
         <p className="mt-1 leading-relaxed text-fg-muted">{summary}</p>
       )}
       {options.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {options.map((opt) => (
+          {options.map((opt, idx) => (
             <button
-              key={opt}
+              key={`${idx}-${opt}`}
               type="button"
               disabled={sending}
               onClick={() => void sendAnswer(opt)}
@@ -326,14 +414,16 @@ function DivisionsPanel({
   onOpenFile,
   defaultOpen = true,
   hidePrimaryOutput = false,
+  promotedDivisionId = null,
 }: {
   divs: Division[];
   enabledAgentIds?: Set<string>;
   onFocusAgent?: (slug: string) => void;
   onCancelRun?: (executionId: string) => void;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: (relPath: string, line?: number) => void;
   defaultOpen?: boolean;
   hidePrimaryOutput?: boolean;
+  promotedDivisionId?: string | null;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -443,7 +533,7 @@ function DivisionsPanel({
                     <div role="log" aria-label="Live agent activity" className="mt-2 space-y-1 text-xs text-fg-muted">
                       {activity.length ? activity.map((event, index) => {
                         const current = index === activity.length - 1;
-                        return <div key={event.timestamp} className={"flex items-center gap-1.5 " + (current ? "text-fg" : "text-fg-subtle")}>
+                        return <div key={`${event.timestamp}-${index}`} className={"flex items-center gap-1.5 " + (current ? "text-fg" : "text-fg-subtle")}>
                           {current ? <LoaderCircle aria-hidden className="h-3 w-3 shrink-0 text-accent-fg motion-safe:animate-spin"/> : <span aria-hidden className="w-3 shrink-0 text-center">⎿</span>}
                           <span className="min-w-0 truncate">{event.label}</span>
                           <time dateTime={event.timestamp} className="ml-auto shrink-0 tabular-nums text-[11px] text-fg-subtle">
@@ -456,7 +546,7 @@ function DivisionsPanel({
                   {(Boolean(d.acceptance?.length) || Boolean(d.attempts?.length)) && (
                     <details className="mt-2 text-xs text-fg-muted">
                       <summary className="w-fit rounded-xs font-medium text-fg-subtle hover:text-fg">Checks and attempts</summary>
-                      {d.acceptance?.map((check) => <p key={check} className="mt-1">Check · {check}</p>)}
+                      {d.acceptance?.map((check, checkIdx) => <p key={`${checkIdx}-${check}`} className="mt-1">Check · {check}</p>)}
                       {d.attempts?.map((attempt, index) => (
                         <div key={index} className="mt-1">
                           <p>
@@ -488,22 +578,34 @@ function DivisionsPanel({
                       {d.error}
                     </p>
                   )}
-                  {d.status === "running" && d.live_output && !hidePrimaryOutput && (
-                    <div className="mt-2 rounded-md border border-line bg-surface-sunken p-2.5 text-ui leading-relaxed text-fg">
-                      <MarkdownBody text={d.live_output} onOpenFile={onOpenFile} />
-                    </div>
-                  )}
-                  {d.output && !hidePrimaryOutput && (
-                    <details className="mt-2 text-xs" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
-                      <summary className="w-fit rounded-xs font-medium text-fg-muted hover:text-fg">
-                        {d.task_id === "leader-review" ? (d.status === "done" ? "Final answer" : "Review blocked") : "Output"}{d.model ? " · " + d.model : ""}
-                        {d.reported_tokens ? " · " + d.reported_tokens.toLocaleString() + " CLI tokens" : ""}
-                      </summary>
-                      <div className="mt-2 max-h-[28rem] overflow-y-auto break-words text-ui leading-6 text-fg">
-                        <MarkdownBody text={d.output} onOpenFile={onOpenFile} />
-                      </div>
-                    </details>
-                  )}
+                  {(() => {
+                    const isPromoted = Boolean(
+                      hidePrimaryOutput ||
+                        (promotedDivisionId &&
+                          (d.execution_id === promotedDivisionId || d.task_id === promotedDivisionId)),
+                    );
+                    if (isPromoted) return null;
+                    return (
+                      <>
+                        {d.status === "running" && d.live_output && (
+                          <div className="mt-2 rounded-md border border-line bg-surface-sunken p-2.5 text-ui leading-relaxed text-fg">
+                            <MarkdownBody text={d.live_output} onOpenFile={onOpenFile} />
+                          </div>
+                        )}
+                        {d.output && (
+                          <details className="mt-2 text-xs" open={d.task_id === "leader-review" || d.status === "failed" || divs.length === 1}>
+                            <summary className="w-fit rounded-xs font-medium text-fg-muted hover:text-fg">
+                              {d.task_id === "leader-review" ? (d.status === "done" ? "Final answer" : "Review blocked") : "Output"}{d.model ? " · " + d.model : ""}
+                              {d.reported_tokens ? " · " + d.reported_tokens.toLocaleString() + " CLI tokens" : ""}
+                            </summary>
+                            <div className="mt-2 max-h-[28rem] overflow-y-auto break-words text-ui leading-6 text-fg">
+                              <MarkdownBody text={d.output} onOpenFile={onOpenFile} />
+                            </div>
+                          </details>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {d.execution_id && onCancelRun && (d.status === "running" || d.status === "queued" || d.status === "waiting") && (
@@ -601,9 +703,30 @@ function ThinkingPanel({ items }: { items: string[] }) {
   );
 }
 
-function ArtifactChip({ name }: { name: string }) {
+function ArtifactChip({
+  name,
+  onOpenFile,
+}: {
+  name: string;
+  onOpenFile?: (relPath: string, line?: number) => void;
+}) {
+  const cls =
+    "inline-flex h-6 max-w-[16rem] items-center gap-1 rounded-sm border border-line bg-surface-sunken px-1.5 font-mono text-2xs text-fg-muted";
+  if (onOpenFile) {
+    return (
+      <button
+        type="button"
+        onClick={() => onOpenFile(name)}
+        title={`Open ${name} in inline editor`}
+        className={cn(cls, "transition hover:border-accent-line hover:bg-accent-soft hover:text-accent-fg")}
+      >
+        <FileText className="size-3 shrink-0 text-fg-subtle" />
+        <span className="truncate">{name}</span>
+      </button>
+    );
+  }
   return (
-    <span className="inline-flex h-6 max-w-[16rem] items-center gap-1 rounded-sm border border-line bg-surface-sunken px-1.5 font-mono text-2xs text-fg-muted" title={name}>
+    <span className={cls} title={name}>
       <FileText className="size-3 shrink-0 text-fg-subtle" />
       <span className="truncate">{name}</span>
     </span>
@@ -613,6 +736,9 @@ function ArtifactChip({ name }: { name: string }) {
 export function ChatView({
   msgs,
   loading = false,
+  loadError = null,
+  onRetryLoad,
+  onRetryMessage,
   onSuggest,
   onOpenProcesses,
   onReviewOutputs,
@@ -627,6 +753,9 @@ export function ChatView({
 }: {
   msgs: Msg[];
   loading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
+  onRetryMessage?: (prompt: string) => void;
   onSuggest: (text: string) => void;
   onOpenProcesses: (divisions?: Division[]) => void;
   onReviewOutputs?: () => void;
@@ -637,23 +766,56 @@ export function ChatView({
   onFocusAgent?: (slug: string) => void;
   onCancelRun?: (executionId: string) => void;
   onAnswerRun?: (executionId: string, answer: string) => Promise<void>;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: (relPath: string, line?: number) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
+  const lastUserMsgIdRef = useRef<string | null>(null);
+  const [showJumpLatest, setShowJumpLatest] = useState(false);
+
+  const lastUserMsgId = useMemo(() => {
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") return msgs[i].id;
+    }
+    return null;
+  }, [msgs]);
+
+  useEffect(() => {
+    if (lastUserMsgId && lastUserMsgId !== lastUserMsgIdRef.current) {
+      lastUserMsgIdRef.current = lastUserMsgId;
+      followLatestRef.current = true;
+      setShowJumpLatest(false);
+    }
+  }, [lastUserMsgId]);
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && followLatestRef.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (msgs.length === 0) {
+      setShowJumpLatest(false);
+      return;
+    }
+    if (followLatestRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [msgs]);
 
+  const handleMediaLoad = useCallback(() => {
+    const el = scrollRef.current;
+    if (el && followLatestRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
         ref={scrollRef}
         onScroll={(event) => {
           const el = event.currentTarget;
-          followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
+          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
+          followLatestRef.current = atBottom;
+          setShowJumpLatest(!atBottom && msgs.length > 0);
         }}
         className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-6 [scrollbar-gutter:stable] sm:px-6"
       >
@@ -667,6 +829,29 @@ export function ChatView({
               </div>
             ))}
             <span className="sr-only">Loading conversation…</span>
+          </div>
+        ) : loadError && msgs.length === 0 ? (
+          <div role="alert" className="flex min-h-full flex-col items-center justify-center py-10 text-center">
+            <div className="flex max-w-md flex-col items-center rounded-xl border border-amber-500/30 bg-amber-500/10 p-6">
+              <AlertTriangle className="size-6 text-amber-600 dark:text-amber-400" />
+              <h2 className="mt-2.5 text-sm font-semibold text-fg">
+                Could not load conversation
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                {loadError}
+              </p>
+              {onRetryLoad && (
+                <Button
+                  size="md"
+                  variant="primary"
+                  onClick={onRetryLoad}
+                  className="mt-4"
+                >
+                  <RotateCw className="size-3.5" />
+                  Retry
+                </Button>
+              )}
+            </div>
           </div>
         ) : msgs.length === 0 ? (
           <div className="flex min-h-full flex-col justify-center py-6">
@@ -711,29 +896,77 @@ export function ChatView({
           </div>
         ) : (
           <div className="space-y-6">
-            {msgs.map((m) => (
-              <MessageBubble
-                key={m.id}
-                m={m}
-                onOpenProcesses={onOpenProcesses}
-                onReviewOutputs={onReviewOutputs}
-                reviewing={reviewing}
-                enabledAgentIds={enabledAgentIds}
-                onFocusAgent={onFocusAgent}
-                onCancelRun={onCancelRun}
-                onAnswerRun={onAnswerRun}
-                onOpenFile={onOpenFile}
-              />
-            ))}
+            {loadError && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                <span className="flex items-center gap-2">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  {loadError}
+                </span>
+                {onRetryLoad && (
+                  <Button size="xs" variant="secondary" onClick={onRetryLoad}>
+                    <RotateCw className="size-3" /> Retry
+                  </Button>
+                )}
+              </div>
+            )}
+            {msgs.map((m, idx) => {
+              let prevUserPrompt: string | undefined;
+              if (m.role === "orchestrator") {
+                for (let j = idx - 1; j >= 0; j--) {
+                  if (msgs[j].role === "user") {
+                    prevUserPrompt = msgs[j].content;
+                    break;
+                  }
+                }
+              }
+              return (
+                <MessageBubble
+                  key={m.id}
+                  m={m}
+                  prevUserPrompt={prevUserPrompt}
+                  onOpenProcesses={onOpenProcesses}
+                  onReviewOutputs={onReviewOutputs}
+                  reviewing={reviewing}
+                  enabledAgentIds={enabledAgentIds}
+                  onFocusAgent={onFocusAgent}
+                  onCancelRun={onCancelRun}
+                  onAnswerRun={onAnswerRun}
+                  onOpenFile={onOpenFile}
+                  onRetryMessage={onRetryMessage}
+                  onMediaLoad={handleMediaLoad}
+                />
+              );
+            })}
           </div>
         )}
       </div>
+
+      {showJumpLatest && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              const el = scrollRef.current;
+              if (el) {
+                followLatestRef.current = true;
+                setShowJumpLatest(false);
+                el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+              }
+            }}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface-raised/95 px-3 py-1.5 text-xs font-medium text-fg shadow-md backdrop-blur-xs transition hover:bg-surface-hover"
+          >
+            <ArrowDown className="size-3.5" />
+            Jump to latest
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 const MessageBubble = memo(function MessageBubble({
   m,
+  prevUserPrompt,
   onOpenProcesses,
   onReviewOutputs,
   reviewing,
@@ -742,8 +975,11 @@ const MessageBubble = memo(function MessageBubble({
   onCancelRun,
   onAnswerRun,
   onOpenFile,
+  onRetryMessage,
+  onMediaLoad,
 }: {
   m: Msg;
+  prevUserPrompt?: string;
   onOpenProcesses: (divisions?: Division[]) => void;
   onReviewOutputs?: () => void;
   reviewing?: boolean;
@@ -751,9 +987,13 @@ const MessageBubble = memo(function MessageBubble({
   onFocusAgent?: (slug: string) => void;
   onCancelRun?: (executionId: string) => void;
   onAnswerRun?: (executionId: string, answer: string) => Promise<void>;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: (relPath: string, line?: number) => void;
+  onRetryMessage?: (prompt: string) => void;
+  onMediaLoad?: () => void;
 }) {
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [copiedMsg, setCopiedMsg] = useState(false);
+
   useEffect(() => {
     if (!m.pending) {
       setElapsedSec(0);
@@ -768,6 +1008,7 @@ const MessageBubble = memo(function MessageBubble({
 
   if (m.role === "user") {
     const imgAttachments = (m.attachments ?? []).filter((a) => a.is_image && a.context_file_id);
+    const fileAttachments = (m.attachments ?? []).filter((a) => !(a.is_image && a.context_file_id));
     return (
       <div className="flex justify-end">
         <div className="max-w-[85%] rounded-xl rounded-br-sm border border-line bg-surface-sunken px-3.5 py-2.5 text-sm leading-relaxed text-fg dark:bg-surface-raised">
@@ -784,9 +1025,25 @@ const MessageBubble = memo(function MessageBubble({
                   <img
                     src={apiPath(`/workspace/context/${att.context_file_id}/content`)}
                     alt={att.filename}
+                    onLoad={onMediaLoad}
                     className="max-h-36 max-w-[220px] object-cover"
                   />
                 </a>
+              ))}
+            </div>
+          )}
+          {fileAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {fileAttachments.map((att, idx) => (
+                <span
+                  key={`${att.context_file_id ?? idx}-${att.filename}`}
+                  title={att.filename}
+                  className="inline-flex h-6 max-w-full items-center gap-1 rounded-sm border border-line bg-surface-panel px-1.5 font-mono text-2xs text-fg-muted"
+                >
+                  <FileText className="size-3 shrink-0 text-fg-subtle" />
+                  <span className="max-w-[14rem] truncate">{att.filename}</span>
+                  <DocumentReadStatus status={att.document_read} />
+                </span>
               ))}
             </div>
           )}
@@ -806,12 +1063,30 @@ const MessageBubble = memo(function MessageBubble({
   const promotedText = primaryDivision
     ? primaryDivision.output || (primaryDivision.status === "running" ? primaryDivision.live_output : null)
     : null;
+  const promotedDivisionId =
+    promotedText && primaryDivision
+      ? (primaryDivision.execution_id ?? primaryDivision.task_id ?? null)
+      : null;
   const hidePrimaryInPanel = Boolean(
     primaryDivision && m.divisions?.length === 1 && promotedText,
   );
+  const isErrored = Boolean(m.error || m.id.startsWith("err-"));
+  const retryText = m.retryPrompt ?? prevUserPrompt;
+  const copyPayload = (promotedText || m.content || "").trim();
+
+  const handleCopyMessage = async () => {
+    if (!copyPayload) return;
+    try {
+      await navigator.clipboard.writeText(copyPayload);
+      setCopiedMsg(true);
+      window.setTimeout(() => setCopiedMsg(false), 1800);
+    } catch {
+      toast.error("Could not copy the message. Check clipboard access.");
+    }
+  };
 
   return (
-    <div className="min-w-0 [overflow-wrap:anywhere]">
+    <div className="group/msg min-w-0 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-2">
         <span aria-hidden className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-surface-raised">
           <OrchestratorLogo size={15} />
@@ -843,6 +1118,27 @@ const MessageBubble = memo(function MessageBubble({
             </Badge>
           )}
         </div>
+        {!m.pending && copyPayload && (
+          <button
+            type="button"
+            onClick={() => void handleCopyMessage()}
+            title="Copy response"
+            aria-label="Copy response"
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle opacity-0 transition hover:bg-surface-hover hover:text-fg focus-visible:opacity-100 group-hover/msg:opacity-100"
+          >
+            {copiedMsg ? (
+              <>
+                <Check className="size-3 text-emerald-500" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="size-3" />
+                Copy
+              </>
+            )}
+          </button>
+        )}
         {m.ts && <time className="shrink-0 text-2xs tabular-nums text-fg-subtle">{m.ts}</time>}
       </div>
       {m.provider_id && (() => {
@@ -867,7 +1163,19 @@ const MessageBubble = memo(function MessageBubble({
           <MarkdownBody text={m.content} onOpenFile={onOpenFile} />
         )}
       </div>
-      {promotedText && primaryDivision && (
+      {isErrored && !m.pending && onRetryMessage && retryText && (
+        <div className="ml-8 mt-2">
+          <button
+            type="button"
+            onClick={() => onRetryMessage(retryText)}
+            className={buttonClass("secondary", "sm")}
+          >
+            <RotateCw className="size-3" />
+            Edit &amp; retry
+          </button>
+        </div>
+      )}
+      {promotedText && primaryDivision && promotedText.trim() !== m.content.trim() && (
         <div className="ml-8 mt-3 border-l-2 border-accent-line pl-3.5 text-sm leading-6 text-fg">
           <div className="mb-1 flex min-w-0 items-center gap-2 text-xs font-medium text-fg-subtle">
             <span>{WORKER_NAMES[primaryDivision.active_agent ?? primaryDivision.short.toLowerCase()] ?? primaryDivision.agent}</span>
@@ -924,6 +1232,7 @@ const MessageBubble = memo(function MessageBubble({
             onOpenFile={onOpenFile}
             defaultOpen={!hidePrimaryInPanel}
             hidePrimaryOutput={hidePrimaryInPanel}
+            promotedDivisionId={promotedDivisionId}
           />
           </>
         )}
@@ -931,8 +1240,8 @@ const MessageBubble = memo(function MessageBubble({
         {m.artifacts && m.artifacts.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-medium text-fg-subtle">Artifacts</span>
-            {m.artifacts.map((a) => (
-              <ArtifactChip key={a.name} name={a.name} />
+            {m.artifacts.map((a, idx) => (
+              <ArtifactChip key={`${idx}-${a.name}`} name={a.name} onOpenFile={onOpenFile} />
             ))}
           </div>
         )}

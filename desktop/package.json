@@ -1,11 +1,15 @@
 {
   "name": "orchestrator-desktop",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "description": "AI Orchestrator - native desktop shell",
   "private": true,
   "main": "dist/main.js",
   "author": "Tanzamul Azad",
-  "contributors": ["Md Ahbab", "Tanzamul Azad", "BariAkib005"],
+  "contributors": [
+    "Md Ahbab",
+    "Tanzamul Azad",
+    "BariAkib005"
+  ],
   "license": "MIT",
   "scripts": {
     "build:main": "tsc -p tsconfig.json",
@@ -24,16 +28,25 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
-    "http-proxy": "^1.18.1"
+    "http-proxy-3": "2.0.2"
+  },
+  "overrides": {
+    "semver@7": "7.8.6",
+    "minimatch@9": "11.0.19",
+    "minimatch@10": "11.0.19",
+    "tar": "8.1.10",
+    "@electron/asar": "4.3.4",
+    "@electron/universal": "3.0.6"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
-    "@types/http-proxy": "^1.17.16",
     "@types/node": "^22.13.10",
+    "axe-core": "4.14.1",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1",
     "typescript": "^5.8.3",
     "wait-on": "^8.0.2"
   },
@@ -51,8 +64,14 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "../LICENSE", "to": "LICENSE.txt" },
-      { "from": "../central_ai.json", "to": "central_ai.json" },
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "../central_ai.json",
+        "to": "central_ai.json"
+      },
       {
         "from": "../frontend/dist",
         "to": "frontend/dist",

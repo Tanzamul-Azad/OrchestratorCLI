@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import sys
 import subprocess
@@ -317,6 +318,7 @@ async def run_cli(
         stderr=subprocess.PIPE,
         cwd=cwd,
         env=build_subscription_env(binary, profile),
+        start_new_session=sys.platform != "win32",
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
     payload = prompt.encode("utf-8") if prompt is not None else None
@@ -336,8 +338,7 @@ async def run_cli(
     try:
         stdout, stderr = await asyncio.wait_for(asyncio.shield(communication), timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
-        if proc.poll() is None:
-            _kill_tree(proc)
+        await asyncio.to_thread(_kill_tree, proc)
         await asyncio.to_thread(proc.wait)
         if isinstance(exc, TimeoutError):
             raise asyncio.TimeoutError from None
@@ -353,14 +354,47 @@ def _answer_folder() -> Path:
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
-    """Stop a CLI and its children. npm launchers on Windows start the real CLI as a child."""
+    """Stop an owned CLI tree. POSIX launchers use a private process group."""
+    if sys.platform != "win32":
+        # The launcher may already have exited with children holding its pipes.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:
+            pass
     if proc.poll() is not None:
         return
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     if proc.poll() is None:
-        proc.kill()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _parse_json_events(stdout: str) -> List[dict]:
+    """Parse newline-delimited JSON objects from CLI stdout, skipping stray banners/warnings."""
+    events: List[dict] = []
+    for line in (stdout or "").splitlines():
+        stripped = line.strip()
+        if not stripped or not stripped.startswith("{"):
+            continue
+        try:
+            event = json.loads(stripped)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
 
 
 # Each CLI keeps working after its answer is final: Claude Code writes a
@@ -383,9 +417,11 @@ def _claude_turn_finished(line: bytes) -> bool:
         return False
     inner = event.get("event") if isinstance(event, dict) else None
     return bool(
-        event.get("type") == "stream_event" and event.get("parent_tool_use_id") is None
+        isinstance(event, dict) and event.get("type") == "stream_event" and event.get("parent_tool_use_id") is None
         and isinstance(inner, dict) and inner.get("type") == "message_delta"
-        and (inner.get("delta") or {}).get("stop_reason") in _FINISHED_STOP_REASONS
+        and isinstance(inner.get("delta"), dict)
+        and isinstance(inner["delta"].get("stop_reason"), str)
+        and inner["delta"]["stop_reason"] in _FINISHED_STOP_REASONS
     )
 
 
@@ -449,8 +485,12 @@ async def await_previous_turn(native_session_id: Optional[str], timeout: float =
     if task is not None and not task.done():
         try:
             await asyncio.wait_for(asyncio.shield(task), timeout)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
+        except asyncio.TimeoutError:
             pass
+        except asyncio.CancelledError:
+            # Ignore a cancelled background receipt, never the user's Stop.
+            if asyncio.current_task().cancelling():
+                raise
 
 
 def track_pending_exit(native_session_id: Optional[str], task: Optional[asyncio.Task]) -> None:
@@ -459,6 +499,19 @@ def track_pending_exit(native_session_id: Optional[str], task: Optional[asyncio.
     _PENDING_EXITS[native_session_id] = task
     task.add_done_callback(lambda _t, sid=native_session_id: _PENDING_EXITS.pop(sid, None)
                            if _PENDING_EXITS.get(sid) is _t else None)
+
+
+async def shutdown_background_exits(timeout: float = 5.0) -> None:
+    """Cancel and drain background CLI exit/receipt tasks during app shutdown."""
+    tasks = [t for t in list(_BACKGROUND_EXITS) if not t.done()]
+    if not tasks:
+        return
+    for task in tasks:
+        task.cancel()
+    try:
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout)
+    except asyncio.TimeoutError:
+        pass
 
 
 async def _run_cli_until(
@@ -474,6 +527,7 @@ async def _run_cli_until(
         stderr=subprocess.PIPE,
         cwd=cwd,
         env=build_subscription_env(binary, profile),
+        start_new_session=sys.platform != "win32",
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
     )
     loop = asyncio.get_running_loop()
@@ -483,9 +537,11 @@ async def _run_cli_until(
     payload = prompt.encode("utf-8") if prompt is not None else None
 
     def deliver(line: bytes) -> None:
+        if finished.done():
+            return
         if on_stdout is not None:
             on_stdout(line)
-        if not finished.done() and finish_when(line):
+        if finish_when(line):
             finished.set_result(True)
 
     def read_stdout():
@@ -523,7 +579,7 @@ async def _run_cli_until(
     try:
         early = await asyncio.wait_for(asyncio.shield(finished), timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
-        _kill_tree(proc)
+        await asyncio.to_thread(_kill_tree, proc)
         await asyncio.gather(pumping, return_exceptions=True)
         if isinstance(exc, TimeoutError):
             raise asyncio.TimeoutError from None
@@ -538,8 +594,12 @@ async def _run_cli_until(
         try:
             await asyncio.wait_for(asyncio.shield(pumping), background_limit)
         except asyncio.TimeoutError:
-            _kill_tree(proc)
+            await asyncio.to_thread(_kill_tree, proc)
             await asyncio.gather(pumping, return_exceptions=True)
+        except asyncio.CancelledError:
+            await asyncio.to_thread(_kill_tree, proc)
+            await asyncio.gather(pumping, return_exceptions=True)
+            raise
 
     finisher = asyncio.create_task(reap())
     _BACKGROUND_EXITS.add(finisher)
@@ -598,8 +658,7 @@ def _codex_actions(stdout: str, cwd: str, prompt: str) -> dict:
     """Keep only bounded, non-executable receipts. Never persist shell lines or tool output."""
     actions = {"command_count": 0, "read_commands": 0, "failed_commands": 0, "patch_count": 0, "checks": [], "patched": []}
     root = Path(cwd).resolve()
-    for line in stdout.splitlines():
-        event = json.loads(line)
+    for event in _parse_json_events(stdout):
         item = event.get("item") or {}
         if event.get("type") != "item.completed" or not isinstance(item, dict):
             continue
@@ -670,9 +729,29 @@ def _activity_from_cli(binary: str, line: bytes) -> str | None:
                 "web_search": "Searching the web",
             }.get(item_kind) if isinstance(item_kind, str) else None
         if kind == "item.completed":
+            if item_kind == "file_change" and isinstance(item, dict):
+                changes = item.get("changes")
+                if isinstance(changes, list):
+                    leaves: List[str] = []
+                    for ch in changes:
+                        raw_path = ch.get("path") if isinstance(ch, dict) else ""
+                        if isinstance(raw_path, str) and raw_path.strip():
+                            leaf = Path(raw_path.replace("\\", "/")).name
+                            if (
+                                leaf
+                                and "." in leaf
+                                and len(leaf) <= 48
+                                and not re.search(r"(?i)secret|env|key|token|cred|pass|pem", raw_path)
+                                and leaf not in leaves
+                            ):
+                                leaves.append(leaf)
+                    if len(leaves) == 1:
+                        return f"Editing {leaves[0]}"
+                    if len(leaves) > 1:
+                        return f"Editing {leaves[0]} (+{len(leaves) - 1})"
+                return "Workspace files changed"
             return {
                 "command_execution": "Workspace command finished",
-                "file_change": "Workspace files changed",
                 "mcp_tool_call": "Workspace tool returned",
                 "agent_message": "Agent posted an update",
             }.get(item_kind) if isinstance(item_kind, str) else None
@@ -693,6 +772,7 @@ def _activity_from_cli(binary: str, line: bytes) -> str | None:
                 "MultiEdit": "Editing project files",
                 "Write": "Writing a project file",
                 "Bash": "Running a workspace command",
+                "PowerShell": "Running a workspace command",
                 "WebSearch": "Searching the web",
                 "WebFetch": "Fetching a web page",
             }
@@ -1254,7 +1334,9 @@ class CLISubscriptionProvider(LLMProvider):
     async def _probe_account(self, exe: str, force: bool) -> ProviderHealth:
         cached = getattr(self, "_auth_cache", None)
         now = time.monotonic()
-        if not force and cached and cached[0] == (exe, accounts.profile_for(self.binary)) and now - cached[1] < (180 if cached[2].status == ProviderHealthStatus.HEALTHY else 8):
+        # A selection can change while the CLI is reporting the previous login.
+        profile = accounts.profile_for(self.binary)
+        if not force and cached and cached[0] == (exe, profile) and now - cached[1] < (180 if cached[2].status == ProviderHealthStatus.HEALTHY else 8):
             return cached[2]
 
         args = {
@@ -1263,7 +1345,8 @@ class CLISubscriptionProvider(LLMProvider):
             "agy": ["models"],
         }[self.binary]
         try:
-            rc, stdout, stderr = await run_cli([exe, *args], self.binary, timeout=16 if self.binary == "agy" else 8)
+            rc, stdout, stderr = await run_cli([exe, *args], self.binary, profile=profile,
+                                               timeout=16 if self.binary == "agy" else 8)
             combined = (stdout + "\n" + stderr).lower()
             signed_in = False
             if self.binary == "claude":
@@ -1272,14 +1355,10 @@ class CLISubscriptionProvider(LLMProvider):
                 signed_in = rc == 0 and auth.get("loggedIn") is True and method in {
                     "claude.ai", "oauth", "subscription",
                 }
+                accounts.remember_identity("claude", profile, accounts.identity(auth.get("email")) if signed_in else None)
                 if signed_in:
-                    ident = accounts.identity(auth.get("email"))
-                    if ident:
-                        prof_key = ("claude", accounts.profile_for("claude"))
-                        accounts.identities[prof_key] = ident
-                        accounts._verified_at[prof_key] = time.monotonic()
                     try:
-                        version_rc, version, version_err = await run_cli([exe, "--version"], self.binary, timeout=4)
+                        version_rc, version, version_err = await run_cli([exe, "--version"], self.binary, profile=profile, timeout=4)
                         if version_rc == 0:
                             self._static_models = _claude_cli_models(version or version_err)
                     except (OSError, asyncio.TimeoutError):
@@ -1293,24 +1372,27 @@ class CLISubscriptionProvider(LLMProvider):
                     if (match := re.match(r"^\s*((?:gemini|claude)-[a-zA-Z0-9_.-]+)\s+\S", line))
                 ]
                 signed_in = rc == 0 and bool(catalog)
-                self._static_models = list(dict.fromkeys(catalog))
+                if signed_in:
+                    self._static_models = list(dict.fromkeys(catalog))
             health = ProviderHealth(
                 self.provider_id,
                 ProviderHealthStatus.HEALTHY if signed_in else ProviderHealthStatus.DEGRADED,
                 latency_ms=int((time.monotonic() - now) * 1000),
                 message="Account verified by CLI" if signed_in else f"{self.binary} account sign-in could not be verified.",
             )
-        except (OSError, ValueError, asyncio.TimeoutError):
+        except (OSError, ValueError, AttributeError, asyncio.TimeoutError):
             health = ProviderHealth(
                 self.provider_id, ProviderHealthStatus.UNAVAILABLE,
                 message=f"{self.binary} account check did not complete.",
             )
-        self._auth_cache = ((exe, accounts.profile_for(self.binary)), now, health)
+        self._auth_cache = ((exe, profile), now, health)
         return health
 
     def _parse_result(self, stdout: str) -> tuple[str, Optional[str], int, dict]:
+        events = _parse_json_events(stdout)
+        if not events:
+            raise ValueError("No JSON events in CLI output.")
         if self.binary == "codex":
-            events = [json.loads(line) for line in stdout.splitlines()]
             if not any(event.get("type") == "turn.completed" for event in events):
                 raise RuntimeError("Codex did not report a completed turn.")
             messages = [
@@ -1326,7 +1408,6 @@ class CLISubscriptionProvider(LLMProvider):
             return (messages[-1] if messages else ""), None, counts.get("input_tokens", 0) + counts.get("output_tokens", 0), counts
 
         if self.binary == "agy":
-            events = [json.loads(line) for line in stdout.splitlines()]
             result = next((event["result"] for event in reversed(events) if event.get("event") == "result"), {})
             if result.get("status") != "SUCCESS":
                 raise RuntimeError(str(result.get("error") or "Antigravity did not report success.")[:360])
@@ -1340,9 +1421,13 @@ class CLISubscriptionProvider(LLMProvider):
             }
             if type(usage.get("cache_read_tokens")) is int and usage["cache_read_tokens"] >= 0:
                 counts["cached_input_tokens"] = usage["cache_read_tokens"]
-            return content, result.get("model"), usage.get("total_tokens", 0), counts
+            total = usage.get("total_tokens")
+            if type(total) is not int or total < 0:
+                total = counts.get("input_tokens", 0) + counts.get("output_tokens", 0)
+            elif not counts:
+                counts["total_tokens"] = total
+            return content, result.get("model"), total, counts
 
-        events = [json.loads(line) for line in stdout.splitlines()]
         result = next((event for event in reversed(events) if event.get("type") == "result"), None)
         if result is None:
             return _claude_stream_result(events)
@@ -1373,28 +1458,59 @@ class CLISubscriptionProvider(LLMProvider):
         identity_task = asyncio.create_task(
             accounts.verify(slug, profile) if choice else accounts.verify_cached(slug, profile)
         )
+        detached_identity = False
         try:
             if choice and await identity_task != choice["account"]:
                 raise RuntimeError("The approved login changed. Check your account before continuing.")
-            with accounts.for_request(slug, choice or {"profile": profile}):
+            with accounts.for_request(slug, choice, profile=profile):
                 result = await self._run_prompt(*args, **kwargs)
-            account = await identity_task
-            if result.raw is not None:
-                result.raw["account"] = account
-                result.raw["profile"] = profile
+            if identity_task.done() or choice is not None:
                 try:
-                    await accounts.receipt(slug, profile, account, result.model, result.raw.get("reported_tokens"))
-                except (OSError, sqlite3.Error):
-                    logger.warning("Could not store CLI usage receipt for %s", slug)
+                    account = await identity_task
+                except Exception:
+                    account = None
+                if result.raw is not None:
+                    result.raw["account"] = account
+                    result.raw["profile"] = profile
+                    try:
+                        await accounts.receipt(slug, profile, account, result.model, result.raw.get("reported_tokens"))
+                    except (OSError, sqlite3.Error):
+                        logger.warning("Could not store CLI usage receipt for %s", slug)
+            else:
+                detached_identity = True
+                cached_account = accounts.identities.get((slug, profile))
+                if result.raw is not None:
+                    result.raw["account"] = cached_account
+                    result.raw["profile"] = profile
+                raw_ref = result.raw
+                model_name = result.model
+                reported = raw_ref.get("reported_tokens") if raw_ref is not None else None
+
+                async def _finish_receipt() -> None:
+                    try:
+                        account = await identity_task
+                    except Exception:
+                        account = cached_account
+                    if raw_ref is not None:
+                        raw_ref["account"] = account
+                        try:
+                            await accounts.receipt(slug, profile, account, model_name, reported)
+                        except (OSError, sqlite3.Error):
+                            logger.warning("Could not store CLI usage receipt for %s", slug)
+
+                receipt_task = asyncio.create_task(_finish_receipt())
+                _BACKGROUND_EXITS.add(receipt_task)
+                receipt_task.add_done_callback(_BACKGROUND_EXITS.discard)
             return result
         except ProviderLimitError as exc:
             exc.profile = profile
             raise
         finally:
             accounts.busy[slug] -= 1
-            if not identity_task.done():
-                identity_task.cancel()
-            await asyncio.gather(identity_task, return_exceptions=True)
+            if not detached_identity:
+                if not identity_task.done():
+                    identity_task.cancel()
+                await asyncio.gather(identity_task, return_exceptions=True)
 
     async def _run_prompt(
         self, prompt: str, model: Optional[str], cwd: Optional[str], *, worker: bool,
@@ -1542,6 +1658,7 @@ class CLISubscriptionProvider(LLMProvider):
                     codex_seen["bad"].add(configured)
                 if codex_seen["good"] == refused:
                     codex_seen["good"] = None
+                _save_codex_models()
                 candidates = [m for m in self.default_models if m not in codex_seen["bad"]]
                 if candidates:
                     model_tries += 1
@@ -1551,6 +1668,7 @@ class CLISubscriptionProvider(LLMProvider):
                         on_activity(f"{refused} is not available on this plan. Trying {candidates[0]}")
                     model = candidates[0]
                     continue
+                break
             if rc != 0 and active_resume:
                 logger.info("Native session resume failed for %s; falling back to fresh session", self.binary)
                 active_resume = None
@@ -1588,14 +1706,14 @@ class CLISubscriptionProvider(LLMProvider):
             content=content.strip(),
             model=reported_model or model or "CLI default",
             provider_id=self.provider_id,
-            tokens_used=tokens or max(1, (len(used_prompt) + len(content)) // 4),
+            tokens_used=tokens if tokens or usage else max(1, (len(used_prompt) + len(content)) // 4),
             cost_estimate=0.0,
             finish_reason="stop",
             raw={
                 "cli_binary": self.binary,
                 "actions": _codex_actions(stdout, cwd, used_prompt) if worker and cwd and self.binary == "codex" else None,
                 "effort": effort,
-                "reported_tokens": tokens or None,
+                "reported_tokens": tokens if tokens or usage else None,
                 "cli_usage": usage,
                 "auth_source": auth_source,
                 "native_session_id": native_sid,
@@ -1606,7 +1724,7 @@ class CLISubscriptionProvider(LLMProvider):
         )
 
     def _claude_capacity_events(self, stdout: str) -> list[dict]:
-        events = [json.loads(line) for line in stdout.splitlines()]
+        events = _parse_json_events(stdout)
         return [
             event["rate_limit_info"] for event in events
             if event.get("type") == "rate_limit_event" and isinstance(event.get("rate_limit_info"), dict)

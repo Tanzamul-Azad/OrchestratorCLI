@@ -11,17 +11,16 @@ export function mapSessionStatus(raw: string): SessionEntry["status"] {
 export async function fetchSessionEntries(limit = 20): Promise<SessionEntry[]> {
   const [sessionsRes, usageRes] = await Promise.all([
     apiFetch(`/sessions?limit=${limit}`),
-    apiFetch("/analytics/usage?days=30"),
+    apiFetch("/analytics/usage?days=30")
+      .then((res) => res.ok ? res.json() : null)
+      .catch(() => null),
   ]);
-  if (!sessionsRes.ok) return [];
+  if (!sessionsRes.ok) throw new Error("Session history unavailable.");
 
   const j = await sessionsRes.json();
   let usageBySession: Record<string, { cost?: number; tokens?: number }> = {};
-  if (usageRes.ok) {
-    const usage = await usageRes.json();
-    if (usage?.sessions && typeof usage.sessions === "object") {
-      usageBySession = usage.sessions;
-    }
+  if (usageRes?.sessions && typeof usageRes.sessions === "object") {
+    usageBySession = usageRes.sessions;
   }
 
   return (j.sessions ?? []).map((s: any) => {
@@ -33,19 +32,23 @@ export async function fetchSessionEntries(limit = 20): Promise<SessionEntry[]> {
         meta = {};
       }
     }
+    const status = mapSessionStatus(String(s.status ?? "active"));
     const usage = usageBySession[String(s.id)] ?? {};
     return {
       id: String(s.id),
       prompt: s.title ?? "(untitled session)",
-      status: mapSessionStatus(String(s.status ?? "active")),
+      status,
       startedAt: new Date(s.created_at).getTime(),
-      endedAt: s.updated_at ? new Date(s.updated_at).getTime() : undefined,
+      endedAt:
+        status === "completed" && s.updated_at
+          ? new Date(s.updated_at).getTime()
+          : undefined,
       summary: s.description ?? "",
-      agents: Array.isArray(meta?.delegated_agents) ? meta.delegated_agents : [],
+      agents: Array.isArray(meta?.delegated_agents) ? meta.delegated_agents.filter((a: unknown) => typeof a === "string") : [],
       spend: Number(usage.cost ?? 0),
       tokens: Math.round(Number(usage.tokens ?? 0)),
       artifacts: Array.isArray(meta?.artifacts)
-        ? meta.artifacts.map((a: any) => a.name ?? String(a))
+        ? meta.artifacts.filter(Boolean).map((a: any) => String(a.name ?? a))
         : [],
     };
   });

@@ -26,6 +26,7 @@ from .native_sessions import (
 )
 from .policy import budget_check, worker_history, estimate
 from .benchmarks import canonical_agent_slug
+from .worker_db import worker_connection
 from .capacity import fits, observe_worker_capacity, rank_team, record_limit, refresh_capacity, worker_capacities
 from ..providers.cli_llm import (
     CLAUDE_CLI_PROVIDER, CODEX_CLI_PROVIDER, GEMINI_CLI_PROVIDER, ProviderLimitError, ProviderResponseError,
@@ -181,17 +182,18 @@ def _format_live_stream(raw: str) -> str:
         match = re.search(r'"summary"\s*:\s*"', text)
         if not match:
             return ""
-        body = text[match.end():]
-        # Strip trailing JSON closure if complete.
-        body = re.sub(r'"\s*\}\s*(?:```)?\s*$', "", body)
-        # Unescape common JSON string escapes incrementally for clean display.
-        body = (
-            body.replace("\\n", "\n")
-            .replace("\\t", "\t")
-            .replace('\\"', '"')
-            .replace("\\\\", "\\")
-        )
-        return body.strip()
+        # Decode only the summary, even when later fields have arrived.
+        # Sequential replacements corrupt escaped paths such as C:\\temp.
+        body = text[match.end() - 1:]
+        try:
+            return json.JSONDecoder().raw_decode(body)[0].strip()
+        except json.JSONDecodeError:
+            # The next chunk may complete a backslash or a Unicode escape.
+            body = re.sub(r'(?<!\\)((?:\\\\)*)\\(?:u[0-9a-fA-F]{0,3})?$', r'\1', body)
+            try:
+                return json.loads(body + '"').strip()
+            except json.JSONDecodeError:
+                return body[1:].strip()
     return text
 
 
@@ -326,8 +328,15 @@ async def session_runs(db, session_id, workspace=None, *, completed_only=False, 
         if row["status"] == "running" and attempts:
             attempts[-1]["activity"] = _LIVE_ACTIVITY.get(row["division_id"], attempts[-1]["activity"])
             attempts[-1]["steps"] = _LIVE_STEPS.get(row["division_id"], attempts[-1]["steps"])
+        division = payload.get("division") or {}
         runs.append({
             "execution_id": row["division_id"],
+            "task": division.get("task"),
+            "task_id": division.get("task_id") or division.get("short"),
+            "depends_on": division.get("depends_on") or [],
+            "parallel_group": division.get("parallel_group"),
+            "owns_files": division.get("owns_files") or [],
+            "reads_files": division.get("reads_files") or [],
             "agent": row["agent_slug"],
             "status": "waiting" if row["status"] == "queued" and (payload.get("wait_until") or payload.get("budget_hold") or payload.get("handoff_hold") or payload.get("approval") or payload.get("pending_question")) else row["status"],
             "message_id": payload["message_id"],
@@ -1128,11 +1137,36 @@ async def _run_attempt(db, job, parents, slug, active=None):
     ):
         return
     job["agent_slug"] = slug
-    execution = _execute(db, job, parents, slug, attempts, attempt)
+
+    async def run_worker():
+        try:
+            if active is None:
+                await _execute(db, job, parents, slug, attempts, attempt)
+            else:
+                async with worker_connection(db) as worker:
+                    # The cancellation endpoint may have resolved a stale row
+                    # between the claim commit and task registration.
+                    async with worker.execute("SELECT status FROM task_queue WHERE id = ?", (job["id"],)) as cur:
+                        row = await cur.fetchone()
+                    if not row or row[0] != "running":
+                        return
+                    await _execute(worker, job, parents, slug, attempts, attempt)
+        except asyncio.CancelledError:
+            # Cancellation can arrive while opening the worker connection.
+            user_cancelled = job["division_id"] in _CANCELLED_RUNS
+            reason = "Cancelled by user." if user_cancelled else "Backend stopped during this task."
+            attempt.update(status="failed", reason=reason, finished_at=utc_now().isoformat())
+            await _update(db, job, "running", "failed", attempts=[*attempts, attempt],
+                          error=reason, finished_at=attempt["finished_at"])
+            raise
+        finally:
+            _ACTIVE_TASKS.pop(job["division_id"], None)
+            _CANCELLED_RUNS.discard(job["division_id"])
+
     if active is None:
-        await execution
+        await run_worker()
     else:
-        task = asyncio.create_task(execution)
+        task = asyncio.create_task(run_worker())
         active[task] = job
         _ACTIVE_TASKS[job["division_id"]] = task
 
@@ -1174,7 +1208,6 @@ async def _execute(db, job, parents, slug, attempts, attempt):
         _LIVE_ACTIVITY.pop(job["division_id"], None)
         _LIVE_STEPS.pop(job["division_id"], None)
         _LIVE_OUTPUT.pop(job["division_id"], None)
-        _ACTIVE_TASKS.pop(job["division_id"], None)
 
 
 async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_activity, record_delta=None):
@@ -1284,14 +1317,6 @@ async def _finish_attempt(db, job, parents, slug, attempts, attempt, record_acti
             retry_at=retry_at,
         )
         return
-    except asyncio.CancelledError:
-        user_cancelled = job["division_id"] in _CANCELLED_RUNS
-        _CANCELLED_RUNS.discard(job["division_id"])
-        reason = "Cancelled by user." if user_cancelled else "Backend stopped during this task."
-        attempt.update(status="failed", reason=reason, finished_at=utc_now().isoformat())
-        await _update(db, job, "running", "failed", attempts=[*attempts, attempt],
-                      error=attempt["reason"], finished_at=attempt["finished_at"])
-        raise
     except ProviderResponseError as exc:
         changes["error"] = str(exc)[:500]
         invalid_response = True
@@ -1466,9 +1491,9 @@ async def answer_run(db: aiosqlite.Connection, user_id: int, execution_id: str, 
         return {"found": True, "resumed": False, "error": "No pending question on this task."}
     answers = list(data.get("user_answers") or [])
     answers.append({"question": pending_q.get("question", ""), "answer": cleaned})
-    await db.execute(
+    updated = await db.execute(
         """UPDATE task_queue SET payload = json_patch(payload, ?)
-           WHERE id = ? AND status = 'queued'""",
+           WHERE id = ? AND status = 'queued' AND payload = ?""",
         (
             json.dumps({
                 "pending_question": None,
@@ -1476,70 +1501,52 @@ async def answer_run(db: aiosqlite.Connection, user_id: int, execution_id: str, 
                 "wait_until": None,
                 "user_answers": answers,
             }),
-            row["id"],
+            row["id"], row["payload"],
         ),
     )
     await db.commit()
+    if updated.rowcount != 1:
+        return {"found": True, "resumed": False, "error": "This task is no longer waiting for that answer."}
     return {"found": True, "resumed": True}
 
 
 async def cancel_run(db: aiosqlite.Connection, user_id: int, execution_id: str) -> dict[str, Any]:
     """Cancel a queued or running workflow assignment and terminate its CLI subprocess."""
-    async with db.execute(
-        """SELECT q.id, q.status, q.payload
-           FROM task_queue q JOIN sessions s ON s.id = q.session_id
-           WHERE q.division_id = ? AND s.user_id = ? AND q.division_id LIKE 'workflow:%'
-           LIMIT 1""",
-        (execution_id, user_id),
-    ) as cursor:
-        row = await cursor.fetchone()
-    if row is None:
-        return {"found": False, "cancelled": False, "status": None}
-    current_status = str(row["status"])
-    if current_status in ("done", "failed"):
-        return {"found": True, "cancelled": False, "status": current_status}
+    # Retry the read if the scheduler claimed the row between SELECT and UPDATE.
+    # Never report success for a job that finished while the request was in flight.
+    while True:
+        async with db.execute(
+            """SELECT q.id, q.status, q.payload
+               FROM task_queue q JOIN sessions s ON s.id = q.session_id
+               WHERE q.division_id = ? AND s.user_id = ? AND q.division_id LIKE 'workflow:%'
+               LIMIT 1""",
+            (execution_id, user_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return {"found": False, "cancelled": False, "status": None}
+        current = row["status"]
+        if current not in ("queued", "running"):
+            return {"found": True, "cancelled": False, "status": current}
 
-    now = utc_now().isoformat()
-    if current_status == "queued":
-        await db.execute(
-            """UPDATE task_queue SET status = 'failed',
-               payload = json_patch(payload, ?)
-               WHERE id = ? AND status = 'queued'""",
-            (
-                json.dumps({
-                    "error": "Cancelled by user.",
-                    "wait_until": None,
-                    "wait_reason": None,
-                    "approval": None,
-                    "budget_hold": None,
-                    "finished_at": now,
-                }),
-                row["id"],
-            ),
-        )
-        await db.commit()
-        return {"found": True, "cancelled": True, "status": "failed"}
+        now = utc_now().isoformat()
+        changes = dict(error="Cancelled by user.", finished_at=now, wait_until=None, wait_reason=None,
+                       pending_question=None, approval=None, budget_hold=None, handoff_hold=None)
+        if current == "running":
+            live_task = _ACTIVE_TASKS.get(execution_id)
+            if live_task is not None and not live_task.done():
+                if execution_id not in _CANCELLED_RUNS:
+                    _CANCELLED_RUNS.add(execution_id)
+                    live_task.cancel()
+                return {"found": True, "cancelled": True, "status": "cancelling"}
 
-    _CANCELLED_RUNS.add(execution_id)
-    live_task = _ACTIVE_TASKS.get(execution_id)
-    if live_task is not None and not live_task.done():
-        live_task.cancel()
-        return {"found": True, "cancelled": True, "status": "cancelling"}
-
-    # Fallback if task handle is not in this process (e.g. stale row or test DB).
-    _CANCELLED_RUNS.discard(execution_id)
-    data = json.loads(row["payload"])
-    attempts = list(data.get("attempts") or [])
-    if attempts and attempts[-1].get("status") == "running":
-        attempts[-1].update(status="failed", reason="Cancelled by user.", finished_at=now)
-    await db.execute(
-        """UPDATE task_queue SET status = 'failed',
-           payload = json_patch(payload, ?)
-           WHERE id = ? AND status = 'running'""",
-        (json.dumps({"attempts": attempts, "error": "Cancelled by user.", "finished_at": now}), row["id"]),
-    )
-    await db.commit()
-    return {"found": True, "cancelled": True, "status": "failed"}
+            # A stale running row has no task left to perform normal cleanup.
+            attempts = json.loads(row["payload"]).get("attempts") or []
+            if attempts and attempts[-1].get("status") == "running":
+                attempts[-1].update(status="failed", reason=changes["error"], finished_at=now)
+                changes["attempts"] = attempts
+        if await _update(db, row, current, "failed", **changes):
+            return {"found": True, "cancelled": True, "status": "failed"}
 
 
 def _claim_consumer(lock_file):

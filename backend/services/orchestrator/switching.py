@@ -80,14 +80,14 @@ async def ask_chat(db, user, slug, session_id, activity, deadline, source, quick
         return None
     ticket["kind"] = "chat"
     future = asyncio.get_running_loop().create_future()
-    _pending[ticket["id"]] = (user, ticket, future)
-    activity("Quota reached. Choose another account to resume.")
     # Exclude the user's decision time from the model response budget.
     end = deadline.when() if deadline and hasattr(deadline, "when") else None
     start = time.monotonic()
     if end:
         deadline.reschedule(end + 90)
+    _pending[ticket["id"]] = (user, ticket, future)
     try:
+        activity("Quota reached. Choose another account to resume.")
         return await asyncio.wait_for(future, 90)
     except asyncio.TimeoutError:
         raise RuntimeError("Account approval expired. No alternate account was used.")

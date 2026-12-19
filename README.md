@@ -89,11 +89,18 @@ Open the URL the launcher prints. More detail:
 - [Orchestration plan](docs/ORCHESTRATION_PLAN.md)
 - [Windows build](packaging/README.md)
 
-To run the tests:
+### Local verification
+
+Use the Python environment that has the backend requirements installed. Run these commands from the repository root after installing the frontend and desktop dependencies.
 
 ~~~sh
-backend/venv/Scripts/python -m unittest discover -s backend/tests -t .
+python -m pip install "pytest>=9,<10"
+python -m pytest backend/tests
+npm test
+npm run desktop:build
 ~~~
+
+Pytest runs the function-based tests as well as the unittest classes. The JavaScript tests run the frontend and desktop suites. The desktop build compiles the Electron main process and the production UI. See [Windows end-to-end tests](docs/BETA_CHECKS.md#test-an-unpacked-windows-build) for the packaged renderer, profile upgrade, update download and terminal recovery checks.
 
 ## Credits
 

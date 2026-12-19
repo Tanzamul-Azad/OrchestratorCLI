@@ -101,7 +101,8 @@ class ProcessManager:
         self.backend_port = None
         self.frontend_port = None
         self.output_queue: "queue.Queue[Tuple[str, str]]" = queue.Queue()
-        self._output_readers_started = False
+        self._started_output_pipes: set = set()
+        self._stopping = False
         
         # Determine venv paths based on platform
         if platform.system() == "Windows":
@@ -113,8 +114,9 @@ class ProcessManager:
 
     def _start_output_reader(self, label: str, pipe) -> None:
         """Continuously drain a subprocess pipe without blocking the monitor loop."""
-        if pipe is None:
+        if pipe is None or pipe in self._started_output_pipes:
             return
+        self._started_output_pipes.add(pipe)
 
         def reader() -> None:
             try:
@@ -133,33 +135,50 @@ class ProcessManager:
         thread.start()
 
     def _start_output_readers(self) -> None:
-        """Start stdout drainers for child processes once both have launched."""
-        if self._output_readers_started:
-            return
+        """Ensure stdout drainers are started once per child process pipe."""
         if self.backend_process and self.backend_process.stdout:
             self._start_output_reader("Backend", self.backend_process.stdout)
         if self.frontend_process and self.frontend_process.stdout:
             self._start_output_reader("Frontend", self.frontend_process.stdout)
-        self._output_readers_started = True
     
-    def find_available_port(self, start_port: int = 8000, max_attempts: int = 10) -> Optional[int]:
+    def find_available_port(
+        self,
+        start_port: int = 8000,
+        max_attempts: int = 10,
+        host: str = "127.0.0.1",
+    ) -> Optional[int]:
         """Find an available port starting from start_port.
         
         Args:
             start_port: The port to start searching from
             max_attempts: Maximum number of ports to try
+            host: Interface address to probe (defaults to 127.0.0.1)
             
         Returns:
             An available port number, or None if no port is available
         """
         import socket
+
+        if host == "0.0.0.0":
+            probe_hosts = ("0.0.0.0", "127.0.0.1")
+        elif host in {"", "::"}:
+            probe_hosts = ("127.0.0.1",)
+        else:
+            probe_hosts = (host,)
+
         for port in range(start_port, start_port + max_attempts):
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                    s.bind(('0.0.0.0', port))
-                    return port
-            except OSError:
-                continue
+            available = True
+            for probe_host in probe_hosts:
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                        s.bind((probe_host, port))
+                except OSError:
+                    available = False
+                    break
+            if available:
+                return port
         return None
 
     def wait_for_backend_health(
@@ -322,10 +341,13 @@ class ProcessManager:
         # Check if dependencies are installed in venv
         try:
             result = subprocess.run(
-                [str(self.venv_python), "-c", "import fastapi, uvicorn, aiosqlite, pydantic"],
+                [
+                    str(self.venv_python),
+                    "-I", "-B", str(self.backend_dir / "check_runtime.py"),
+                ],
                 capture_output=True,
                 text=True,
-                timeout=5
+                timeout=15
             )
             
             if result.returncode == 0:
@@ -449,16 +471,15 @@ class ProcessManager:
         return True
     
     def create_necessary_directories(self):
-        """Create necessary directories if missing."""
+        """Create necessary storage directories matching backend/config.py."""
+        storage_root = self.project_root / "storage"
         directories = [
-            self.project_root / "data",
-            self.project_root / "uploads",
-            self.project_root / "uploads" / "context",
-            self.project_root / "uploads" / "artifacts",
-            self.project_root / "runtime",
-            self.project_root / "runtime" / "cache",
-            self.project_root / "runtime" / "tmp",
-            self.project_root / "shared" / "sessions",
+            storage_root / "data",
+            storage_root / "uploads",
+            storage_root / "uploads" / "context",
+            storage_root / "uploads" / "artifacts",
+            storage_root / "runtime" / "cache",
+            storage_root / "runtime" / "tmp",
         ]
         
         for directory in directories:
@@ -588,8 +609,11 @@ class ProcessManager:
     ) -> bool:
         """Start the backend server."""
         try:
+            self._stopping = False
             # Find an available port
-            available_port = self.find_available_port(start_port=port, max_attempts=10)
+            available_port = self.find_available_port(
+                start_port=port, max_attempts=10, host=host
+            )
             
             if available_port is None:
                 print_error(f"No available ports found in range {port}-{port+9}")
@@ -615,6 +639,8 @@ class ProcessManager:
             backend_env["DATABASE_URL"] = (
                 "sqlite+aiosqlite:///" + str(db_abs).replace("\\", "/")
             )
+            backend_env["API_HOST"] = host
+            backend_env["API_PORT"] = str(available_port)
             
             # Sanitize DEBUG in the environment passed to the backend. Some
             # shells/tools set DEBUG=release, which Pydantic cannot parse as a
@@ -694,7 +720,10 @@ class ProcessManager:
     ) -> bool:
         """Start the frontend development server."""
         try:
-            available_port = self.find_available_port(start_port=port, max_attempts=10)
+            self._stopping = False
+            available_port = self.find_available_port(
+                start_port=port, max_attempts=10, host="127.0.0.1"
+            )
             if available_port is None:
                 print_error(f"No available frontend port starting at {port}")
                 return False
@@ -775,31 +804,60 @@ class ProcessManager:
             print("\n")
             print_info("Shutting down gracefully...")
     
+    def _stop_process(self, label: str, proc: Optional[subprocess.Popen]) -> None:
+        """Stop a child process (and its entire process tree on Windows)."""
+        if proc is None or proc.poll() is not None:
+            return
+
+        print_info(f"Stopping {label}...")
+        try:
+            if sys.platform == "win32":
+                result = subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                if result.returncode == 0 or proc.poll() is not None:
+                    print_success(f"{label.capitalize()} stopped")
+                else:
+                    detail = (result.stderr or result.stdout).strip()
+                    print_warning(
+                        f"taskkill returned {result.returncode} for {label}: {detail}"
+                    )
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                    print_success(f"{label.capitalize()} stopped")
+                except subprocess.TimeoutExpired:
+                    print_warning(f"Force killing {label}...")
+                    proc.kill()
+                    proc.wait(timeout=5)
+        except Exception as e:
+            print_error(f"Error stopping {label}: {e}")
+
     def stop_all(self):
-        """Stop all running processes."""
-        if self.backend_process:
-            print_info("Stopping backend server...")
-            try:
-                self.backend_process.terminate()
-                self.backend_process.wait(timeout=5)
-                print_success("Backend server stopped")
-            except subprocess.TimeoutExpired:
-                print_warning("Force killing backend server...")
-                self.backend_process.kill()
-            except Exception as e:
-                print_error(f"Error stopping backend: {e}")
-        
-        if self.frontend_process:
-            print_info("Stopping frontend server...")
-            try:
-                self.frontend_process.terminate()
-                self.frontend_process.wait(timeout=5)
-                print_success("Frontend server stopped")
-            except subprocess.TimeoutExpired:
-                print_warning("Force killing frontend server...")
-                self.frontend_process.kill()
-            except Exception as e:
-                print_error(f"Error stopping frontend: {e}")
+        """Stop all running processes (idempotent)."""
+        if self._stopping:
+            return
+        self._stopping = True
+
+        backend_proc = self.backend_process
+        frontend_proc = self.frontend_process
+        self.backend_process = None
+        self.frontend_process = None
+        self._started_output_pipes.clear()
+
+        if backend_proc is None and frontend_proc is None:
+            return
+
+        self._stop_process("backend server", backend_proc)
+        self._stop_process("frontend server", frontend_proc)
 
 
 def main():

@@ -234,6 +234,7 @@ class FastRoutingAndCancelTests(unittest.IsolatedAsyncioTestCase):
             )
 
         with (
+            patch.object(WORKERS["codex"], "resolve_binary", return_value="codex"),
             patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
             patch.object(engine.router, "complete_with_fallback", side_effect=fake_complete),
         ):

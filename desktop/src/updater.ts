@@ -67,13 +67,22 @@ export function newerVersions(feedXml: string, current: string): string[] {
     .sort((a, b) => compareVersions(b, a));
 }
 
+/** Return the electron-builder update manifest filename for the given OS platform. */
+export function manifestFilename(platform: NodeJS.Platform = process.platform): string {
+  if (platform === "darwin") return "latest-mac.yml";
+  if (platform === "linux") return "latest-linux.yml";
+  return "latest.yml";
+}
+
 /** A local feed for testing an update, e.g. http://127.0.0.1:8765/. Loopback only. */
 function testFeed(): string | null {
   const url = process.env.ORCHESTRATOR_UPDATE_TEST_FEED;
   if (!url) return null;
   try {
-    const host = new URL(url).hostname;
-    return host === "127.0.0.1" || host === "localhost" ? url : null;
+    const parsed = new URL(url);
+    return ["http:", "https:"].includes(parsed.protocol) &&
+      ["127.0.0.1", "localhost"].includes(parsed.hostname) &&
+      !parsed.username && !parsed.password ? url : null;
   } catch {
     return null;
   }
@@ -84,15 +93,20 @@ async function check(manual: boolean): Promise<void> {
   checking = true;
   try {
     let feed = testFeed();
+    if (!feed && process.env.ORCHESTRATOR_QA_USER_DATA_DIR) {
+      if (manual) notify("update-not-available");
+      return;
+    }
     if (!feed) {
       // The releases feed has no rate limit, unlike the API (60 requests an hour per IP,
       // often shared by a whole ISP).
       const response = await net.fetch(`https://github.com/${REPO}/releases.atom`);
       if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+      const manifest = manifestFilename();
       for (const version of newerVersions(await response.text(), app.getVersion())) {
         const base = `https://github.com/${REPO}/releases/download/v${version}/`;
-        // A release without latest.yml (published before self-updating) is skipped.
-        if ((await net.fetch(base + "latest.yml", { method: "HEAD" })).ok) {
+        // A release without this platform's update manifest (published before self-updating) is skipped.
+        if ((await net.fetch(base + manifest, { method: "HEAD" })).ok) {
           feed = base;
           break;
         }
@@ -142,7 +156,11 @@ export function setupAutoUpdater(win: BrowserWindow): void {
     notify("update-downloaded", { version: info.version });
   });
 
-  ipcMain.on("update-install-now", () => autoUpdater.quitAndInstall(false, true));
+  ipcMain.on("update-install-now", () => {
+    if (!testFeed() && !process.env.ORCHESTRATOR_QA_USER_DATA_DIR) {
+      autoUpdater.quitAndInstall(false, true);
+    }
+  });
   ipcMain.on("update-check", () => void check(true));
 
   // QA runs of the packaged app use a throwaway profile and must not download updates.

@@ -154,7 +154,13 @@ def budget_check(job, batch):
             used += actual if actual is not None else cost
             if actual and actual >= cost * 2:
                 spike = True
+    attempts = data.get("attempts", [])
+    resuming_clarification = bool(
+        attempts and attempts[-1].get("status") == "needs_input" and data.get("user_answers")
+    )
     extra = data["estimate"]
+    if resuming_clarification:
+        extra = min(extra, max(10000, extra // 3))
     if used + extra > cap or (spike and used > data.get("acknowledged", 0)):
         return {"used": used, "next": extra, "cap": cap, "spike": spike,
                 "proposed": max(cap, used + extra)}

@@ -13,6 +13,7 @@
 | `007_project_chats.sql` | Files older chats under a project when their runs name a single folder. |
 | `008_cli_profiles.sql` | Adds `cli_profiles`: local aliases and usage for extra CLI logins. Credentials stay in each CLI's own profile. |
 | `009_cli_sessions.sql` | Adds `cli_native_sessions`, so a chat can resume the same CLI session per provider, login, project and mode. |
+| `010_indexes_and_hardening.sql` | Keeps one active project per user and indexes chat history, queued tasks, credentials and attachment references. |
 
 ## Fresh install vs upgrade
 

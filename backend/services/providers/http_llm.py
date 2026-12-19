@@ -21,6 +21,23 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
+def _parse_retry_after(value: Optional[str]) -> Optional[int]:
+    """Parse HTTP Retry-After header (delta-seconds or HTTP-date) into epoch seconds."""
+    if not value:
+        return None
+    raw = value.strip()
+    if raw.isdigit():
+        return int(time.time()) + int(raw)
+    try:
+        from email.utils import parsedate_to_datetime
+        dt = parsedate_to_datetime(raw)
+        if dt is not None:
+            return int(dt.timestamp())
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
 class OpenAICompatibleProvider(LLMProvider):
     """
     Base for providers exposing an OpenAI-style `/v1/chat/completions` API.
@@ -119,6 +136,12 @@ class OpenAICompatibleProvider(LLMProvider):
                 headers=self._headers(config),
                 json=self._payload(config, request),
             )
+            if resp.status_code == 429:
+                from .cli_llm import ProviderLimitError
+                raise ProviderLimitError(
+                    f"{self.display_name}: rate limit exceeded (HTTP 429)",
+                    reset_at=_parse_retry_after(resp.headers.get("retry-after")),
+                )
             resp.raise_for_status()
             data = resp.json()
 
@@ -159,6 +182,12 @@ class OpenAICompatibleProvider(LLMProvider):
                 headers=self._headers(config),
                 json=payload,
             ) as resp:
+                if resp.status_code == 429:
+                    from .cli_llm import ProviderLimitError
+                    raise ProviderLimitError(
+                        f"{self.display_name}: rate limit exceeded (HTTP 429)",
+                        reset_at=_parse_retry_after(resp.headers.get("retry-after")),
+                    )
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):

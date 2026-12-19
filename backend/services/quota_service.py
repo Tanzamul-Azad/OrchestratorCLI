@@ -1,12 +1,4 @@
-"""
-Quota tracking and quota-aware routing service (closes A-CRIT-01).
-
-Responsibilities:
-  - record_usage()   — increment quota_used after every provider call.
-  - get_quota_state()— return {used, limit, pct, reset_at, status} for a credential row.
-  - reset_if_elapsed()— lazy window reset when now > quota_reset_at.
-  - filter_ok_configs()— drop exhausted providers from a config list; deprioritize 'warn' ones.
-"""
+"""Track usage and reset windows for the most recent active provider credential."""
 
 from __future__ import annotations
 
@@ -60,48 +52,27 @@ async def record_usage(
     Also resets the window first if it has elapsed.
     """
     try:
-        cur = await db.execute(
-            """
-            SELECT id, quota_used, quota_limit, quota_reset_at
-            FROM provider_credentials
-            WHERE provider_id = ? AND user_id = ? AND is_active = 1
-            ORDER BY id DESC
-            LIMIT 1
-            """,
-            (provider_db_id, user_id),
-        )
-        row = await cur.fetchone()
-        if row is None:
-            return  # No credential row — nothing to track.
-
-        cred_id: int = row["id"]
-        quota_used: int = row["quota_used"] or 0
-        quota_limit: Optional[int] = row["quota_limit"]
-        reset_at: Optional[datetime] = _parse_dt(row["quota_reset_at"])
+        # Let SQLite serialize the reset and increment as one operation. Multiple
+        # workers can legitimately finish on separate connections at once.
         now = utc_now()
-
-        # Lazy window reset: if the reset_at has passed, start a new window.
-        if reset_at and now >= reset_at:
-            quota_used = 0
-            new_reset_at = (now + timedelta(days=1)).isoformat()
-            await db.execute(
-                "UPDATE provider_credentials SET quota_used = 0, quota_reset_at = ? WHERE id = ?",
-                (new_reset_at, cred_id),
-            )
-            await db.commit()
-            logger.info("Quota window reset for credential %s (provider_id=%s)", cred_id, provider_db_id)
-
-        # Increment by the larger of (tokens // 1000, requests).
-        increment = max(requests, tokens // 1000) if tokens > 0 else requests
-        new_used = quota_used + increment
-
         await db.execute(
-            "UPDATE provider_credentials SET quota_used = ? WHERE id = ?",
-            (new_used, cred_id),
+            """
+            UPDATE provider_credentials
+            SET quota_used = CASE WHEN julianday(quota_reset_at) <= julianday(:now)
+                                  THEN 0 ELSE COALESCE(quota_used, 0) END + :increment,
+                quota_reset_at = CASE WHEN julianday(quota_reset_at) <= julianday(:now)
+                                      THEN :next_reset ELSE quota_reset_at END
+            WHERE id = (
+                SELECT id FROM provider_credentials
+                WHERE provider_id = :provider AND user_id = :user AND is_active = 1
+                ORDER BY id DESC LIMIT 1
+            )
+            """,
+            {"provider": provider_db_id, "user": user_id, "now": now.isoformat(),
+             "next_reset": (now + timedelta(days=1)).isoformat(),
+             "increment": max(0, requests, tokens // 1000)},
         )
         await db.commit()
-        logger.debug("Quota updated: cred_id=%s used=%s limit=%s", cred_id, new_used, quota_limit)
-
     except Exception:
         logger.exception("record_usage failed for provider_db_id=%s", provider_db_id)
 
@@ -120,7 +91,9 @@ async def record_cli_usage(
     Q-4: honours 'quota_window' key if present ('daily'|'weekly'|'monthly'|'hourly').
     Does NOT remove or rename existing functions.
     """
-    if not parsed:
+    if not parsed or not (parsed.get("exhausted") or parsed.get("reset_at")
+                          or parsed.get("used") is not None or parsed.get("pct") is not None):
+        # A mention of quota alone must never renew a previously expired limit.
         return
     try:
         cur = await db.execute(
@@ -161,8 +134,9 @@ async def record_cli_usage(
         # Derive pct-based quota_used estimate when only pct is available.
         if parsed.get("pct") is not None and parsed.get("used") is None:
             existing_limit = updates.get("quota_limit") or row["quota_limit"]
-            if existing_limit:
-                updates["quota_used"] = int(float(parsed["pct"]) * int(existing_limit))
+            if not existing_limit:
+                existing_limit = updates["quota_limit"] = 100
+            updates["quota_used"] = round(float(parsed["pct"]) * int(existing_limit))
 
         # Handle exhausted=True: force quota_used to quota_limit.
         if parsed.get("exhausted"):
@@ -183,6 +157,8 @@ async def record_cli_usage(
             if existing_reset is None or now >= existing_reset:
                 updates["quota_reset_at"] = (now + window_delta).isoformat()
 
+        if "quota_used" not in updates and (previous := _parse_dt(row["quota_reset_at"])) and now >= previous:
+            updates["quota_used"] = 0
         if not updates:
             return
 
@@ -199,6 +175,19 @@ async def record_cli_usage(
         )
     except Exception:
         logger.exception("record_cli_usage failed for provider_db_id=%s", provider_db_id)
+
+
+def _quota_state(row: aiosqlite.Row, now: datetime) -> Dict[str, Any]:
+    used, limit, reset_at = row["quota_used"] or 0, row["quota_limit"], row["quota_reset_at"]
+    reset_dt = _parse_dt(reset_at)
+    if reset_dt and now >= reset_dt:
+        used, reset_at = 0, None
+    pct = used / limit if limit else 0.0
+    status: QuotaStatus = "unlimited"
+    if limit:
+        status = "exhausted" if pct >= 1 else "warn" if pct >= WARN_THRESHOLD_PCT else "ok"
+    return {"used": used, "limit": limit or None, "pct": round(pct, 4),
+            "reset_at": reset_at, "status": status}
 
 
 async def get_quota_state(
@@ -225,28 +214,7 @@ async def get_quota_state(
         if row is None:
             return {"used": 0, "limit": None, "pct": 0.0, "reset_at": None, "status": "unlimited"}
 
-        used: int = row["quota_used"] or 0
-        limit: Optional[int] = row["quota_limit"]
-        reset_at = row["quota_reset_at"]
-
-        if not limit:
-            return {"used": used, "limit": None, "pct": 0.0, "reset_at": reset_at, "status": "unlimited"}
-
-        pct = used / limit
-        if pct >= 1.0:
-            status: QuotaStatus = "exhausted"
-        elif pct >= WARN_THRESHOLD_PCT:
-            status = "warn"
-        else:
-            status = "ok"
-
-        return {
-            "used": used,
-            "limit": limit,
-            "pct": round(pct, 4),
-            "reset_at": reset_at,
-            "status": status,
-        }
+        return _quota_state(row, utc_now())
     except Exception:
         logger.exception("get_quota_state failed for provider_db_id=%s", provider_db_id)
         return {"used": 0, "limit": None, "pct": 0.0, "reset_at": None, "status": "unlimited"}
@@ -266,43 +234,13 @@ async def get_quota_states_bulk(
             SELECT provider_id, quota_used, quota_limit, quota_reset_at
             FROM provider_credentials
             WHERE user_id = ? AND is_active = 1
+            ORDER BY id ASC
             """,
             (user_id,),
         )
-        rows = await cur.fetchall()
-        result: Dict[int, Dict[str, Any]] = {}
         now = utc_now()
-        for row in rows:
-            pid: int = row["provider_id"]
-            used: int = row["quota_used"] or 0
-            limit: Optional[int] = row["quota_limit"]
-            reset_at = row["quota_reset_at"]
-
-            # Treat as reset if window has elapsed (lazy; DB not updated here).
-            reset_dt = _parse_dt(reset_at)
-            if reset_dt and now >= reset_dt:
-                used = 0
-
-            if not limit:
-                result[pid] = {"used": used, "limit": None, "pct": 0.0, "reset_at": reset_at, "status": "unlimited"}
-                continue
-
-            pct = used / limit
-            if pct >= 1.0:
-                status: QuotaStatus = "exhausted"
-            elif pct >= WARN_THRESHOLD_PCT:
-                status = "warn"
-            else:
-                status = "ok"
-
-            result[pid] = {
-                "used": used,
-                "limit": limit,
-                "pct": round(pct, 4),
-                "reset_at": reset_at,
-                "status": status,
-            }
-        return result
+        # Later credentials replace earlier ones, matching the single-provider query.
+        return {row["provider_id"]: _quota_state(row, now) for row in await cur.fetchall()}
     except Exception:
         logger.exception("get_quota_states_bulk failed for user_id=%s", user_id)
         return {}

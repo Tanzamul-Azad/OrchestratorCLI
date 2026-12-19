@@ -14,14 +14,20 @@ leader is not signed in or reaches its limit, the next one takes over.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import os
 import secrets
 import sys
 import time
-from contextlib import contextmanager
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Optional
 
+from .worker_db import worker_connection
+
+logger = logging.getLogger(__name__)
 LEAD_RANK = {"claude-cli": 0, "codex-cli": 1, "gemini-cli": 2}
 NAMES = {"claude-cli": "Claude Code", "codex-cli": "Codex", "gemini-cli": "Antigravity"}
 # Antigravity has no way to load these tools from the command line yet.
@@ -37,19 +43,27 @@ class LeadTurn:
     lead: str
     on_activity: Optional[Callable[[str], None]] = None
     expires: float = field(default_factory=lambda: time.monotonic() + TURN_SECONDS)
+    active_tasks: set[asyncio.Task] = field(default_factory=set)
+    delegation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 _turns: Dict[str, LeadTurn] = {}
-_folder_locks: Dict[str, "asyncio.Lock"] = {}
+_folder_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Lock]]" = weakref.WeakKeyDictionary()
+_fallback_locks: Dict[str, asyncio.Lock] = {}
 
 
-def folder_lock(workspace: str):
-    import asyncio
-    import os
-    key = os.path.normcase(os.path.abspath(workspace))
-    if key not in _folder_locks:
-        _folder_locks[key] = asyncio.Lock()
-    return _folder_locks[key]
+def folder_lock(workspace: str) -> asyncio.Lock:
+    key = os.path.normcase(os.path.realpath(workspace))
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        if key not in _fallback_locks:
+            _fallback_locks[key] = asyncio.Lock()
+        return _fallback_locks[key]
+    locks = _folder_locks.setdefault(loop, {})
+    if key not in locks:
+        locks[key] = asyncio.Lock()
+    return locks[key]
 
 
 def turn_for(token: str) -> Optional[LeadTurn]:
@@ -59,14 +73,48 @@ def turn_for(token: str) -> Optional[LeadTurn]:
     return _turns.get(token or "")
 
 
-@contextmanager
-def lead_turn(turn: LeadTurn):
-    token = secrets.token_urlsafe(32)
-    _turns[token] = turn
-    try:
-        yield token
-    finally:
-        _turns.pop(token, None)
+class _LeadTurnContext:
+    """Dual sync/async context manager for a running lead turn.
+
+    In async callers (`async with lead.lead_turn(turn)`), cancels and awaits all
+    in-flight `/lead-tools/*` tasks before returning so callers never release
+    `folder_lock` while a delegated teammate is still mutating the workspace.
+    """
+
+    def __init__(self, turn: LeadTurn) -> None:
+        self.turn = turn
+        self.token: Optional[str] = None
+
+    def _enter(self) -> str:
+        self.token = secrets.token_urlsafe(32)
+        _turns[self.token] = self.turn
+        return self.token
+
+    def _cancel_active(self) -> list[asyncio.Task]:
+        _turns.pop(self.token or "", None)
+        tasks = [t for t in list(self.turn.active_tasks) if not t.done()]
+        for task in tasks:
+            task.cancel()
+        return tasks
+
+    def __enter__(self) -> str:
+        return self._enter()
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._cancel_active()
+
+    async def __aenter__(self) -> str:
+        return self._enter()
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        tasks = self._cancel_active()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self.turn.active_tasks.clear()
+
+
+def lead_turn(turn: LeadTurn) -> _LeadTurnContext:
+    return _LeadTurnContext(turn)
 
 
 def order(configs: Iterable, preferred: Optional[str] = None) -> list:
@@ -138,7 +186,16 @@ def system_prompt(*, teammates: list[str], has_tools: bool, decisions: str = "",
 
 
 async def handle_tool(engine, db, turn: LeadTurn, tool: str, arguments: dict) -> str:
-    """Run a lead tool inside the engine. Returns text for the agent."""
+    """Tie the lifetime of each tool to its lead."""
+    task = asyncio.create_task(_handle_tool(engine, db, turn, tool, arguments))
+    turn.active_tasks.add(task)
+    try:
+        return await task
+    finally:
+        turn.active_tasks.discard(task)
+
+
+async def _handle_tool(engine, db, turn: LeadTurn, tool: str, arguments: dict) -> str:
     from . import run_project, terminal_context
 
     if tool == "read_terminals":
@@ -165,7 +222,9 @@ async def handle_tool(engine, db, turn: LeadTurn, tool: str, arguments: dict) ->
         return await _answer_terminal(turn, arguments.get("keys") or [])
 
     if tool == "delegate":
-        return await _delegate(engine, db, turn, arguments)
+        # Concurrent MCP calls must not bypass file conflicts between batches.
+        async with turn.delegation_lock:
+            return await _delegate(engine, db, turn, arguments)
 
     raise ValueError(f"Unknown tool {tool}")
 
@@ -235,12 +294,15 @@ def waves(tasks: list[dict]) -> list[list[dict]]:
     files and none of them is named by another editing task in that group; otherwise it waits,
     so two agents never change the same file at once.
     """
+    def names(item):
+        return {os.path.normcase(os.path.normpath(path)) for path in item["files"]}
+
     groups: list[list[dict]] = []
     for task in tasks:
         for group in groups:
             editors = [t for t in group if not t["read_only"]]
             if task["read_only"] or (task["files"] and all(
-                    t["files"] and not set(t["files"]) & set(task["files"]) for t in editors)):
+                    t["files"] and not names(t) & names(task) for t in editors)):
                 if not task["read_only"] and any(not t["files"] for t in editors):
                     continue
                 group.append(task)
@@ -271,9 +333,13 @@ async def _delegate(engine, db, turn: LeadTurn, arguments: dict) -> str:
     for group in waves(tasks):
         if turn.on_activity and len(group) > 1:
             turn.on_activity(f"{len(group)} teammates are working at the same time")
+        # Wait for sibling editors even if one teammate fails unexpectedly.
         results = await asyncio.gather(*(_run_teammate(engine, db, turn, ready[t["agent"] + "-cli"], t)
-                                         for t in group))
-        reports.extend(results)
+                                         for t in group), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            reports.append(result)
     return "\n\n".join(reports)
 
 
@@ -305,16 +371,44 @@ async def _run_teammate(engine, db, turn: LeadTurn, config, task: dict) -> str:
         "End with a short report: what you did, the files you changed, and how you checked it.\n\n"
         "Task from the lead:\n" + task["task"]
     )
+    from backend.services.providers.cli_llm import ProviderLimitError
+
     try:
         # A teammate starts with a small context: no user MCP servers or plugins, only the
         # tools the task needs (about 10k tokens less on every call for Claude Code, and no
         # ChatGPT apps for Codex).
         result = await impl.run_task(prompt, turn.workspace, read_only=read_only, on_activity=activity,
                                      local_tools=True, load_mcp=False, coding_tools=not read_only)
+    except ProviderLimitError as exc:
+        if db is not None and turn.user_id:
+            try:
+                from backend.services.providers import accounts
+                from .capacity import record_limit
+
+                profile = getattr(exc, "profile", None) or accounts.profile_for(agent)
+                async with worker_connection(db) as wdb:
+                    await record_limit(wdb, turn.user_id, agent, exc.reset_at, profile)
+                    await wdb.commit()
+            except Exception:
+                logger.warning("Could not record teammate limit", exc_info=True)
+        return f"{name} could not finish: {exc}"
     except Exception as exc:  # The lead decides what to do next.
         return f"{name} could not finish: {exc}"
-    if db is not None and turn.user_id and config.extra.get("provider_db_id"):
-        from backend.services.quota_service import record_usage
-        await record_usage(db, provider_db_id=config.extra["provider_db_id"], user_id=turn.user_id,
-                           tokens=result.tokens_used, requests=1)
+    if db is not None and turn.user_id:
+        try:
+            from backend.services.quota_service import record_usage
+            from .capacity import clear_limit
+
+            async with worker_connection(db) as wdb:
+                if config.extra.get("provider_db_id"):
+                    await record_usage(
+                        wdb,
+                        provider_db_id=config.extra["provider_db_id"],
+                        user_id=turn.user_id,
+                        tokens=result.tokens_used,
+                        requests=1,
+                    )
+                await clear_limit(wdb, turn.user_id, agent, (result.raw or {}).get("profile"))
+        except Exception:
+            logger.warning("Could not record teammate usage", exc_info=True)
     return (f"Report from {name} ({result.tokens_used:,} tokens):\n" + (result.content or "(no report)"))

@@ -10,10 +10,11 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
+from backend.config import settings
 from backend.services import quota_service
 from backend.services.providers import accounts
 from backend.services.providers.cli_llm import (
-    CODEX_CLI_PROVIDER, GEMINI_CLI_PROVIDER, build_subscription_env, run_cli,
+    CODEX_CLI_PROVIDER, GEMINI_CLI_PROVIDER, _kill_tree, build_subscription_env, run_cli,
 )
 
 from .benchmarks import bench_score, rank_eligible
@@ -106,37 +107,51 @@ async def _codex_request(method: str, profile=None) -> dict:
         {"method": "initialized"},
         {"id": 2, "method": method, "params": {"refreshToken": False} if method == "account/read" else {}},
     )
-    with tempfile.TemporaryDirectory() as cwd:
-        proc = subprocess.Popen(
-            [exe, "app-server", "--listen", "stdio://"], stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
-            env=build_subscription_env("codex", profile),
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        )
+    probe_dir = settings.temp_dir / "codex-probe"
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [exe, "app-server", "--listen", "stdio://"], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=str(probe_dir),
+        env=build_subscription_env("codex", profile),
+        start_new_session=sys.platform != "win32",
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
 
-        def request() -> dict:
-            try:
-                proc.stdin.write(("\n".join(map(json.dumps, frames)) + "\n").encode("utf-8"))
-                proc.stdin.flush()
-                for line in proc.stdout:
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if event.get("id") == 2:
-                        return event.get("result") or {}
-                return {}
-            finally:
-                proc.stdin.close()
-                proc.stdout.close()
-
+    def request() -> dict:
         try:
-            raw = await asyncio.wait_for(asyncio.to_thread(request), 7)
-            return raw
+            proc.stdin.write(("\n".join(map(json.dumps, frames)) + "\n").encode("utf-8"))
+            proc.stdin.flush()
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("id") == 2:
+                    return event["result"] if isinstance(event.get("result"), dict) else {}
+            return {}
         finally:
-            if proc.poll() is None:
-                proc.kill()
-            await asyncio.to_thread(proc.wait, 3)
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+    def _cleanup() -> None:
+        if proc.poll() is None:
+            _kill_tree(proc)
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            pass
+
+    try:
+        raw = await asyncio.wait_for(asyncio.to_thread(request), 7)
+        return raw
+    finally:
+        await asyncio.to_thread(_cleanup)
 
 
 def _antigravity_snapshot(report: str) -> Capacity:
@@ -206,11 +221,16 @@ async def refresh_capacity(slugs: set[str]) -> None:
             cached_at, _ = _samples.get(slug, (0, Capacity()))
             if cached_at and time.monotonic() - cached_at < 75:
                 return
+            # This cache describes the selected login only. A one-off approval
+            # can pass its override to background tasks via context variables.
+            profile = accounts.active.get(slug, "default")
             try:
-                sample = await _TELEMETRY[slug]()
+                with accounts.for_request(slug, None, profile=profile):
+                    sample = await _TELEMETRY[slug]()
             except (OSError, ValueError, TypeError, asyncio.TimeoutError, subprocess.TimeoutExpired):
                 sample = Capacity()
-            _samples[slug] = (time.monotonic(), sample)
+            if profile == accounts.active.get(slug, "default"):
+                _samples[slug] = (time.monotonic(), sample)
 
     await asyncio.gather(*(refresh(slug) for slug in slugs & _TELEMETRY.keys()))
 
@@ -290,7 +310,23 @@ async def record_limit(db, user_id: int, slug: str, reset_at: int | None, profil
            VALUES (?, ?, ?, ?)
            ON CONFLICT (user_id, agent_slug) DO UPDATE SET
                retry_at = excluded.retry_at, reset_known = excluded.reset_known
-           WHERE excluded.retry_at > cli_quota_cooldowns.retry_at""",
+           WHERE excluded.retry_at > cli_quota_cooldowns.retry_at
+              OR (cli_quota_cooldowns.reset_known = 0 AND excluded.reset_known = 1)""",
         (user_id, _quota_key(slug, profile), retry_at, int(known > now)),
     )
     return retry_at
+
+
+async def clear_limit(db, user_id: int, slug: str, profile=None) -> None:
+    """Clear an active cooldown row once a call on this CLI profile succeeds."""
+    if db is None or not user_id:
+        return
+    try:
+        await db.execute(
+            "DELETE FROM cli_quota_cooldowns WHERE user_id = ? AND agent_slug = ?",
+            (user_id, _quota_key(slug, profile)),
+        )
+        # Even a DELETE matching zero rows starts a SQLite write transaction.
+        await db.commit()
+    except Exception:
+        pass

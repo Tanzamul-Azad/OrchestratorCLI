@@ -342,7 +342,8 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         ctx = SharedContext(1, str(self.workspace), "Build a game and write tests")
         bad = json.dumps({"divisions": [{"role": "testing", "task": "Write tests", "short": "codex",
                                          "owns_files": ["game.test.js"], "independent_review": True}]})
-        with (patch.object(engine.router, "health_check_all", return_value=[
+        with (patch.object(WORKERS["codex"], "resolve_binary", return_value="codex"),
+              patch.object(engine.router, "health_check_all", return_value=[
                   ProviderHealth("codex-cli", ProviderHealthStatus.HEALTHY)]),
               patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
               patch.object(engine.router, "complete_with_fallback", return_value=(

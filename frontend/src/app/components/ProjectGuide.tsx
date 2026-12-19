@@ -2,6 +2,7 @@ import { BookOpen, ChevronRight, ArrowDownLeft } from "lucide-react";
 import { buttonClass } from "./ui/button";
 import { NativeSelect } from "./ui/field";
 import { DialogHeader, dialogClass } from "./ui/surface";
+import { formatShortcut, isMacPlatform } from "../lib/shortcuts";
 import { useEffect, useRef, useState } from "react";
 
 const topics = [
@@ -24,7 +25,7 @@ const topics = [
       ["Auto", "General questions can get a direct answer. For tasks, Orchestrator can assign one worker or split work across a team. Workers can edit files and run commands."],
       ["Team workflow", "Request a plan with assignments and checks. Use it when a change spans several parts of the project. Extra workers and reviews can increase usage."],
     ],
-    example: "Find the Achievements section in this portfolio. Which file contains it and where would a scholarship photo go?",
+    example: "Find where configuration or environment settings are loaded in this project. Cite the file path and list the key options.",
   },
   {
     title: "Accounts and models",
@@ -65,14 +66,17 @@ const topics = [
   },
   {
     title: "Keyboard shortcuts",
-    intro: "Use Ctrl on Windows. Use the Command key on macOS keyboards.",
+    intro: isMacPlatform()
+      ? "Use these shortcuts while the app is focused."
+      : "Use Ctrl on Windows and Linux. Shortcuts adapt automatically on macOS.",
     steps: [
       ["F1  /  Esc", "Open this guide or close it."],
-      ["Ctrl + K  /  Ctrl + ,", "Open search or settings."],
-      ["Ctrl + Shift + 1, 2 or 3", "Show Chat, Workspace or Monitor."],
-      ["Ctrl + Shift + N", "Start a new chat in the current project."],
-      ["Ctrl + Shift + L", "Switch between Plan only and Auto."],
-      ["Ctrl + /", "Focus the message box. Enter sends a message. Shift + Enter starts a new line."],
+      [`${formatShortcut("⌘ K")}  /  ${formatShortcut("⌘ ,")}`, "Open command palette or settings."],
+      [`${formatShortcut("⌘ B")}  /  ${formatShortcut("⌘ J")}`, "Toggle the sidebar or workspace pane."],
+      [formatShortcut("⌘ ⇧ 1 / 2 / 3"), "Show Chat, Workspace or Monitor."],
+      [formatShortcut("⌘ ⇧ N"), "Start a new chat in the current project."],
+      [formatShortcut("⌘ ⇧ L"), "Switch between Plan only and Auto."],
+      [formatShortcut("⌘ /"), "Focus the message box. Enter sends a message. Shift + Enter starts a new line."],
     ],
   },
 ];
@@ -101,12 +105,19 @@ export function ProjectGuide({ onDraft, canDraft }: {
   };
   return (
     <>
-      <button type="button" onClick={open} aria-haspopup="dialog" aria-label="What's inside (F1)" title="What's inside (F1)"
+      <button type="button" onClick={open} aria-haspopup="dialog" aria-label="Guide (F1)" title="What's inside (F1)"
         className={buttonClass("ghost", "sm", "text-accent-fg hover:bg-accent-soft hover:text-accent-fg")}>
         <BookOpen className="size-3.5" /><span className="hidden md:inline">Guide</span>
       </button>
-      <dialog ref={dialog} aria-labelledby="guide-title" data-guide
-        className={dialogClass + " h-[min(580px,90dvh)] w-[min(830px,94vw)]"}>
+      <dialog
+        ref={dialog}
+        aria-labelledby="guide-title"
+        data-guide
+        onClick={(e) => {
+          if (e.target === dialog.current) dialog.current.close();
+        }}
+        className={dialogClass + " h-[min(580px,90dvh)] w-[min(830px,94vw)]"}
+      >
         <div className="flex h-full flex-col">
           <DialogHeader title="What's inside" titleId="guide-title" icon={BookOpen} closeLabel="Close guide" onClose={() => dialog.current?.close()}>
             <span className="hidden text-xs text-fg-subtle sm:inline">F1 opens this guide</span>

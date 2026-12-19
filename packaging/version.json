@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "release_date": "2026-12-19",
-  "build_number": 20,
-  "release_notes": "Updates itself in the background; resizable, collapsible panes",
+  "build_number": 21,
+  "release_notes": "Recover interrupted tasks, read PDF and DOCX attachments, and protect editor drafts",
   "min_requirements": {
     "windows": {
       "os": "Windows 10 or later",

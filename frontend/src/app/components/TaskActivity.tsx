@@ -17,8 +17,19 @@ type Activity = {jobs: Job[]; approvals: Ticket[]};
 type Profile = {slug: string; label: string; active: number; remaining?: number; account?: string; profile: string};
 type Receipt = {slug: string; profile: string; tokens: number | null; calls: number; account: string};
 const names: Record<string,string> = {codex:"Codex", claude:"Claude", gemini:"Antigravity"};
+const agentLabel = (slug?: string) => (slug ? names[slug] ?? slug : "agent");
 
-export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; busy:boolean; openMonitor:()=>void}) {
+export function TaskActivity({
+  monitor,
+  busy,
+  openMonitor,
+  onRunCancelled,
+}: {
+  monitor: boolean;
+  busy: boolean;
+  openMonitor: () => void;
+  onRunCancelled?: (executionId?: string) => void;
+}) {
   const [data,setData] = useState<Activity>({jobs:[],approvals:[]});
   const [saving,setSaving] = useState("");
   const [offline,setOffline] = useState(false);
@@ -28,7 +39,8 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
     try {
       const res = await apiFetch("/orchestrator/activity",{signal,timeoutMs:4000});
       if (!res.ok) throw new Error();
-      const next = await res.json();
+      const next = await res.json().catch(() => null);
+      if (!next) throw new Error();
       if (!signal?.aborted && id === revision.current) {setData(next);setOffline(false);}
     } catch {if (!signal?.aborted && id === revision.current) setOffline(true);}
   }
@@ -40,8 +52,8 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
       const res = await apiFetch("/orchestrator/activity/" + ticket.id,{
         method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile}),timeoutMs:22000,
       });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.detail || "Could not confirm this choice.");
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not confirm this choice.");
       toast.success(profile ? "Resuming with the selected login." : "Stopped this task.");
     } catch (e) {toast.error(e instanceof Error ? e.message : "Refresh to check the decision.");}
     finally {await refresh();setSaving("");}
@@ -67,7 +79,7 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
       });
       const result=await r.json().catch(()=>({}));
       if(!r.ok) throw Error(typeof result.detail==="string"?result.detail:"");
-      toast.success(action==="handoff"?"Handing off to "+(names[agent ?? ""] ?? "the next agent")+".":action==="wait"?"Waiting for the quota reset.":"Stopped this task.");
+      toast.success(action==="handoff"?"Handing off to "+(agent ? agentLabel(agent) : "the next agent")+".":action==="wait"?"Waiting for the quota reset.":"Stopped this task.");
     } catch (e) {toast.error(e instanceof Error && e.message ? e.message : "Could not update this pause. Refresh and try again.");}
     finally {await refresh();setSaving("");}
   }
@@ -78,6 +90,7 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
       const r = await apiFetch("/orchestrator/runs/" + encodeURIComponent(job.execution_id) + "/cancel", { method: "POST" });
       if (!r.ok) throw Error();
       toast.info("Stopped background task.");
+      onRunCancelled?.(job.execution_id);
     } catch { toast.error("Could not stop background task."); }
     finally { await refresh(); setSaving(""); }
   }
@@ -89,40 +102,40 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
       <p className="my-1">{j.project} / {j.title} · {j.task}</p>
       {j.hold.next!=null && <p>Reported or reserved {j.hold.used?.toLocaleString()} · Next estimate {j.hold.next.toLocaleString()} · Token budget {j.hold.cap.toLocaleString()}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button disabled={!!saving||offline} className={buttonClass("primary", "sm")} onClick={()=>void decideBudget(j,true)}>
+        <button type="button" disabled={!!saving||offline} className={buttonClass("primary", "sm")} onClick={()=>void decideBudget(j,true)}>
           {j.hold.proposed>j.hold.cap?"Raise to "+j.hold.proposed.toLocaleString()+" for this run":"Resume this run"}
         </button>
-        <button disabled={!!saving||offline} className={buttonClass("secondary", "sm")} onClick={()=>void decideBudget(j,false)}>Stop pending work</button>
+        <button type="button" disabled={!!saving||offline} className={buttonClass("secondary", "sm")} onClick={()=>void decideBudget(j,false)}>Stop pending work</button>
       </div>
     </section>)}
     {data.jobs.map(j=>j.handoff && <section key={"handoff-"+j.id} aria-label="Quota handoff" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 dark:bg-amber-400/10 text-amber-950 dark:text-amber-50">
-      <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {names[j.handoff.from]} reached its limit</h3>
+      <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {agentLabel(j.handoff.from)} reached its limit</h3>
       <p className="mt-1 break-words">{j.project} / {j.title} · {j.task}</p>
       <p className="mt-1 leading-5 text-zinc-600 dark:text-zinc-300">
         Another agent needs about {j.handoff.tokens.toLocaleString()} tokens to catch up
         {j.handoff.changed_files ? ", including "+j.handoff.changed_files+(j.handoff.changed_files===1?" changed file":" changed files") : ""}.
-        {j.handoff.reset_at ? " "+names[j.handoff.from]+" resets at "+new Date(j.handoff.reset_at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+"." : " The reset time is unknown."}
+        {j.handoff.reset_at ? " "+agentLabel(j.handoff.from)+" resets at "+new Date(j.handoff.reset_at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+"." : " The reset time is unknown."}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {j.handoff.options.map(agent=><button type="button" key={agent} disabled={!!saving||offline}
           className="flex items-center gap-1 rounded-md bg-violet-700 px-3 py-2 font-medium text-white hover:bg-violet-600 disabled:opacity-60"
-          onClick={()=>void decideHandoff(j,"handoff",agent)}>Hand off to {names[agent]} <ArrowRight size={14}/></button>)}
+          onClick={()=>void decideHandoff(j,"handoff",agent)}>Hand off to {agentLabel(agent)} <ArrowRight size={14}/></button>)}
         {j.handoff.reset_at && <button type="button" disabled={!!saving||offline} className="rounded-md border border-zinc-400/60 px-3 py-2"
-          onClick={()=>void decideHandoff(j,"wait")}>Wait for {names[j.handoff.from]}</button>}
+          onClick={()=>void decideHandoff(j,"wait")}>Wait for {agentLabel(j.handoff.from)}</button>}
         <button type="button" disabled={!!saving||offline} className="rounded-md border border-zinc-400/60 px-3 py-2"
           onClick={()=>void decideHandoff(j,"stop")}>Stop task</button>
         {saving==="handoff-"+j.id && <LoaderCircle className="animate-spin self-center" size={14}/>}
       </div>
     </section>)}
     {data.approvals.map(t=><section key={t.id} aria-label="Account approval" className="border-l-4 border-amber-500 bg-amber-50 px-5 py-3 text-amber-950 dark:bg-amber-400/10 dark:text-amber-50">
-      <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {names[t.slug]} reached its limit · {t.source}</h3>
+      <h3 className="flex items-center gap-2 font-semibold"><PauseCircle size={16}/> {agentLabel(t.slug)} reached its limit · {t.source}</h3>
       <p className="mt-1 break-words">{t.project} / {t.title} · {t.task}</p>
       <p className="mt-1 leading-5 opacity-85">Share this task’s context and use another login’s quota once. Your default stays selected.
         {t.kind==="chat" && " Chat approvals expire after 90 seconds."}</p>
       <div className="mt-2 flex flex-wrap gap-2">{t.options.map(o=><button type="button" key={o.profile} disabled={!!saving || offline}
         className={buttonClass("primary", "sm", "max-w-full")}
         onClick={()=>void decide(t,o.profile)}><span className="truncate">Resume with {o.label} · {o.account}</span> <ArrowRight size={14}/></button>)}
-        <button className={buttonClass("secondary", "sm")} disabled={!!saving || offline} onClick={()=>void decide(t,null)}>Stop task</button>
+        <button type="button" className={buttonClass("secondary", "sm")} disabled={!!saving || offline} onClick={()=>void decide(t,null)}>Stop task</button>
         {saving===t.id && <Spinner className="self-center"/>}
       </div>
     </section>)}
@@ -131,8 +144,8 @@ export function TaskActivity({monitor, busy, openMonitor}: {monitor:boolean; bus
         <span role="status" className="font-medium text-fg-muted">{offline ? "Reconnecting to task monitor…" : data.jobs.length ? running+" running · "+(data.jobs.length-running)+" queued or waiting" : "No background tasks"}</span>
         {!monitor && <button type="button" onClick={openMonitor} className={buttonClass("link", "xs", "text-xs")}>Open monitor →</button>}
       </div>
-      {monitor && data.jobs.map((j,i)=><div key={i} className="mt-2 flex flex-wrap items-center gap-x-3 border-t border-line pt-2">
-        <span className="font-semibold text-accent-fg">{names[j.agent]}</span>
+      {monitor && data.jobs.map((j)=><div key={j.id} className="mt-2 flex flex-wrap items-center gap-x-3 border-t border-line pt-2">
+        <span className="font-semibold text-accent-fg">{agentLabel(j.agent)}</span>
         <span className="min-w-0 grow truncate">{j.project} / {j.title} · {j.task || "Assignment"}</span>
         <span>{j.reason || j.status}</span>
         {j.execution_id && <button type="button" disabled={!!saving || offline}
@@ -152,7 +165,8 @@ export function AccountMonitor() {
     try {
       const res=await apiFetch("/onboarding/accounts",{signal,timeoutMs:8000});
       if (!res.ok) throw new Error();
-      const next=await res.json();
+      const next=await res.json().catch(() => null);
+      if (!next) throw new Error();
       if (!signal.aborted) {setData(next); setFailed(false);}
     } catch {if (!signal.aborted) setFailed(true);}
   },15000);
@@ -167,7 +181,7 @@ export function AccountMonitor() {
           const calls=rows.reduce((s,r)=>s+r.calls,0);
           const pct=p.remaining == null ? null : Math.round(p.remaining*100);
           return <div key={p.slug+p.profile} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-2.5">
-            <div className="min-w-44 flex-1"><span className="font-medium">{names[p.slug]} · {p.label}</span>
+            <div className="min-w-44 flex-1"><span className="font-medium">{agentLabel(p.slug)} · {p.label}</span>
               {!!p.active && <span className="ml-2 text-accent-fg">Selected</span>}
               {p.account && <div className="mt-0.5 truncate text-fg-subtle" title={p.account}>{p.account}</div>}</div>
             <span className="tabular-nums">{calls} {calls===1?"call":"calls"}{tokens ? " · "+tokens.toLocaleString()+" tokens" : ""}</span>

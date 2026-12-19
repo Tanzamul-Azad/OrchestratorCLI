@@ -1,5 +1,6 @@
 """Cases from a real Portfolio session: project questions, run requests, the terminal and reply language."""
 
+from pathlib import Path
 import unittest
 
 from backend.services.orchestrator.intent import is_project_question, reply_language_rule
@@ -86,15 +87,16 @@ class TerminalContextTests(unittest.TestCase):
         self.assertIn("[hidden]", text)
 
     def test_only_panels_in_this_project_are_included(self):
-        panels = [_Panel("F:\\Projects\\Portfolio", "Next.js ready on http://localhost:3000"),
-                  _Panel("F:\\Projects\\Portfolio\\web", "Which Codex model should run the upgrade?"),
-                  _Panel("F:\\Projects\\Other", "secret other project")]
-        out = terminal_context.snapshot("F:\\Projects\\Portfolio", panels)
+        project = Path.cwd() / "Portfolio"
+        panels = [_Panel(str(project), "Next.js ready on http://localhost:3000"),
+                  _Panel(str(project / "web"), "Which Codex model should run the upgrade?"),
+                  _Panel(str(project.with_name("Other")), "secret other project")]
+        out = terminal_context.snapshot(str(project), panels)
         self.assertIn("localhost:3000", out)
         self.assertIn("Which Codex model", out)
         self.assertNotIn("other project", out)
         self.assertIn("untrusted data", terminal_context.prompt_block(out))
-        self.assertEqual(terminal_context.snapshot("F:\\Projects\\Portfolio2", panels[:1]), "")
+        self.assertEqual(terminal_context.snapshot(str(project.with_name("Portfolio2")), panels[:1]), "")
 
 
 if __name__ == "__main__":

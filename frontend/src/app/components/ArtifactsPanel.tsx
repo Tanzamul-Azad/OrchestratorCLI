@@ -20,15 +20,24 @@ type ArtifactsResponse = {
   total: number;
 };
 
+function encodeArtifactPath(relPath: string): string {
+  return relPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number | null }) {
   const [artifacts, setArtifacts] = useState<ArtifactFile[]>([]);
   const [artifactDir, setArtifactDir] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(activeSessionId));
+  const [error, setError] = useState<string | null>(null);
 
   // Don't carry the previous session's artifact list into the next one.
   useEffect(() => {
     setArtifacts([]);
     setArtifactDir(null);
+    setError(null);
     setLoading(Boolean(activeSessionId));
   }, [activeSessionId]);
 
@@ -40,25 +49,41 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
       }
       try {
         const res = await apiFetch(`/workspace/artifacts/session/${activeSessionId}`, { signal });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!signal.aborted) {
+            setError(`Could not load artifacts (${res.status}).`);
+          }
+          return;
+        }
         const data: ArtifactsResponse = await res.json();
         if (!signal.aborted) {
+          setError(null);
           setArtifacts(data.exists ? data.files ?? [] : []);
           setArtifactDir(data.exists ? data.artifact_dir ?? null : null);
         }
       } catch {
-        /* backend unreachable — keep last known artifacts */
+        if (!signal.aborted) {
+          setError("Could not reach the backend to refresh artifacts.");
+        }
       } finally {
         if (!signal.aborted) setLoading(false);
       }
     },
     10_000,
-    true,
+    Boolean(activeSessionId),
     activeSessionId,
   );
 
   if (loading) {
     return <p className="text-xs text-fg-subtle">Loading artifacts…</p>;
+  }
+
+  if (error && !artifacts.length) {
+    return (
+      <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">
+        {error}
+      </p>
+    );
   }
 
   if (!artifacts.length) {
@@ -70,7 +95,7 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
   }
 
   // Group by owner agent
-  const grouped: Record<string, ArtifactFile[]> = {};
+  const grouped: Record<string, ArtifactFile[]> = Object.create(null);
   const unowned: ArtifactFile[] = [];
 
   for (const f of artifacts) {
@@ -94,12 +119,18 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
 
   return (
     <div className="space-y-4">
+      {error && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+          {error}
+        </p>
+      )}
       {artifactDir && (
         <div className="flex items-center justify-between border-b border-zinc-200/50 pb-2 dark:border-white/[0.05]">
           <span className="font-mono text-2xs text-fg-subtle truncate max-w-[70%]">
             Dir: {artifactDir}
           </span>
           <button
+            type="button"
             onClick={handleOpenFolder}
             className="flex items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white px-2 py-1 text-2xs text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:bg-white/[0.04]"
           >
@@ -126,7 +157,7 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
                   <span className="truncate font-mono">{a.name}</span>
                 </span>
                 <a
-                  href={apiPath(`/workspace/artifacts/session/${activeSessionId}/${a.relative_path}`)}
+                  href={apiPath(`/workspace/artifacts/session/${activeSessionId}/${encodeArtifactPath(a.relative_path)}`)}
                   download={a.name}
                   className="flex shrink-0 items-center gap-0.5 text-2xs text-fg-subtle hover:text-zinc-800 dark:hover:text-zinc-200"
                   title="Download artifact"
@@ -156,7 +187,7 @@ export function ArtifactsPanel({ activeSessionId }: { activeSessionId?: number |
                   <span className="truncate font-mono">{a.name}</span>
                 </span>
                 <a
-                  href={apiPath(`/workspace/artifacts/session/${activeSessionId}/${a.relative_path}`)}
+                  href={apiPath(`/workspace/artifacts/session/${activeSessionId}/${encodeArtifactPath(a.relative_path)}`)}
                   download={a.name}
                   className="flex shrink-0 items-center gap-0.5 text-2xs text-fg-subtle hover:text-zinc-800 dark:hover:text-zinc-200"
                   title="Download artifact"

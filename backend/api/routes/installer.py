@@ -18,7 +18,6 @@ from backend.api.dependencies import get_current_user_id
 from backend.services.cli_installer import (
     CLIInstallEvent,
     InstallStatus,
-    detect_node,
     get_cli_installer_service,
 )
 
@@ -94,7 +93,7 @@ async def get_installer_status(
 ) -> InstallerStatusResponse:
     """Return Node.js status and install status for all registered CLIs."""
     svc = get_cli_installer_service()
-    raw = svc.status_all()
+    raw = await svc.status_all_async()
     n = raw["node"]
     return InstallerStatusResponse(
         node=NodeStatusResponse(**n),
@@ -120,8 +119,7 @@ async def install_node(
         except Exception as exc:
             err = CLIInstallEvent("node", InstallStatus.ERROR, str(exc), 100)
             yield _event_to_sse(err)
-        finally:
-            yield _done_event("node")
+        yield _done_event("node")
 
     return StreamingResponse(
         _stream(),
@@ -151,8 +149,7 @@ async def install_single_cli(
         except Exception as exc:
             err = CLIInstallEvent(slug, InstallStatus.ERROR, str(exc), 100)
             yield _event_to_sse(err)
-        finally:
-            yield _done_event(slug)
+        yield _done_event(slug)
 
     return StreamingResponse(
         _stream(),
@@ -182,8 +179,7 @@ async def install_all_clis(
         except Exception as exc:
             err = CLIInstallEvent("all", InstallStatus.ERROR, str(exc), 100)
             yield _event_to_sse(err)
-        finally:
-            yield _done_event("all")
+        yield _done_event("all")
 
     return StreamingResponse(
         _stream(),
@@ -209,17 +205,7 @@ async def verify_cli(
             detail=f"Unknown CLI slug: {slug}",
         )
     entry = entry_list[0]
-    result = svc.verify(slug)
-    return CLIStatusResponse(
-        slug=slug,
-        name=entry.get("name", slug),
-        installed=result.installed,
-        version=result.version,
-        bin_path=result.bin_path,
-        node_required=entry.get("node_required", True),
-        api_only=not entry.get("node_required", True),
-        description=entry.get("description", ""),
-        specialties=entry.get("specialties", []),
-        npm_package=entry.get("npm_package") or entry.get("package"),
-        fallback_doc_url=entry.get("fallback_doc_url", ""),
-    )
+    result = None
+    if entry.get("node_required", True) or entry.get("bin_name"):
+        result = await svc.verify_async(slug)
+    return CLIStatusResponse(**svc.entry_status(entry, result))

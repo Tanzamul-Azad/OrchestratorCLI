@@ -67,9 +67,15 @@ if(!manifest.includes(file) || !manifest.includes(hash(installer,"sha512","base6
   throw new Error("Installer does not match its update manifest.");
 }
 const digest = hash(installer);
+process.env.BETA_VERSION = version;
 process.env.BETA_SHA256 = digest;
 process.env.BETA_BYTES = String(fs.statSync(installer).size);
 npm("downloader_page","run","build","--","--mode","windows-beta","--outDir",site);
+const page = fs.readFileSync(path.join(site, "index.html"), "utf8");
+if (!page.includes("./downloads/" + file) || !page.includes(digest)) {
+  throw new Error("Staged download link or checksum does not match the candidate.");
+}
+fs.writeFileSync(path.join(site, "_redirects"), "/download /downloads/" + file + " 302\n");
 const downloads=path.join(site,"downloads");
 fs.mkdirSync(downloads,{recursive:true});
 const target=path.join(downloads,file);

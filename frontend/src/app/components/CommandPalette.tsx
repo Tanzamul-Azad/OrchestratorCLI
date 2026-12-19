@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
+  Columns2,
   Cpu,
   Layers,
   Moon,
@@ -16,6 +17,7 @@ import { toast } from "sonner";
 import { apiFetch, healthCheckUrl } from "../lib/api";
 import { formatShortcut } from "../lib/shortcuts";
 import { useTheme } from "./theme";
+import { type View } from "./TopBar";
 import { Kbd } from "./ui/badge";
 
 export type Cmd = {
@@ -31,11 +33,13 @@ export function CommandPalette({
   open,
   onClose,
   onView,
+  onOpenSettingsTab,
   onNewChat,
 }: {
   open: boolean;
   onClose: () => void;
-  onView: (v: "chat" | "processes" | "settings") => void;
+  onView: (v: View) => void;
+  onOpenSettingsTab?: (tab: string) => void;
   onNewChat?: () => void | Promise<void>;
 }) {
   const { theme, toggle } = useTheme();
@@ -45,23 +49,29 @@ export function CommandPalette({
 
   const items: Cmd[] = useMemo(
     () => [
-      { id: "chat", label: "Open chat", group: "Navigate", icon: MessageSquare, run: () => onView("chat") },
+      { id: "split", label: "Open workspace", hint: formatShortcut("⌘ ⇧ 2"), group: "Navigate", icon: Columns2, run: () => onView("split") },
+      { id: "chat", label: "Open chat", hint: formatShortcut("⌘ ⇧ 1"), group: "Navigate", icon: MessageSquare, run: () => onView("chat") },
       { id: "new", label: "New chat", hint: formatShortcut("⌘ ⇧ N"), group: "Navigate", icon: MessageSquare, run: () => { void onNewChat?.(); onClose(); } },
       { id: "proc", label: "Open Monitor", hint: formatShortcut("⌘ ⇧ P"), group: "Navigate", icon: Workflow, run: () => onView("processes") },
       { id: "set", label: "Open settings", hint: formatShortcut("⌘ ,"), group: "Navigate", icon: SettingsIcon, run: () => onView("settings") },
       { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, group: "Appearance", icon: theme === "dark" ? Sun : Moon, run: () => toggle() },
       { id: "health", label: "Check backend health", group: "Setup", icon: Plug, run: () => { void apiFetch(healthCheckUrl()).then((r) => (r.ok ? toast.success("Backend healthy") : toast.error(`Backend error (${r.status})`))).catch(() => toast.error("Backend unreachable")); onClose(); } },
-      { id: "orch", label: "Orchestrator settings", group: "Setup", icon: Cpu, run: () => onView("settings") },
-      { id: "ctx", label: "Workspace context", group: "Setup", icon: Layers, run: () => onView("processes") },
+      { id: "orch", label: "Orchestrator settings", group: "Setup", icon: Cpu, run: () => (onOpenSettingsTab ? onOpenSettingsTab("orchestrator") : onView("settings")) },
+      { id: "ctx", label: "Workspace context", group: "Setup", icon: Layers, run: () => onOpenSettingsTab ? onOpenSettingsTab("context") : onView("processes") },
     ],
-    [theme, toggle, onView, onNewChat, onClose]
+    [theme, toggle, onView, onOpenSettingsTab, onNewChat, onClose]
   );
 
   useEffect(() => {
     if (open) {
       setQ("");
       setSelected(0);
-      setTimeout(() => inputRef.current?.focus(), 30);
+      const previous = document.activeElement;
+      const frame = requestAnimationFrame(() => inputRef.current?.focus());
+      return () => {
+        cancelAnimationFrame(frame);
+        if (previous instanceof HTMLElement) previous.focus();
+      };
     }
   }, [open]);
 
@@ -80,11 +90,14 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
       if (e.key === "Escape") {
         onClose();
+      } else if (e.target !== inputRef.current) {
+        return;
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelected((s) => Math.min(s + 1, ordered.length - 1));
+        setSelected((s) => Math.max(0, Math.min(s + 1, ordered.length - 1)));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setSelected((s) => Math.max(s - 1, 0));

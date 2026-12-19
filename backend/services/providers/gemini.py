@@ -62,7 +62,7 @@ class GeminiProvider(LLMProvider):
         url = f"{GEMINI_BASE}/models"
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.get(url, params={"key": config.api_key})
+                resp = await client.get(url, headers={"x-goog-api-key": config.api_key})
             latency = int((time.perf_counter() - started) * 1000)
             if resp.status_code == 200:
                 return ProviderHealth(
@@ -94,12 +94,19 @@ class GeminiProvider(LLMProvider):
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
                 url,
-                params={"key": config.api_key},
+                headers={"x-goog-api-key": config.api_key},
                 json={
                     "contents": self._contents(request),
                     "generationConfig": self._generation_config(request),
                 },
             )
+            if resp.status_code == 429:
+                from .cli_llm import ProviderLimitError
+                from .http_llm import _parse_retry_after
+                raise ProviderLimitError(
+                    f"{self.display_name}: rate limit exceeded (HTTP 429)",
+                    reset_at=_parse_retry_after(resp.headers.get("retry-after")),
+                )
             resp.raise_for_status()
             data = resp.json()
 
@@ -133,12 +140,20 @@ class GeminiProvider(LLMProvider):
             async with client.stream(
                 "POST",
                 url,
-                params={"key": config.api_key, "alt": "sse"},
+                headers={"x-goog-api-key": config.api_key},
+                params={"alt": "sse"},
                 json={
                     "contents": self._contents(request),
                     "generationConfig": self._generation_config(request),
                 },
             ) as resp:
+                if resp.status_code == 429:
+                    from .cli_llm import ProviderLimitError
+                    from .http_llm import _parse_retry_after
+                    raise ProviderLimitError(
+                        f"{self.display_name}: rate limit exceeded (HTTP 429)",
+                        reset_at=_parse_retry_after(resp.headers.get("retry-after")),
+                    )
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):

@@ -1,8 +1,8 @@
 import { AccountProfiles } from "./AccountProfiles";
 import { FolderPickerModal } from "./FolderPickerModal";
-import { activateProject, gitStatusPoller } from "../lib/appPollers";
+import { activateProject } from "../lib/appPollers";
 import { notifySessionsChanged } from "../lib/sessionsBus";
-import { createContext, useContext, useState, useEffect, useMemo } from "react";
+import { createContext, useCallback, useContext, useState, useEffect, useMemo, useRef } from "react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
 import {
@@ -29,13 +29,17 @@ import {
   Type,
   Wrench,
 } from "lucide-react";
-import { ACCENT_COLORS, useStore, type AuthMethod, type Provider } from "./store";
+import { ACCENT_COLORS, useStore, type AuthMethod, type Provider, type SyncState } from "./store";
 import { OrchestratorLogo } from "./OrchestratorLogo";
 import { useTheme } from "./theme";
 import { Dropdown } from "./Sidebar";
 import { TerminalCard, type CliRuntime } from "./TerminalCard";
 import { ContextDropzone, type CtxFile } from "./ContextDropzone";
-import { apiFetch, apiPath, readSseJsonStream } from "../lib/api";
+import { apiFetch, readSseJsonStream } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
+import { usePolling } from "../lib/usePolling";
+import { writeSettings } from "../lib/settingsWrites";
+import { mapSharedFilesToCtx, type SharedContextResponse } from "../lib/workspaceContext";
 import { orchestratorToApiPayload } from "../lib/orchestratorConfig";
 import { CliInstallHint } from "./CliInstallHint";
 import { SessionHistory } from "./SessionHistory";
@@ -73,51 +77,81 @@ const TABS: { id: Tab; label: string; icon: typeof Folder; desc: string }[] = [
   { id: "about", label: "About", icon: Info, desc: "Version · license · credits" },
 ];
 
+const TAB_IDS = new Set<string>(TABS.map((t) => t.id));
+
+function isValidTab(value?: string): value is Tab {
+  return typeof value === "string" && TAB_IDS.has(value);
+}
+
+function SyncIndicator({
+  syncState,
+  retrySync,
+}: {
+  syncState: SyncState;
+  retrySync: () => void;
+}) {
+  if (syncState === "synced") {
+    return (
+      <span className="flex items-center gap-1.5 text-2xs font-medium normal-case tracking-normal text-fg-subtle">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        Saved
+      </span>
+    );
+  }
+  if (syncState === "saving") {
+    return (
+      <span className="flex items-center gap-1.5 text-2xs font-medium normal-case tracking-normal text-fg-subtle">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500 motion-safe:animate-pulse" />
+        Saving...
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={retrySync}
+      className="flex items-center gap-1.5 rounded-xs text-2xs font-semibold normal-case tracking-normal text-red-700 hover:underline dark:text-red-300"
+      title="Settings sync failed. Click to retry."
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+      Not saved — Retry
+    </button>
+  );
+}
+
 export function Settings({
   onClose,
   clis = [],
+  initialTab,
+  onRuntime,
+  activeSessionId = null,
+  parallelism,
+  onSessionsCleared,
 }: {
   onClose: () => void;
   clis?: CliRuntime[];
+  initialTab?: string;
+  onRuntime?: (providerId: number | undefined, runtimeId: number | undefined) => void;
+  activeSessionId?: number | null;
+  parallelism?: number;
+  onSessionsCleared?: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>("providers");
-  const { syncState, retrySync } = useStore();
+  const [tab, setTab] = useState<Tab>(() => (isValidTab(initialTab) ? initialTab : "providers"));
+  const { syncState, retrySync, orchestrator } = useStore();
+  const effectiveParallelism = parallelism ?? orchestrator.parallelism;
 
-  const SyncIndicator = () => {
-    if (syncState === "synced") {
-      return (
-        <span className="flex items-center gap-1.5 text-2xs font-medium normal-case tracking-normal text-fg-subtle">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          Saved
-        </span>
-      );
+  useEffect(() => {
+    if (isValidTab(initialTab)) {
+      setTab(initialTab);
     }
-    if (syncState === "saving") {
-      return (
-        <span className="flex items-center gap-1.5 text-2xs font-medium normal-case tracking-normal text-fg-subtle">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 motion-safe:animate-pulse" />
-          Saving...
-        </span>
-      );
-    }
-    return (
-      <button
-        onClick={retrySync}
-        className="flex items-center gap-1.5 rounded-xs text-2xs font-semibold normal-case tracking-normal text-red-700 hover:underline dark:text-red-300"
-        title="Settings sync failed. Click to retry."
-      >
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
-        Not saved — Retry
-      </button>
-    );
-  };
+  }, [initialTab]);
 
   return (
     <div className="h-full min-h-0 overflow-hidden">
       <div className="mx-auto flex h-full max-w-[1200px] flex-col md:flex-row">
         {/* Mobile: horizontal scrollable tab bar */}
         <div className="flex w-full shrink-0 items-center justify-between border-b border-line bg-surface-panel px-3 py-2 md:hidden">
-          <div className="flex items-center gap-1 overflow-x-auto scrollbar-hide">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-hide">
             <button
               onClick={onClose}
               aria-label="Back"
@@ -142,7 +176,7 @@ export function Settings({
             ))}
           </div>
           <div className="pl-2 shrink-0">
-            <SyncIndicator />
+            <SyncIndicator syncState={syncState} retrySync={retrySync} />
           </div>
         </div>
 
@@ -156,7 +190,7 @@ export function Settings({
           </button>
           <div className="flex items-center justify-between px-2 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             <span>Settings</span>
-            <SyncIndicator />
+            <SyncIndicator syncState={syncState} retrySync={retrySync} />
           </div>
           <div className="mt-3 space-y-0.5">
             {TABS.map((t) => (
@@ -195,12 +229,19 @@ export function Settings({
             {tab === "providers" && <ProvidersPanel />}
             {tab === "cli-setup" && <CliSetupPanel />}
             {tab === "custom-cli" && <CustomCliPanel />}
-            {tab === "terminals" && <TerminalsPanel clis={clis} />}
+            {tab === "terminals" && (
+              <TerminalsPanel
+                clis={clis}
+                onRuntime={onRuntime}
+                sessionId={activeSessionId}
+                parallelism={effectiveParallelism}
+              />
+            )}
             {tab === "orchestrator" && <OrchestratorPanel />}
-            {tab === "context" && <ContextPanel />}
+            {tab === "context" && <ContextPanel agentCount={clis.length} />}
             {tab === "notifications" && <NotificationsPanel />}
             {tab === "shortcuts" && <ShortcutsPanel />}
-            {tab === "sessions" && <SessionsPanel />}
+            {tab === "sessions" && <SessionsPanel onSessionsCleared={onSessionsCleared} />}
             {tab === "privacy" && <PrivacyPanel />}
             {tab === "about" && <AboutPanel />}
           </motion.div>
@@ -272,7 +313,7 @@ async function saveSettingsPreferences(
   successMessage: string,
 ) {
   try {
-    const res = await apiFetch("/settings", {
+    const res = await writeSettings("/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ preferences }),
@@ -339,15 +380,31 @@ function GeneralPanel() {
   const [pathValidating, setPathValidating] = useState(false);
   const [pathError, setPathError] = useState<string | null>(null);
   const [browseOpen, setBrowseOpen] = useState(false);
+  const validationRequest = useRef(0);
+  const applyingPath = useRef(false);
+
+  useEffect(() => {
+    validationRequest.current++;
+    setPathValidating(false);
+    setEditingPath(workspace?.path || "");
+    setPathValid(workspace?.path ? true : null);
+    setPathError(null);
+  }, [workspace?.path]);
 
   const handleValidatePath = async (path: string) => {
+    const request = ++validationRequest.current;
     const trimmed = path.trim();
     if (!trimmed) { setPathValid(null); setPathError(null); return; }
     setPathValidating(true);
     try {
-      const res = await apiFetch(`/workspace/validate-path?path=${encodeURIComponent(trimmed)}`, { timeoutMs: 10_000 });
+      const res = await apiFetch(
+        `/workspace/validate-path?path=${encodeURIComponent(trimmed)}&require_existing=true`,
+        { timeoutMs: 10_000 },
+      );
+      if (request !== validationRequest.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (request !== validationRequest.current) return;
         setPathValid(!!data.valid);
         setPathError(data.error || null);
         if (data.valid) {
@@ -361,15 +418,20 @@ function GeneralPanel() {
         toast.error("Validation service error.");
       }
     } catch {
+      if (request !== validationRequest.current) return;
       setPathValid(false);
       setPathError("Validation service offline.");
       toast.error("Validation service offline.");
     } finally {
-      setPathValidating(false);
+      if (request === validationRequest.current) setPathValidating(false);
     }
   };
 
   const saveFolder = async (path: string) => {
+    if (applyingPath.current) return;
+    applyingPath.current = true;
+    validationRequest.current++;
+    setPathValidating(false);
     try {
       const project = await activateProject(path, "");
       setWorkspace({path: project.path, name: project.name});
@@ -377,18 +439,23 @@ function GeneralPanel() {
       setPathValid(true);
       setPathError(null);
       notifySessionsChanged();
-      gitStatusPoller.refresh();
       toast.success("Project opened.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Cannot open project.");
+    } finally {
+      applyingPath.current = false;
     }
   };
 
   const handlePickFolder = async () => {
     const pick = window.electronAPI?.selectWorkspaceFolder;
     if (pick) {
-      const path = await pick();
-      if (path?.trim()) await saveFolder(path.trim());
+      try {
+        const path = await pick();
+        if (path?.trim()) await saveFolder(path.trim());
+      } catch {
+        setBrowseOpen(true);
+      }
       return;
     }
     setBrowseOpen(true);
@@ -429,7 +496,10 @@ function GeneralPanel() {
             <div className="flex items-center gap-2">
               <input
                 value={editingPath}
+                aria-label="Workspace folder"
                 onChange={(e) => {
+                  validationRequest.current++;
+                  setPathValidating(false);
                   setEditingPath(e.target.value);
                   setPathValid(null);
                   setPathError(null);
@@ -511,13 +581,15 @@ function GeneralPanel() {
                 key={c}
                 type="button"
                 aria-pressed={active}
+                aria-label={`Use ${c} accent`}
                 title={`Use ${c} accent`}
                 onClick={() => setPrefs((p) => ({ ...p, accentColor: c }))}
-                className="flex h-5 w-5 items-center justify-center rounded-full ring-2 transition hover:ring-zinc-300 dark:hover:ring-white/30"
-                style={{
-                  background: c,
-                  boxShadow: active ? `0 0 0 2px ${c}66` : undefined,
-                }}
+                className={`flex h-5 w-5 items-center justify-center rounded-full transition ${
+                  active
+                    ? "ring-2 ring-fg ring-offset-2 ring-offset-surface-panel"
+                    : "ring-1 ring-black/15 hover:scale-110 dark:ring-white/20"
+                }`}
+                style={{ background: c }}
               >
                 {active && <Check className="h-3 w-3 text-white" />}
               </button>
@@ -527,17 +599,17 @@ function GeneralPanel() {
         </Row>
       </div>
       <ApplyButton
-        onClick={() =>
-          saveSettingsPreferences(
-            {
-              "ui.prefs.fontSize": prefs.fontSize,
-              "ui.prefs.accentColor": prefs.accentColor,
-              "ui.workspace.path": workspace?.path ?? "",
-              "ui.workspace.name": workspace?.name ?? "",
-            },
-            "General settings saved.",
-          )
-        }
+        onClick={() => {
+          const payload: Record<string, unknown> = {
+            "ui.prefs.fontSize": prefs.fontSize,
+            "ui.prefs.accentColor": prefs.accentColor,
+          };
+          if (workspace?.path && workspace?.name) {
+            payload["ui.workspace.path"] = workspace.path;
+            payload["ui.workspace.name"] = workspace.name;
+          }
+          return saveSettingsPreferences(payload, "General settings saved.");
+        }}
       />
       <FolderPickerModal
         open={browseOpen}
@@ -553,7 +625,9 @@ function GeneralPanel() {
 const KEY_HELP: Record<string, { url: string; label: string }> = {
   grok: { url: "https://console.x.ai/", label: "console.x.ai → API Keys" },
   gemini: { url: "https://aistudio.google.com/apikey", label: "aistudio.google.com → Get API key" },
+  "gemini-api": { url: "https://aistudio.google.com/apikey", label: "aistudio.google.com → Get API key" },
   deepseek: { url: "https://platform.deepseek.com/api_keys", label: "platform.deepseek.com → API keys" },
+  "deepseek-api": { url: "https://platform.deepseek.com/api_keys", label: "platform.deepseek.com → API keys" },
   claude: { url: "https://console.anthropic.com/settings/keys", label: "console.anthropic.com → API keys" },
   codex: { url: "https://platform.openai.com/api-keys", label: "platform.openai.com → API keys" },
   kimi: { url: "https://platform.moonshot.ai/console/api-keys", label: "platform.moonshot.ai → API keys" },
@@ -614,7 +688,7 @@ function ProvidersPanel() {
             cliAuth={cliAuthMap[p.id]}
             onOpenWizard={() => setOnboarded(false)}
             onChange={(np) =>
-              setProviders((prev) => prev.map((x) => (x.id === p.id ? np : x)))
+              setProviders((prev) => prev.map((x) => (x.id === p.id ? { ...x, ...np } : x)))
             }
           />
         ))}
@@ -640,38 +714,37 @@ function ProviderRow({
   p: Provider;
   cliAuth?: CliAuthStatus;
   onOpenWizard?: () => void;
-  onChange: (p: Provider) => void;
+  onChange: (p: Partial<Provider>) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState(false);
   const [secret, setSecret] = useState("");
-  const [hasStoredCredential, setHasStoredCredential] = useState(p.configured);
+  const [hasStoredCredential, setHasStoredCredential] = useState(false);
+  const [credentialError, setCredentialError] = useState(false);
+  const toggling = useRef(false);
   const [busy, setBusy] = useState(false);
   // B-HIGH-04: loading state while credentials are being fetched from backend.
   const [credLoading, setCredLoading] = useState(false);
 
   useEffect(() => {
-    setHasStoredCredential(p.configured);
-  }, [p.configured]);
-
-  useEffect(() => {
+    setSecret("");
+    setShow(false);
     if (!open || !p.dbId) return;
     let cancelled = false;
     setCredLoading(true);
+    setCredentialError(false);
+    setHasStoredCredential(false);
     void (async () => {
       try {
-        const r = await apiFetch(`/providers/${p.dbId}/credentials`);
-        if (r.ok && !cancelled) {
+        const r = await apiFetch(`/providers/${p.dbId}/credentials?credential_name=default`);
+        if (r.status === 404) return;
+        if (!r.ok) throw new Error();
+        if (!cancelled) {
           const j = await r.json();
-          const key = (j.api_key as string) || "";
-          setSecret(key === "***" ? "" : key);
-          setHasStoredCredential(Boolean(j.has_credentials));
+          if (!cancelled) setHasStoredCredential(Boolean(j.has_credentials));
         }
       } catch {
-        if (!cancelled) {
-          setSecret("");
-          setHasStoredCredential(p.configured);
-        }
+        if (!cancelled) setCredentialError(true);
       } finally {
         if (!cancelled) setCredLoading(false);
       }
@@ -683,24 +756,22 @@ function ProviderRow({
 
 
   const persistEnabled = async (v: boolean) => {
-    // Optimistic update
-    onChange({ ...p, enabled: v });
-    if (p.dbId) {
-      try {
-        const r = await apiFetch(`/providers/${p.dbId}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ is_enabled: v }),
-        });
-        if (!r.ok) {
-          console.error("Failed to persist enabled state", await r.text());
-          // Rollback on failure
-          onChange({ ...p, enabled: !v });
-        }
-      } catch (e) {
-        console.error("Network error persisting enabled state", e);
-        onChange({ ...p, enabled: !v });
-      }
+    if (toggling.current || busy) return;
+    if (!p.dbId) return toast.error("Provider unavailable. Reconnect to the local engine.");
+    toggling.current = true;
+    onChange({ enabled: v });
+    try {
+      const r = await apiFetch(`/providers/${p.dbId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_enabled: v }),
+      });
+      if (!r.ok) throw new Error();
+    } catch {
+      toast.error(`Could not update ${p.name}. Please retry.`);
+      onChange({ enabled: !v });
+    } finally {
+      toggling.current = false;
     }
   };
 
@@ -736,17 +807,35 @@ function ProviderRow({
           throw new Error(await r.text());
         }
         nextConfigured = true;
+        setSecret("");
+        setShow(false);
+        setCredentialError(false);
         setHasStoredCredential(true);
       } else if (p.authMethod === "account") {
         nextConfigured = Boolean(cliAuth?.loggedIn);
       } else if (p.authMethod === "api_key" || p.authMethod === "bearer") {
-        nextConfigured = hasStoredCredential || p.configured;
+        nextConfigured = credentialError ? p.configured : hasStoredCredential;
       } else if (p.authMethod === "ssh") {
         nextConfigured = Boolean(p.endpoint?.trim()) || p.configured;
       } else if (p.authMethod === "oauth") {
         nextConfigured = p.configured;
       }
-      onChange({ ...p, configured: nextConfigured });
+      const prefRes = await writeSettings("/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          preferences: {
+            [`cli.${p.id}.dailyCap`]: p.dailyCap,
+            [`cli.${p.id}.authMethod`]: p.authMethod,
+            [`cli.${p.id}.model`]: p.model,
+            [`cli.${p.id}.configured`]: nextConfigured,
+          },
+        }),
+      });
+      if (!prefRes.ok) {
+        throw new Error(await parseApiError(prefRes));
+      }
+      onChange({ configured: nextConfigured });
       toast.success(`${p.name} settings saved.`);
     } catch (e) {
       console.error(e);
@@ -758,16 +847,19 @@ function ProviderRow({
 
   const revoke = async () => {
     if (!p.dbId) return;
-    if (!confirm(`Are you sure you want to revoke/delete the stored credentials for ${p.name}?`)) {
+    if (!confirm(`Delete the saved default API key for ${p.name}?`)) {
       return;
     }
     setBusy(true);
     try {
-      await apiFetch(`/providers/${p.dbId}/credentials`, { method: "DELETE" });
+      const res = await apiFetch(`/providers/${p.dbId}/credentials?credential_name=default`, { method: "DELETE" });
+      if (!res.ok) {
+        throw new Error(await parseApiError(res));
+      }
       setSecret("");
       setHasStoredCredential(false);
-      onChange({ ...p, configured: false });
-      toast.success(`${p.name} credentials revoked.`);
+      onChange({ configured: false });
+      toast.success(`${p.name} default key removed from this app.`);
     } catch (e) {
       console.error(e);
       toast.error(`Could not revoke ${p.name} credentials.`);
@@ -778,39 +870,33 @@ function ProviderRow({
 
   return (
     <div className="overflow-hidden rounded-xl border border-zinc-200/70 bg-white/60 dark:border-white/[0.06] dark:bg-zinc-950/40">
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => setOpen((o) => !o)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setOpen((o) => !o);
-          }
-        }}
-        className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
-      >
-        <span className={`${p.color} font-mono text-lg leading-none`}>{p.glyph}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-ui text-fg">{p.name}</span>
-            <span
-              className={`shrink-0 rounded-md border px-1.5 py-0.5 text-2xs font-medium ${
-                p.configured
-                  ? "border-emerald-300/40 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300"
-                  : "border-amber-300/40 bg-amber-50 text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/[0.08] dark:text-amber-300"
-              }`}
-            >
-              {p.configured ? "Configured" : "Needs setup"}
+      <div className="flex w-full items-center gap-3 pr-4">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left"
+        >
+          <span className={`${p.color} font-mono text-lg leading-none`}>{p.glyph}</span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span className="truncate text-ui text-fg">{p.name}</span>
+              <span
+                className={`shrink-0 rounded-md border px-1.5 py-0.5 text-2xs font-medium ${
+                  p.configured
+                    ? "border-emerald-300/40 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300"
+                    : "border-amber-300/40 bg-amber-50 text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/[0.08] dark:text-amber-300"
+                }`}
+              >
+                {p.configured ? "Configured" : "Needs setup"}
+              </span>
             </span>
-          </div>
-          <div className="mt-0.5 truncate font-mono text-2xs text-fg-subtle">
-            {p.authMethod === "api_key" ? `API key · ${p.model} · $${p.dailyCap}/day cap` : "CLI account · provider limits apply"}
-          </div>
-        </div>
-        <div onClick={(e) => e.stopPropagation()}>
-          <Toggle on={p.enabled} onChange={persistEnabled} label={`Use ${p.name}`} />
-        </div>
+            <span className="mt-0.5 block truncate font-mono text-2xs text-fg-subtle">
+              {p.authMethod === "api_key" ? `API key · ${p.model} · $${p.dailyCap}/day cap` : "CLI account · provider limits apply"}
+            </span>
+          </span>
+        </button>
+        <Toggle on={p.enabled} onChange={persistEnabled} label={`Use ${p.name}`} />
       </div>
       {open && (
         <div className="space-y-3 border-t border-zinc-200/70 bg-zinc-50/40 px-4 py-4 dark:border-white/[0.05] dark:bg-black/30">
@@ -889,16 +975,20 @@ function ProviderRow({
                   type={show ? "text" : "password"}
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
-                  placeholder={p.configured ? "••••••••••••••••" : "Enter API key"}
+                  aria-label={`${p.name} API key`}
+                  placeholder={hasStoredCredential ? "Key saved. Enter a replacement" : "Enter API key"}
                   className={inp + " font-mono flex-1"}
                 />
                 <button
+                  type="button"
+                  aria-label={show ? "Hide API key" : "Show API key"}
                   onClick={() => setShow((s) => !s)}
                   className="rounded-md border border-zinc-200/70 bg-white p-2 text-fg-subtle dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300"
                 >
                   {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
               </div>
+              {credentialError && <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-300">Could not check for a saved key. Reopen this provider to retry.</p>}
               {KEY_HELP[p.id] && (
                 <a
                   href={KEY_HELP[p.id].url}
@@ -928,14 +1018,16 @@ function ProviderRow({
           )}
           {!credLoading && (
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={busy || !p.dbId}
-              onClick={() => void revoke()}
-              className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2 py-1 text-xs text-rose-700 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
-            >
-              <Trash2 className="h-3 w-3" /> Revoke
-            </button>
+            {p.authMethod !== "account" && p.authMethod !== "oauth" && (
+              <button
+                type="button"
+                disabled={busy || !p.dbId || !hasStoredCredential}
+                onClick={() => void revoke()}
+                className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2 py-1 text-xs text-rose-700 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" /> Remove saved key
+              </button>
+            )}
             <button
               type="button"
               disabled={busy || !p.dbId}
@@ -954,9 +1046,20 @@ function ProviderRow({
   );
 }
 
-function TerminalsPanel({ clis }: { clis: CliRuntime[] }) {
+function TerminalsPanel({
+  clis,
+  onRuntime,
+  sessionId = null,
+  parallelism = 4,
+}: {
+  clis: CliRuntime[];
+  onRuntime?: (providerId: number | undefined, runtimeId: number | undefined) => void;
+  sessionId?: number | null;
+  parallelism?: number;
+}) {
   const [filter, setFilter] = useState<"all" | "executing" | "idle" | "limited" | "permission">("all");
   const filtered = clis.filter((c) => (filter === "all" ? true : c.state === filter));
+  const activeRuntimes = clis.filter((c) => c.runtimeId != null).length;
 
   return (
     <>
@@ -988,7 +1091,15 @@ function TerminalsPanel({ clis }: { clis: CliRuntime[] }) {
         {filtered.map((c) => (
           // lazyConnect: opening this tab must not spawn a PTY per provider —
           // each card offers "Connect terminal" on demand instead.
-          <TerminalCard key={c.id} cli={c} defaultMenuOpen={false} lazyConnect />
+          <TerminalCard
+            key={c.id}
+            cli={c}
+            defaultMenuOpen={false}
+            lazyConnect
+            onRuntime={onRuntime}
+            sessionId={sessionId}
+            spawnAllowed={activeRuntimes < parallelism || c.runtimeId != null}
+          />
         ))}
         {filtered.length === 0 && (
           <div className="col-span-full rounded-xl border border-dashed border-zinc-300/70 bg-zinc-50/50 px-6 py-10 text-center text-xs text-fg-subtle dark:border-white/10 dark:bg-white/[0.02]">
@@ -1163,11 +1274,35 @@ function OrchestratorPanel() {
         <Row title="Reset defaults" desc="Restore orchestrator routing configuration">
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               if (!confirm("Reset the orchestrator model, routing, and caps to defaults?")) return;
-              void apiFetch("/orchestrator/config/reset", { method: "POST" }).then(() =>
-                window.location.reload()
-              );
+              try {
+                const res = await writeSettings("/orchestrator/config/reset", { method: "POST" });
+                if (!res.ok) throw new Error(await parseApiError(res));
+                setOrchestrator({
+                  model: "auto", routingStrategy: "specialty", parallelism: 4,
+                  autoFailover: true, globalDailyCap: 80,
+                });
+                const saved = await writeSettings("/settings", {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    preferences: {
+                      "ui.orchestrator.model": "auto",
+                      "ui.orchestrator.routingStrategy": "specialty",
+                      "ui.orchestrator.parallelism": 4,
+                      "ui.orchestrator.autoFailover": true,
+                      "ui.orchestrator.globalDailyCap": 80,
+                    },
+                  }),
+                });
+                if (!saved.ok) throw new Error(await parseApiError(saved));
+                toast.success("Orchestrator defaults restored.");
+              } catch (err) {
+                toast.error(
+                  err instanceof Error ? err.message : "Could not reset orchestrator settings.",
+                );
+              }
             }}
             className="rounded-md border border-zinc-300 px-3 py-1 font-mono text-2xs hover:bg-zinc-50 dark:border-white/10 dark:hover:bg-white/5"
           >
@@ -1178,7 +1313,7 @@ function OrchestratorPanel() {
       <ApplyButton
         onClick={async () => {
           try {
-            const res = await apiFetch("/orchestrator/config", {
+            const res = await writeSettings("/orchestrator/config", {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(orchestratorToApiPayload(orchestrator)),
@@ -1204,55 +1339,71 @@ function OrchestratorPanel() {
   );
 }
 
-function ContextPanel() {
-  const { prefs, setPrefs } = useStore();
+function ContextPanel({ agentCount = 0 }: { agentCount?: number }) {
+  const { prefs, setPrefs, workspace } = useStore();
   const [files, setFiles] = useState<CtxFile[]>([]);
+  const [loadError, setLoadError] = useState(false);
+  const requestRef = useRef(0);
+
+  const loadSharedFiles = useCallback(async (signal?: AbortSignal) => {
+    const request = ++requestRef.current;
+    try {
+      const r = await apiFetch("/workspace/shared", { cache: "no-store", signal });
+      if (!r.ok) throw new Error();
+      const data = (await r.json()) as SharedContextResponse;
+      if (request !== requestRef.current || signal?.aborted) return;
+      if (data.workspace_path !== workspace?.path) throw new Error();
+      setLoadError(false);
+      setFiles(mapSharedFilesToCtx(data.files ?? [], Math.max(1, agentCount)));
+    } catch {
+      if (request === requestRef.current && !signal?.aborted) setLoadError(true);
+    }
+  }, [agentCount, workspace?.path]);
 
   const deleteContextFile = async (file: CtxFile) => {
-    if (!/^\d+$/.test(file.id)) return false;
-    const res = await apiFetch(`/workspace/context/${file.id}`, { method: "DELETE" });
-    return res.ok;
+    if (!file.id || !workspace?.path) return false;
+    const query = new URLSearchParams({ path: file.id, workspace_path: workspace.path });
+    const res = await apiFetch(`/workspace/shared?${query}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) return false;
+    void loadSharedFiles();
+    return true;
   };
 
   useEffect(() => {
-    void apiFetch("/workspace/context")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        const rows = data?.files ?? [];
-        if (Array.isArray(rows) && rows.length) {
-          setFiles(
-            rows.map((f: any, i: number) => ({
-              id: String(f.id ?? i),
-              name: f.filename ?? f.name ?? "file",
-              size: f.size ? `${(f.size / 1024).toFixed(1)} kb` : "—",
-              status: "synced" as const,
-              agents: 0,
-              source: (f.source === "orchestrator" ? "orchestrator" : "user") as "user" | "orchestrator",
-            }))
-          );
-        }
-      })
-      .catch(() => {});
-  }, []);
+    setFiles([]);
+  }, [workspace?.path]);
+  useEffect(() => {
+    if (!prefs.autoSync) void loadSharedFiles();
+  }, [loadSharedFiles, prefs.autoSync]);
+  usePolling(loadSharedFiles, 30_000, prefs.autoSync, loadSharedFiles);
 
   return (
     <>
-      <SectionTitle title="Context" sub="How the workspace context bus behaves." />
+      <SectionTitle title="Context" sub="Shared files and instructions available to agents in this workspace." />
       <div className="mb-4 rounded-xl border border-zinc-200/70 bg-white/60 px-4 dark:border-white/[0.06] dark:bg-zinc-950/40">
-        <Row title="Auto-sync context" desc="Push changes to every agent within 2s">
+        <Row title="Auto-refresh context" desc="Refresh the shared file list every 30 seconds while this view is open. This does not change agent access.">
           <Toggle
             on={prefs.autoSync}
             onChange={(v) => setPrefs((p) => ({ ...p, autoSync: v }))}
           />
         </Row>
-        <Row title="Auto-generated files" desc="The orchestrator writes divisions.md into workspace/shared on every plan">
+        <Row title="Shared folder" desc="Files placed in your workspace's shared/ folder (such as skill.md and plan.md) are automatically shared with connected agents">
           <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-300">
             <Check className="h-2.5 w-2.5" /> Always on
           </span>
         </Row>
       </div>
+      {loadError && <p role="alert" className="mb-2 text-xs text-amber-700 dark:text-amber-300">Could not refresh shared files. Use Resync to try again.</p>}
       <div className="h-[420px] overflow-hidden rounded-xl border border-zinc-200/70 bg-white/60 dark:border-white/[0.06] dark:bg-zinc-950/40">
-        <ContextDropzone files={files} setFiles={setFiles} onDeleteFile={deleteContextFile} />
+        <ContextDropzone
+          files={files}
+          setFiles={setFiles}
+          agentCount={agentCount}
+          onResync={() => void loadSharedFiles()}
+          onDeleteFile={deleteContextFile}
+        />
       </div>
       <ApplyButton
         onClick={() =>
@@ -1280,11 +1431,14 @@ function NotificationsPanel() {
         <Row title="Desktop notifications" desc="OS-level toasts for permission requests">
           <Toggle
             on={prefs.desktopNotifs}
-            onChange={(v) => {
-              if (v && typeof Notification !== "undefined" && Notification.permission === "default") {
-                Notification.requestPermission().catch(() => {});
-              }
-              setPrefs((p) => ({ ...p, desktopNotifs: v }));
+            onChange={async (v) => {
+              const allowed = v && typeof Notification !== "undefined" && (
+                Notification.permission === "granted" ||
+                (Notification.permission === "default" &&
+                  await Notification.requestPermission().catch(() => "denied") === "granted")
+              );
+              if (v && !allowed) toast.error("Notifications are blocked. Allow them in your system or browser settings first.");
+              setPrefs((p) => ({ ...p, desktopNotifs: allowed }));
             }}
           />
         </Row>
@@ -1311,6 +1465,8 @@ function NotificationsPanel() {
 
 const KEYS: { combo: string; action: string }[] = [
   { combo: "⌘ ⇧ 1 / 2 / 3", action: "Chat / Workspace / Monitor" },
+  { combo: "⌘ B", action: "Toggle sidebar" },
+  { combo: "⌘ J", action: "Toggle workspace pane" },
   { combo: "⌘ ⇧ L", action: "Toggle Plan only" },
   { combo: "⌘ K", action: "Open command palette" },
   { combo: "⌘ ⇧ P", action: "Toggle Monitor" },
@@ -1318,6 +1474,7 @@ const KEYS: { combo: string; action: string }[] = [
   { combo: "⌘ /", action: "Focus chat input" },
   { combo: "⌘ ⇧ V", action: "Toggle voice dictation" },
   { combo: "⌘ ⇧ N", action: "New session" },
+  { combo: "F1", action: "Open project guide" },
   { combo: "Enter", action: "Send message (Shift + Enter for a new line)" },
   { combo: "Esc", action: "Close palette or return from Settings" },
 ];
@@ -1345,11 +1502,11 @@ function ShortcutsPanel() {
   );
 }
 
-function SessionsPanel() {
+function SessionsPanel({ onSessionsCleared }: { onSessionsCleared?: () => void }) {
   return (
     <>
       <SectionTitle title="Session history" sub="Past orchestrator runs from the backend." />
-      <SessionHistory />
+      <SessionHistory onSessionsCleared={onSessionsCleared} />
     </>
   );
 }
@@ -1428,10 +1585,10 @@ function PrivacyPanel() {
             <Trash2 className="h-3 w-3" /> {clearing ? "Clearing..." : "Clear cache"}
           </button>
         </Row>
-        <Row title="Reset everything" desc="Wipe local state and walk through onboarding again">
+        <Row title="Reset preferences" desc="Reset preferences and layout, then run setup again. Chat history and credentials are kept.">
           <button
             onClick={() => {
-              if (confirm("Reset Orchestrator to defaults? This will re-run onboarding.")) void reset();
+              if (confirm("Reset preferences and layout and run setup again?")) void reset();
             }}
             className="flex items-center gap-1 rounded-md border border-rose-300/40 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700 hover:bg-rose-100 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-300"
           >
@@ -1545,6 +1702,7 @@ function CliSetupPanel() {
   }
 
   const isInstalling = installingSlug !== null;
+  const nodeReady = Boolean(status?.node?.installed && status?.node?.meets_requirement);
 
   return (
     <>
@@ -1561,7 +1719,8 @@ function CliSetupPanel() {
           </button>
           <button
             onClick={() => void runInstall(null)}
-            disabled={isInstalling || !status?.node?.installed}
+            disabled={isInstalling || !nodeReady}
+            title={!nodeReady ? "Node.js 18+ is required before installing CLIs" : undefined}
             className="flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-50 dark:bg-violet-500 dark:hover:bg-violet-600"
           >
             Install All
@@ -1579,19 +1738,21 @@ function CliSetupPanel() {
               <div>
                 <h3 className="text-ui font-medium text-fg">Node.js Runtime</h3>
                 <p className="text-xs text-fg-subtle">
-                  {status.node.installed 
-                    ? `Found version ${status.node.version} (npm ${status.node.npm_version})` 
+                  {status.node.installed
+                    ? status.node.meets_requirement
+                      ? `Found version ${status.node.version} (npm ${status.node.npm_version})`
+                      : `Found version ${status.node.version}, but Node.js 18+ is required.`
                     : "Node.js 18+ is required to install and run CLI tools."}
                 </p>
               </div>
             </div>
-            {!status.node.installed && (
+            {(!status.node.installed || !status.node.meets_requirement) && (
               <button
                 onClick={() => void runInstall("node")}
                 disabled={isInstalling}
                 className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 dark:bg-amber-500 dark:hover:bg-amber-600"
               >
-                Install Node.js
+                {status.node.installed ? "Upgrade Node.js" : "Install Node.js"}
               </button>
             )}
           </div>
@@ -1603,21 +1764,21 @@ function CliSetupPanel() {
           <div className="flex items-center justify-between border-b border-zinc-800 pb-2 mb-2">
             <div className="flex items-center gap-2">
               <span className={`inline-block h-2 w-2 rounded-full ${isInstalling ? "bg-amber-500 motion-safe:animate-pulse" : "bg-emerald-500"}`} />
-              <span className="font-semibold text-fg-subtle">Installation Console</span>
+              <span className="font-semibold text-zinc-300">Installation Console</span>
             </div>
-            <button 
-              onClick={() => setShowLogs(false)} 
+            <button
+              onClick={() => setShowLogs(false)}
               disabled={isInstalling}
-              className="text-fg-subtle hover:text-zinc-300 disabled:opacity-30"
+              className="text-zinc-400 hover:text-zinc-200 disabled:opacity-30"
             >
               Hide
             </button>
           </div>
-          <div className="mb-2 text-fg-subtle font-medium">{currentMessage}</div>
+          <div className="mb-2 font-medium text-zinc-400">{currentMessage}</div>
           {isInstalling && (
             <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden mb-3">
-              <div 
-                className="bg-violet-500 h-full transition-all duration-300" 
+              <div
+                className="bg-violet-500 h-full transition-all duration-300"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -1634,20 +1795,23 @@ function CliSetupPanel() {
 
       <div className="space-y-3">
         {status?.clis?.map((cli: any) => (
-          <div 
-            key={cli.slug} 
+          <div
+            key={cli.slug}
             className="flex items-center justify-between rounded-xl border border-zinc-200/70 bg-white p-4 transition hover:bg-zinc-50/50 dark:border-white/[0.06] dark:bg-white/[0.01] dark:hover:bg-white/[0.02]"
           >
             <div className="flex-1 pr-4">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-ui font-semibold text-fg">{cli.name}</span>
                 {cli.api_only ? (
                   <span className="rounded bg-sky-50 px-1.5 py-0.5 text-2xs font-medium text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
                     API-Key only
                   </span>
                 ) : cli.installed ? (
-                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-2xs font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
-                    Installed {cli.version && `(${cli.version.substring(0, 10)})`}
+                  <span
+                    title={cli.version || undefined}
+                    className="max-w-[260px] truncate rounded bg-emerald-50 px-1.5 py-0.5 text-2xs font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
+                  >
+                    Installed {cli.version && `(${cli.version})`}
                   </span>
                 ) : (
                   <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-2xs font-medium text-zinc-600 dark:bg-white/10 dark:text-zinc-400">
@@ -1658,8 +1822,8 @@ function CliSetupPanel() {
               <p className="mt-1 text-xs text-fg-subtle leading-normal">{cli.description}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {cli.specialties?.map((tag: string) => (
-                  <span 
-                    key={tag} 
+                  <span
+                    key={tag}
                     className="rounded-md border border-zinc-200/50 px-1.5 py-0.5 text-2xs text-fg-subtle dark:border-white/[0.05]"
                   >
                     {tag}
@@ -1691,8 +1855,8 @@ function CliSetupPanel() {
                   )}
                   <button
                     onClick={() => void runInstall(cli.slug)}
-                    disabled={isInstalling || !status?.node?.installed}
-                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${cli.installed ? "border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:text-zinc-400" : "bg-violet-600 text-white hover:bg-violet-700 dark:bg-violet-500 dark:hover:bg-violet-600"}`}
+                    disabled={isInstalling || !nodeReady}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${cli.installed ? "border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.06] dark:text-zinc-400" : "bg-violet-600 text-white hover:bg-violet-700 dark:bg-violet-500 dark:hover:bg-violet-600"}`}
                   >
                     {cli.installed ? "Reinstall" : "Install"}
                   </button>
@@ -1713,7 +1877,7 @@ function AboutPanel() {
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
   const isDesktop = Boolean(window.orchestratorDesktop?.isDesktop);
-  const appVersion = window.electronAPI?.appVersion ?? "1.0.0-rc.3";
+  const appVersion = window.electronAPI?.appVersion ?? "1.0.0-rc.4";
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -1822,30 +1986,24 @@ function AboutPanel() {
           )}
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          <a href="https://getorchestrator.tech/" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Download page</a>
-          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Release notes</a>
-          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Report an issue</a>
-          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI#credits" target="_blank" rel="noopener noreferrer"
-             className="rounded-md border border-zinc-500/25 px-2.5 py-1 text-xs">Credits &amp; license</a>
-          <a
-            href="https://github.com/Tanzamul-Azad/OrchestratorCLI"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
-          >
-            GitHub
-          </a>
-          <a
-            href="https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/CHANGELOG.md"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-md border border-zinc-200/70 bg-white px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-200"
-          >
-            Changelog
-          </a>
+          {[
+            { href: "https://getorchestrator.tech/", label: "Download page" },
+            { href: "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases", label: "Release notes" },
+            { href: "https://github.com/Tanzamul-Azad/OrchestratorCLI/issues/new", label: "Report an issue" },
+            { href: "https://github.com/Tanzamul-Azad/OrchestratorCLI#credits", label: "Credits & license" },
+            { href: "https://github.com/Tanzamul-Azad/OrchestratorCLI", label: "GitHub" },
+            { href: "https://github.com/Tanzamul-Azad/OrchestratorCLI/blob/main/CHANGELOG.md", label: "Changelog" },
+          ].map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-line bg-surface-raised px-2.5 py-1 text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+            >
+              {link.label}
+            </a>
+          ))}
         </div>
       </div>
     </>

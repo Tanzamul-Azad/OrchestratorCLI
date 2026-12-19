@@ -9,13 +9,22 @@ const ThemeCtx = createContext<{ theme: Theme; toggle: () => void }>({
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
     if (typeof window === "undefined") return "dark";
-    return (localStorage.getItem("orch.theme") as Theme) || "dark";
+    try {
+      const saved = localStorage.getItem("orch.theme");
+      return saved === "dark" || saved === "light" ? saved : "dark";
+    } catch {
+      return "dark";
+    }
   });
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("orch.theme", theme);
+    try {
+      localStorage.setItem("orch.theme", theme);
+    } catch {
+      /* ignore storage restrictions */
+    }
     // Desktop: recolor the native Windows window-control overlay to match.
     window.electronAPI?.setTitleBarTheme?.(theme === "dark");
   }, [theme]);

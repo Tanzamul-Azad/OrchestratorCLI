@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { parseApiError } from "./apiErrors";
 import { createSharedPoller, type SharedPoller } from "./sharedPoller";
 import { fetchSessionEntries } from "./loadSessions";
 import { SESSIONS_CHANGED } from "./sessionsBus";
@@ -46,15 +47,13 @@ export const engineHealthPoller = createSharedPoller<boolean | null>(
   null,
 );
 
-/** Session list shared by Sidebar and SessionHistory. `null` = not loaded yet. */
-export const sessionsPoller: SharedPoller<SessionEntry[] | null> = createSharedPoller<
-  SessionEntry[] | null
->(
+type SessionSnapshot = { entries: SessionEntry[]; error: boolean };
+export const sessionsPoller: SharedPoller<SessionSnapshot | null> = createSharedPoller<SessionSnapshot | null>(
   async () => {
     try {
-      return await fetchSessionEntries(50);
+      return { entries: await fetchSessionEntries(50), error: false };
     } catch {
-      return sessionsPoller.getSnapshot() ?? [];
+      return { entries: sessionsPoller.getSnapshot()?.entries ?? [], error: true };
     }
   },
   20_000,
@@ -67,9 +66,10 @@ if (typeof window !== "undefined") {
 }
 
 export type Project = {id: number; path: string; name: string; is_active: number};
-type ProjectCatalog = {
+export type ProjectCatalog = {
   projects: Project[];
   chats: {id: number; workspace_id: number | null; title: string; updated_at: string; busy: number}[];
+  error?: boolean;
 };
 
 export async function loadProjects(): Promise<ProjectCatalog> {
@@ -83,11 +83,25 @@ export async function activateProject(path: string, name: string, fileChat?: num
     method: "POST", headers: {"Content-Type":"application/json"},
     body: JSON.stringify({path, name, file_chat: fileChat}),
   });
-  if (!res.ok) throw new Error((await res.json()).detail || "Could not open folder.");
+  if (!res.ok) throw new Error((await parseApiError(res)) || "Could not open folder.");
   gitStatusPoller.refresh();
   projectsPoller.refresh();
   return res.json();
 }
 
-export const projectsPoller = createSharedPoller<ProjectCatalog | null>(loadProjects, 6000, null);
+export const projectsPoller: SharedPoller<ProjectCatalog | null> = createSharedPoller<
+  ProjectCatalog | null
+>(
+  async () => {
+    try {
+      const data = await loadProjects();
+      return { ...data, error: false };
+    } catch {
+      const prev = projectsPoller.getSnapshot();
+      return prev ? { ...prev, error: true } : { projects: [], chats: [], error: true };
+    }
+  },
+  6000,
+  null,
+);
 if (typeof window !== "undefined") window.addEventListener(SESSIONS_CHANGED, () => projectsPoller.refresh());

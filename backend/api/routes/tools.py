@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from backend.api.dependencies import get_current_user_id
 from backend.services.tools.mcp import get_mcp_registry
 
 router = APIRouter(prefix="/tools", tags=["tools"])
@@ -17,7 +18,9 @@ class MCPToolInvokeRequest(BaseModel):
 
 
 @router.get("/mcp")
-async def list_mcp_tools() -> List[Dict[str, Any]]:
+async def list_mcp_tools(
+    _user_id: int = Depends(get_current_user_id),
+) -> List[Dict[str, Any]]:
     registry = get_mcp_registry()
     return [
         {
@@ -30,7 +33,11 @@ async def list_mcp_tools() -> List[Dict[str, Any]]:
 
 
 @router.post("/mcp/{tool_name}/invoke")
-async def invoke_mcp_tool(tool_name: str, body: MCPToolInvokeRequest) -> Dict[str, Any]:
+async def invoke_mcp_tool(
+    tool_name: str,
+    body: MCPToolInvokeRequest,
+    _user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
     registry = get_mcp_registry()
     result = await registry.invoke(tool_name, body.arguments)
     if not result.success:

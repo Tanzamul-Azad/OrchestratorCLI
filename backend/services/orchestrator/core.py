@@ -8,6 +8,7 @@ import asyncio
 import json
 import contextlib
 import logging
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -22,7 +23,7 @@ from ..providers.registry import get_provider_registry
 from .context import SharedContext
 from .policy import Policy, history as project_history
 from .economy import narrow_read
-from .intent import is_broad_ui_request, is_quick_question, reply_language_rule, resolve_follow_up
+from .intent import is_broad_ui_request, is_project_question, is_quick_question, reply_language_rule, resolve_follow_up
 from .decomposer import (
     ORCHESTRATOR_SYSTEM_PROMPT,
     build_plan_from_dict,
@@ -125,7 +126,7 @@ def _infer_preferred_provider_from_model(model: Optional[str]) -> Optional[str]:
     if m in ("claude-cli", "claude-pro") or m.startswith("claude"):
         return "claude-cli"
     if m == "gemini-api":
-        return "gemini"
+        return "gemini-api"
     if m in ("gemini-cli", "gemini-pro", "agy"):
         return "gemini-cli"
     if m in ("codex-cli", "chatgpt-plus") or m.startswith(("gpt-", "codex", "o1", "o3", "o4")):
@@ -137,6 +138,27 @@ def _infer_preferred_provider_from_model(model: Optional[str]) -> Optional[str]:
     if m.startswith("gemini"):
         return "gemini-cli"
     return None
+
+
+def _current_turn_extras(ctx: SharedContext) -> str:
+    """Return current-turn text attachments and selected workspace skills for native --resume parity."""
+    parts: List[str] = []
+    attached = ctx.task_state.get("attached_text_block")
+    skills = ctx.task_state.get("skills_block")
+    if attached:
+        parts.append(str(attached).strip())
+    if skills:
+        parts.append(str(skills).strip())
+    if not parts and ctx.history:
+        end = len(ctx.history) - 1 if ctx.history[-1].role == "user" else len(ctx.history)
+        trailing: List[str] = []
+        for msg in reversed(ctx.history[:end]):
+            if msg.role != "system":
+                break
+            if msg.content.startswith(("Attached context files:\n", "User-selected workspace skills:\n")):
+                trailing.append(msg.content.strip())
+        parts.extend(reversed(trailing))
+    return ("\n\n".join(parts) + "\n\n") if parts else ""
 
 
 class OrchestratorEngine:
@@ -261,12 +283,24 @@ class OrchestratorEngine:
             if row["additional_config"]:
                 import json
                 try:
-                    extra = json.loads(row["additional_config"])
+                    parsed = json.loads(row["additional_config"])
+                    if isinstance(parsed, dict):
+                        extra = parsed
                 except Exception:
                     pass
 
             db_id = row["id"]
             qstate = quota_states.get(db_id, {"status": "unlimited", "used": 0, "pct": 0.0})
+            # Unstructured credential metadata cannot turn a cloud provider
+            # into a local worker, or break routing for all other providers.
+            extra.pop("cli_subscription", None)
+            extra.pop("profile_limited", None)
+            default_priority = priority_map.get(registry_id, 40 + idx * 10)
+            try:
+                priority = int(extra.get("priority", default_priority))
+                cost = float(extra.get("cost_per_1k_tokens", 0))
+            except (ValueError, TypeError, OverflowError):
+                priority, cost = default_priority, 0.0
             extra["provider_db_id"] = db_id
             extra["quota_status"] = qstate.get("status", "unlimited")
             extra["quota_used"] = qstate.get("used", 0)
@@ -279,8 +313,8 @@ class OrchestratorEngine:
                     api_key=api_key,
                     base_url=row["base_url"],
                     default_model=row["default_model"],
-                    priority=int(extra.get("priority", priority_map.get(registry_id, 40 + idx * 10))),
-                    cost_per_1k_tokens=float(extra.get("cost_per_1k_tokens", 0)),
+                    priority=priority,
+                    cost_per_1k_tokens=cost if math.isfinite(cost) and cost >= 0 else 0.0,
                     enabled=bool(row["is_enabled"]),
                     extra=extra,
                 )
@@ -375,8 +409,17 @@ class OrchestratorEngine:
                             "model picker so another agent can lead.", model="local-reply")
         if not signed_in:
             return None
-        candidates = lead.order(signed_in, preferred)
+        candidates = sorted(
+            lead.order(signed_in, preferred),
+            key=lambda cfg: (
+                2 if (cfg.extra or {}).get("quota_status") == "exhausted"
+                else 1 if (cfg.extra or {}).get("quota_status") == "warn"
+                else 0
+            ),
+        )
         leader = candidates[0]
+        if not ctx.task_state.get("auto_failover", True):
+            candidates = [leader]
         if preferred and leader.provider_id != preferred and ctx.on_activity:
             ctx.on_activity(f"{lead.NAMES.get(preferred, preferred)} is not available, so "
                             f"{lead.NAMES.get(leader.provider_id)} is leading")
@@ -395,7 +438,8 @@ class OrchestratorEngine:
 
     async def _lead_turn(self, db, user_id, ctx, task, turn, candidates, leader, teammates, strict, preferred,
                          model, effort, image_paths, panels_block, policy, language) -> OrchestratorPlan:
-        with lead.lead_turn(turn) as token:
+        from .workspace_digest import changed_since
+        async with lead.lead_turn(turn) as token:
             def prompt_for(provider_id: str) -> str:
                 return lead.system_prompt(teammates=teammates, has_tools=provider_id in lead.TOOL_CLIS,
                                           decisions=policy.decisions, language_rule=language,
@@ -405,13 +449,26 @@ class OrchestratorEngine:
                 *([ChatMessage(role="system", content=panels_block.strip())] if panels_block else []),
                 *ctx.brief(8),
             ]
-            # A resumed session already holds the conversation: send what it missed and the request.
+            # A resumed session already holds the conversation: send what it missed, any files
+            # changed on disk since its last reply, current-turn attachments/skills, panels, and the request.
+            extras_block = _current_turn_extras(ctx)
+            panels_prefix = panels_block.strip() + "\n\n" if panels_block else ""
             resume_prompts: Dict[str, str] = {}
             for cfg in candidates:
                 seen = await last_ask_reply_id(db, ctx.session_id, cfg.provider_id, mode="lead")
+                changed = await asyncio.to_thread(
+                    changed_since, ctx.workspace_path, await last_ask_reply_time(db, seen)
+                )
+                stale = (
+                    "Files changed since your last turn in this session: " + ", ".join(changed)
+                    + ". Read them again before relying on earlier contents or line numbers.\n\n"
+                    if changed else ""
+                )
                 resume_prompts[cfg.provider_id] = (
                     await catch_up(db, session_id=ctx.session_id, after_id=seen)
-                    + (panels_block.strip() + "\n\n" if panels_block else "")
+                    + stale
+                    + extras_block
+                    + panels_prefix
                     + "Continue as the lead agent in this project." + language + "\n\nUser:\n" + task
                 )
             # A model belongs to one CLI: never hand Claude's model name to Codex after a takeover.
@@ -420,11 +477,18 @@ class OrchestratorEngine:
             chosen = leader.provider_id == preferred and (strict or ctx.task_state.get("project_planner"))
             lead_model = model if model and model not in ("auto", "codex-cli", "claude-cli", "gemini-cli") and (
                 owner == leader.provider_id or (owner is None and chosen)) else None
+            preferred_for_router = (
+                leader.provider_id
+                if preferred and (leader.provider_id == preferred or preferred not in {c.provider_id for c in candidates})
+                else None
+            )
             call: Dict[str, Any] = dict(
-                model=lead_model, session_id=ctx.session_id, routing_strategy="lead", preferred_provider_id=leader.provider_id,
+                model=lead_model, session_id=ctx.session_id, routing_strategy="lead",
+                preferred_provider_id=preferred_for_router,
                 user_id=user_id, db=db, effort=effort, on_activity=ctx.on_activity, on_answer_delta=ctx.on_answer_delta,
                 read_workspace=ctx.workspace_path, persist_session=bool(ctx.session_id), session_mode="lead",
                 resume_prompt=resume_prompts, lead=True, mcp_servers=lead.mcp_servers(token), max_tokens=8192,
+                system_prompt_for=prompt_for,
             )
             if image_paths:
                 call["image_paths"] = image_paths
@@ -483,37 +547,41 @@ class OrchestratorEngine:
                 task = ctx.user_message  # The lead's session holds the conversation it refers to.
             else:
                 return OrchestratorPlan(content="Which task or link would you like me to check?", model="local-reply")
-        from .intent import is_project_question
         from .workspace_digest import build_workspace_digest, changed_since
 
+        explicit_provider = bool(
+            (preferred_provider_key or preferred_provider_db_id)
+            and not ctx.task_state.get("project_planner")
+        )
+        explicit_model = bool(model and model not in {"auto", "default", "cli-auto"}
+                              and not ctx.task_state.get("project_planner"))
         has_workspace_dir = bool(ctx.workspace_path and Path(ctx.workspace_path).is_dir())
-        if has_workspace_dir and terminal_context.mentions_terminal(task):
+        mentions_term = terminal_context.mentions_terminal(task)
+        if has_workspace_dir and mentions_term:
             panels = await asyncio.to_thread(terminal_context.snapshot, ctx.workspace_path)
             if panels:
                 ctx.task_state["terminal_output"] = panels
         panels_block = terminal_context.prompt_block(ctx.task_state.get("terminal_output", ""))
         image_paths: List[str] = list(ctx.task_state.get("image_paths") or [])
-        non_image_attachments = bool(ctx.task_state.get("attachments")) and not (image_paths and not ctx.task_state.get("text_attachments"))
+        has_any_attachment = bool(ctx.task_state.get("attachments")) or bool(image_paths)
+        # Pure general questions (no attachments, images, or terminal mentions) take the
+        # fast tool-free answer lane before entering heavy lead mode.
+        if (
+            mode == "auto"
+            and is_quick_question(task)
+            and not (has_workspace_dir and is_project_question(task))
+            and not narrow_read(task)
+            and not has_any_attachment
+            and not mentions_term
+            and not panels_block
+        ):
+            mode = "answer"
         # Auto in a project: one capable agent leads and decides what the message needs.
         lead_mode = mode == "auto" and has_workspace_dir
-        if (
-            not lead_mode
-            and mode == "auto"
-            and has_workspace_dir
-            and not narrow_read(task)
-            and not is_broad_ui_request(task)
-            and not non_image_attachments
-            and (is_project_question(task) or (image_paths and is_quick_question(task)))
-        ):
-            ask_project = True
-            auto_ask = True
-            mode = "answer"
-        elif not lead_mode and mode == "auto" and is_quick_question(task) and not narrow_read(task) and not non_image_attachments:
-            mode = "answer"
         orch_cfg = await self.load_orchestrator_config(db, user_id)
         strategy = routing_strategy or orch_cfg.get("routing_strategy") or "auto"
         greeting = ctx.user_message.strip().casefold().rstrip("!.।")
-        if not plan_only and mode != "team" and not (model or preferred_provider_key or preferred_provider_db_id):
+        if not plan_only and mode != "team" and not (explicit_model or explicit_provider):
             if greeting in {"hi", "hii", "hello", "hey", "salam", "assalamu alaikum", "হাই", "হ্যালো", "আসসালামু আলাইকুম", "সালাম"}:
                 return OrchestratorPlan(
                     content="হ্যালো! কী নিয়ে কাজ করতে চান?" if any(ord(char) > 127 for char in greeting)
@@ -521,9 +589,9 @@ class OrchestratorEngine:
                     model="local-reply",
                 )
         lane_provider = None
-        if mode == "answer" and not plan_only and not (preferred_provider_key or preferred_provider_db_id):
+        if mode == "answer" and not plan_only and not explicit_provider:
             # The project's choice for quick answers or project questions. It beats the global
-            # Orchestrator model; a model picked in the chat comes with its provider and wins.
+            # Orchestrator model and project lead; a model picked in the chat wins.
             # The router gives the model and effort only to this provider, so a failover uses
             # the other provider's defaults.
             routes = getattr(ctx.task_state.get("policy"), "routes", None) or {}
@@ -531,8 +599,9 @@ class OrchestratorEngine:
             if lane_route:
                 lane_provider = lane_route.agent + "-cli"
                 model = lane_route.model or None
-                effort = effort or lane_route.effort or None
-        preferred_llm = preferred_provider_key or lane_provider or await self.resolve_preferred_llm_id(db, preferred_provider_db_id)
+                base_effort = None if ctx.task_state.get("project_planner") else effort
+                effort = base_effort or lane_route.effort or None
+        preferred_llm = lane_provider or preferred_provider_key or await self.resolve_preferred_llm_id(db, preferred_provider_db_id)
         if preferred_llm is None:
             preferred_llm = _infer_preferred_provider_from_model(model or self.default_model)
         if preferred_llm is None and orch_cfg.get("default_provider_id"):
@@ -541,6 +610,14 @@ class OrchestratorEngine:
             )
             if saved_provider in {"claude-cli", "codex-cli", "gemini-cli"}:
                 preferred_llm = saved_provider
+
+        # A cloud API selected in chat can answer in Auto, but it cannot act
+        # as a local lead or gain access to the project folder.
+        selected_api = lead_mode and preferred_llm in self.ORCHESTRATOR_LLM_NAMES and explicit_provider
+        if selected_api:
+            lead_mode = False
+            mode = "answer"
+            explicit_provider = True
 
         llm_configs = await self.load_llm_configs(db, user_id, workspace_path=ctx.workspace_path)
         ctx.enabled_agents = await self.load_enabled_agents(db, user_id)
@@ -563,17 +640,45 @@ class OrchestratorEngine:
                 if cap.source != "Configured cap" and cfg.extra.get("quota_status") != "exhausted":
                     cfg.extra["profile_limited"] = True
                 cfg.extra["quota_status"] = "exhausted"
-        llm_configs = [cfg for cfg in llm_configs if cfg.extra.get("cli_subscription") or cfg.provider_id == preferred_llm]
+        requested_model_low = (model or self.default_model or "").strip().lower()
+        allow_gemini_api = False
+        if (
+            requested_model_low.startswith("gemini")
+            and preferred_llm == "gemini-cli"
+            and not explicit_provider
+        ):
+            gemini_cli_cfg = next((cfg for cfg in cli_configs if cfg.provider_id == "gemini-cli"), None)
+            gemini_cli_ready = bool(
+                gemini_cli_cfg
+                and gemini_cli_cfg.extra.get("quota_status") != "exhausted"
+                and (mode == "answer" or "gemini-cli" in verified)
+            )
+            has_gemini_api = any(
+                cfg.provider_id == "gemini-api" and cfg.enabled and cfg.api_key
+                for cfg in llm_configs
+            )
+            if has_gemini_api and not gemini_cli_ready:
+                preferred_llm = "gemini-api"
+                allow_gemini_api = True
+            elif has_gemini_api and mode == "answer" and not ask_project:
+                allow_gemini_api = True
+        llm_configs = [
+            cfg for cfg in llm_configs
+            if cfg.extra.get("cli_subscription")
+            or cfg.provider_id == preferred_llm
+            or (allow_gemini_api and cfg.provider_id == "gemini-api")
+        ]
         ctx.task_state["auto_failover"] = orch_cfg.get("auto_failover", True)
-        if preferred_llm and (preferred_provider_key or not ctx.task_state["auto_failover"]):
+        if preferred_llm and (explicit_provider or not ctx.task_state["auto_failover"]):
             llm_configs = [cfg for cfg in llm_configs if cfg.provider_id == preferred_llm]
 
         if lead_mode:
             ctx.task_state["lead_capacity"] = {slug: cap.band for slug, cap in capacities.items()}
             led = await self._run_lead(
                 db, user_id, ctx, task, cli_configs=cli_configs, verified=verified,
-                preferred=preferred_llm, strict=bool(preferred_provider_key or preferred_provider_db_id)
-                and not ctx.task_state.get("project_planner"),
+                preferred=preferred_llm, strict=explicit_provider or bool(
+                    preferred_llm in lead.LEAD_RANK and not ctx.task_state["auto_failover"]
+                ),
                 model=model, effort=effort, image_paths=image_paths, panels_block=panels_block, policy=ctx.task_state.get("policy", Policy()),
             )
             if led is not None:
@@ -683,7 +788,10 @@ class OrchestratorEngine:
                             + "\n\nUser:\n" + task
                         )
                         # Each provider resumes its own session. Replay what it missed
-                        # since its last reply here, e.g. turns answered by another model.
+                        # since its last reply here, e.g. turns answered by another model,
+                        # plus current-turn attachments/skills and terminal panels.
+                        extras_block = _current_turn_extras(ctx)
+                        panels_prefix = panels_block.strip() + "\n\n" if panels_block else ""
                         resume_prompts: Dict[str, str] = {}
                         for cfg in llm_configs:
                             seen = await last_ask_reply_id(db, ctx.session_id, cfg.provider_id)
@@ -696,7 +804,7 @@ class OrchestratorEngine:
                             )
                             resume_prompts[cfg.provider_id] = (
                                 await catch_up(db, session_id=ctx.session_id, after_id=seen)
-                            ) + stale + base_resume
+                            ) + stale + extras_block + panels_prefix + base_resume
                         call_kwargs["resume_prompt"] = resume_prompts
                     result, decision = await self.router.complete_with_fallback(
                         llm_configs, messages, **call_kwargs,
@@ -719,7 +827,9 @@ class OrchestratorEngine:
                         "providers": [result.provider_id.removesuffix("-cli")] if result.provider_id else [],
                     }
                 content = relative_file_links(result.content, ctx.workspace_path) if ask_project else result.content
-                if ctx.task_state.get("no_lead"):
+                if selected_api:
+                    content = "*The selected API model can answer here without access to your project files.*\n\n" + content
+                elif ctx.task_state.get("no_lead"):
                     content = NO_LEAD_NOTE + content
                 return OrchestratorPlan(
                     content=content, model=result.model, provider_id=result.provider_id,
@@ -884,7 +994,7 @@ class OrchestratorEngine:
                             plan = offline_plan(ctx, "Plan repair would exceed the token budget. No assignments started.")
                             plan.metadata.update(plan_quality="degraded", rejected_planners=rejected_planners)
                             return plan
-                        if not preferred_provider_key and ctx.task_state["auto_failover"]:
+                        if not explicit_provider and ctx.task_state["auto_failover"]:
                             alternatives = [cfg for cfg in candidates if cfg.provider_id != result.provider_id]
                             if self.registry.configured_providers(alternatives):
                                 candidates = alternatives

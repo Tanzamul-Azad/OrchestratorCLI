@@ -17,6 +17,17 @@ import {
 const DEFAULT_BACKEND_PORT = 8000;
 const HEALTH_TIMEOUT_MS = 60_000; // extended for first-launch venv install
 
+function getDefaultBackendPort(): number {
+  const raw = process.env.ORCHESTRATOR_BACKEND_PORT ?? process.env.API_PORT;
+  if (raw && /^\d+$/.test(raw.trim())) {
+    const parsed = Number(raw.trim());
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+      return parsed;
+    }
+  }
+  return DEFAULT_BACKEND_PORT;
+}
+
 function readOrCreateSecret(fileName: string, byteLength = 32): string {
   const dir = path.join(getUserDataDir(), "secrets");
   fs.mkdirSync(dir, { recursive: true });
@@ -51,7 +62,10 @@ function resolveSystemPython(): string | null {
 
   for (const cmd of candidates) {
     try {
-      const r = spawnSync(cmd, ["--version"], { timeout: 5000 });
+      const probe = ["-c", "import sys; sys.exit(sys.version_info < (3, 12))"];
+      const r = spawnSync(cmd, cmd === "py" ? ["-3", ...probe] : probe, {
+        timeout: 5000, windowsHide: true,
+      });
       if (r.status === 0) return cmd;
     } catch {
       // not found
@@ -70,24 +84,17 @@ export function ensureBackendVenv(
 ): boolean {
   const log = onProgress ?? ((m: string) => console.log(`[venv] ${m}`));
 
-  // Fully self-contained path: if a bundled Python already has the backend deps
-  // baked in (resources/python populated at build time), skip the venv entirely
-  // so first launch needs no network and no system Python.
+  const checkRuntime = (python: string) => spawnSync(
+    python, ["-I", "-B", path.join(backendDir, "check_runtime.py")],
+    { timeout: 15_000, windowsHide: true },
+  );
   const bundled = getBundledPython();
   if (bundled) {
-    try {
-      const probe = spawnSync(
-        bundled,
-        ["-B", "-c", "import fastapi, uvicorn, aiosqlite"],
-        { timeout: 15_000 },
-      );
-      if (probe.status === 0) {
-        log("Bundled Python has backend deps — skipping venv (self-contained).");
-        return true;
-      }
-    } catch {
-      // fall through to the venv bootstrap below
+    if (checkRuntime(bundled).status !== 0) {
+      throw new Error("Bundled Python failed validation. Reinstall the application to repair it.");
     }
+    log("Bundled Python has backend dependencies.");
+    return true;
   }
 
   const venvDir =
@@ -100,58 +107,48 @@ export function ensureBackendVenv(
       ? path.join(venvDir, "python.exe")
       : path.join(venvDir, "python");
 
-  // Already installed — but verify it actually works before trusting it.
-  // A stale or partially copied venv would otherwise crash-loop uvicorn.
-  if (fs.existsSync(venvPython)) {
-    try {
-      const probe = spawnSync(
-        venvPython,
-        ["-c", "import fastapi, uvicorn, aiosqlite"],
-        { timeout: 15_000 },
+  const existing = fs.existsSync(venvPython);
+  if (existing && checkRuntime(venvPython).status === 0) {
+    log("Backend dependencies verified.");
+    return true;
+  }
+
+  // Repair dependencies in place. Never remove a developer's existing environment.
+  if (existing && spawnSync(venvPython, ["-I", "-m", "pip", "--version"], {
+    windowsHide: true, timeout: 15_000,
+  }).status === 0) {
+    log("Refreshing existing backend dependencies…");
+  } else {
+    const sysPython = resolveSystemPython();
+    if (!sysPython) {
+      throw new Error(
+        "Python 3.12+ not found. Install Python from https://python.org and restart.",
       );
-      if (probe.status === 0) {
-        log("venv already present, skipping setup.");
-        return true;
-      }
-    } catch {
-      // treat as broken
     }
-    log("Existing venv is broken — rebuilding it…");
-    fs.rmSync(path.join(backendDir, "venv"), { recursive: true, force: true });
-  }
 
-  log("venv not found — running first-launch setup…");
+    log(`Using system Python: ${sysPython}`);
 
-  const sysPython = resolveSystemPython();
-  if (!sysPython) {
-    throw new Error(
-      "Python 3.8+ not found. Install Python from https://python.org and restart.",
+    // Create venv
+    log("Creating virtual environment…");
+    const createResult = spawnSync(
+      sysPython,
+      sysPython === "py"
+        ? ["-3", "-m", "venv", path.join(backendDir, "venv")]
+        : ["-m", "venv", path.join(backendDir, "venv")],
+      { cwd: backendDir, stdio: "pipe", timeout: 60_000 },
     );
+
+    if (createResult.status !== 0) {
+      const stderr = createResult.stderr?.toString() ?? "";
+      throw new Error(`venv creation failed:\n${stderr}`);
+    }
+    log("Virtual environment created.");
   }
-
-  log(`Using system Python: ${sysPython}`);
-
-  // Create venv
-  log("Creating virtual environment…");
-  const createResult = spawnSync(
-    sysPython === "py" ? sysPython : sysPython,
-    sysPython === "py"
-      ? ["-3", "-m", "venv", path.join(backendDir, "venv")]
-      : ["-m", "venv", path.join(backendDir, "venv")],
-    { cwd: backendDir, stdio: "pipe", timeout: 60_000 },
-  );
-
-  if (createResult.status !== 0) {
-    const stderr = createResult.stderr?.toString() ?? "";
-    throw new Error(`venv creation failed:\n${stderr}`);
-  }
-  log("Virtual environment created.");
 
   // Install requirements
   const reqFile = path.join(backendDir, "requirements.txt");
   if (!fs.existsSync(reqFile)) {
-    log("No requirements.txt found — skipping pip install.");
-    return true;
+    throw new Error("Missing backend/requirements.txt");
   }
 
   log("Installing backend dependencies (this may take a minute)…");
@@ -175,6 +172,9 @@ export function ensureBackendVenv(
     throw new Error(`pip install failed:\n${stderr}`);
   }
 
+  if (checkRuntime(venvPython).status !== 0) {
+    throw new Error("Python environment failed validation after setup. Check your Python version and backend/requirements.txt.");
+  }
   log("Backend dependencies installed successfully.");
   return true;
 }
@@ -196,6 +196,7 @@ function probePort(port: number, host: string): Promise<number | null> {
 async function findFreePort(startPort: number, host: string): Promise<number> {
   const attempts = startPort === 0 ? 1 : 20;
   for (let offset = 0; offset < attempts; offset++) {
+    if (startPort + offset > 65535) break;
     const port = await probePort(startPort + offset, host);
     if (port !== null) return port;
   }
@@ -213,7 +214,7 @@ export class BackendManager {
     (process.env.ORCHESTRATOR_QA_USER_DATA_DIR && process.env.ORCHESTRATOR_QA_SESSION_KEY) ||
     crypto.randomBytes(32).toString("hex");
 
-  constructor(port = DEFAULT_BACKEND_PORT) {
+  constructor(port = getDefaultBackendPort()) {
     this.port = port;
   }
 
@@ -227,7 +228,11 @@ export class BackendManager {
     }
 
     this.stopping = false;
-    this.port = await findFreePort(this.port, this.host);
+    const requestedPort = this.port;
+    this.port = await findFreePort(requestedPort, this.host);
+    if (process.env.ORCHESTRATOR_DEV === "1" && this.port !== requestedPort) {
+      throw new Error("The backend port was taken during startup. Restart desktop:dev to select another port.");
+    }
 
     const projectRoot = getProjectRoot();
     const backendDir = path.join(projectRoot, "backend");
@@ -256,19 +261,8 @@ export class BackendManager {
     const dbPath = path.join(getDataDir(), "orchestrator.db");
     const dbAbs = path.resolve(dbPath);
     fs.mkdirSync(path.dirname(dbAbs), { recursive: true });
-    // Migrate the legacy database name from earlier releases in place.
-    const legacyDb = path.join(getDataDir(), "bob.db");
-    if (!fs.existsSync(dbAbs) && fs.existsSync(legacyDb)) {
-      for (const suffix of ["", "-wal", "-shm"]) {
-        try {
-          if (fs.existsSync(legacyDb + suffix)) {
-            fs.renameSync(legacyDb + suffix, dbAbs + suffix);
-          }
-        } catch {
-          /* keep using whichever copy exists */
-        }
-      }
-    }
+    // backend.config opens a legacy bob.db in place when orchestrator.db
+    // is absent. Keep its WAL and SHM sidecars together across restarts.
     getCacheDir();
     getTempDir();
 
@@ -347,7 +341,21 @@ export class BackendManager {
       await this.waitForHealth(child, env.ORCHESTRATOR_DESKTOP_INSTANCE!);
       healthy = true;
     } catch (error) {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+      if (child.exitCode === null && child.signalCode === null) {
+        if (process.platform === "win32" && child.pid) {
+          try {
+            spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+              stdio: "ignore",
+              windowsHide: true,
+              timeout: 5000,
+            });
+          } catch {
+            child.kill();
+          }
+        } else {
+          child.kill();
+        }
+      }
       if (this.process === child) this.process = null;
       throw error;
     }
@@ -410,6 +418,53 @@ export class BackendManager {
     if (!this.process) return;
     const proc = this.process;
     this.process = null;
+    if (proc.exitCode !== null || proc.signalCode !== null) return;
+
+    if (process.platform === "win32" && proc.pid) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          try {
+            proc.kill();
+          } catch {
+            /* ignore */
+          }
+          finish();
+        }, 5000);
+
+        proc.once("exit", finish);
+        if (proc.exitCode !== null || proc.signalCode !== null) {
+          finish();
+          return;
+        }
+
+        const killer = spawn(
+          "taskkill",
+          ["/PID", String(proc.pid), "/T", "/F"],
+          { stdio: "ignore", windowsHide: true },
+        );
+        killer.once("error", () => {
+          try {
+            proc.kill();
+          } catch {
+            /* ignore */
+          }
+        });
+        killer.once("exit", () => {
+          if (proc.exitCode !== null || proc.signalCode !== null) {
+            finish();
+          }
+        });
+      });
+      return;
+    }
+
     proc.kill("SIGTERM");
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
@@ -420,7 +475,7 @@ export class BackendManager {
         }
         resolve();
       }, 5000);
-      proc.on("exit", () => {
+      proc.once("exit", () => {
         clearTimeout(timer);
         resolve();
       });

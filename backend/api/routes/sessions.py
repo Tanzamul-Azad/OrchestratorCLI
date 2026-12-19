@@ -4,6 +4,9 @@ Handles session creation, listing, retrieval, and deletion.
 """
 
 from typing import List, Optional
+import asyncio
+import logging
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from datetime import datetime, timezone
 import aiosqlite
@@ -11,6 +14,7 @@ import json
 
 
 from backend.utils import utc_now
+from backend.config import settings
 
 from backend.database.models import (
     Session, SessionCreate, SessionUpdate, SessionStatus,
@@ -22,6 +26,45 @@ from backend.api.dependencies import (
 )
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+logger = logging.getLogger(__name__)
+
+
+async def _unlink_unreferenced_context_files(
+    db: aiosqlite.Connection,
+    candidate_paths: List[str],
+) -> None:
+    """Unlink context file blobs on disk that are no longer referenced by any DB row."""
+    if not candidate_paths:
+        return
+    to_remove: List[str] = []
+    for raw_path in set(candidate_paths):
+        if not raw_path:
+            continue
+        cur = await db.execute(
+            "SELECT COUNT(*) AS cnt FROM context_files WHERE stored_path = ?",
+            (raw_path,),
+        )
+        row = await cur.fetchone()
+        if not row or int(row["cnt"]) == 0:
+            to_remove.append(raw_path)
+
+    if not to_remove:
+        return
+
+    def _unlink_batch() -> None:
+        uploads_root = settings.context_files_dir.resolve()
+        for raw_path in to_remove:
+            try:
+                candidate = Path(raw_path)
+                if candidate.is_symlink():
+                    continue
+                target = candidate.resolve()
+                if target.is_relative_to(uploads_root) and target.is_file():
+                    target.unlink(missing_ok=True)
+            except Exception as exc:
+                logger.warning("Failed to clean up context file %s: %s", raw_path, exc)
+
+    await asyncio.to_thread(_unlink_batch)
 
 
 @router.post("", response_model=Session, status_code=status.HTTP_201_CREATED)
@@ -252,11 +295,13 @@ async def get_session(
 @router.get("/{session_id}/messages", response_model=MessageListResponse)
 async def get_session_messages(
     session_id: int,
+    limit: Optional[int] = Query(default=None, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id)
 ) -> MessageListResponse:
     """
-    Get all messages for a session.
+    Get non-deleted messages for a session (with optional pagination).
     """
     # Verify session exists and belongs to user
     cursor = await db.execute(
@@ -268,16 +313,43 @@ async def get_session_messages(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Session with id {session_id} not found"
         )
-    
-    # Fetch messages
-    cursor = await db.execute(
-        """
-        SELECT * FROM messages
-        WHERE session_id = ?
-        ORDER BY created_at ASC
-        """,
-        (session_id,)
+
+    count_cur = await db.execute(
+        "SELECT COUNT(*) AS count FROM messages WHERE session_id = ? AND is_deleted = 0",
+        (session_id,),
     )
+    total = int((await count_cur.fetchone())["count"])
+
+    # Fetch non-deleted messages
+    if limit is not None:
+        cursor = await db.execute(
+            """
+            SELECT * FROM messages
+            WHERE session_id = ? AND is_deleted = 0
+            ORDER BY created_at ASC
+            LIMIT ? OFFSET ?
+            """,
+            (session_id, limit, offset),
+        )
+    elif offset > 0:
+        cursor = await db.execute(
+            """
+            SELECT * FROM messages
+            WHERE session_id = ? AND is_deleted = 0
+            ORDER BY created_at ASC
+            LIMIT -1 OFFSET ?
+            """,
+            (session_id, offset),
+        )
+    else:
+        cursor = await db.execute(
+            """
+            SELECT * FROM messages
+            WHERE session_id = ? AND is_deleted = 0
+            ORDER BY created_at ASC
+            """,
+            (session_id,),
+        )
     rows = await cursor.fetchall()
     
     messages = []
@@ -302,7 +374,7 @@ async def get_session_messages(
         
     return MessageListResponse(
         messages=messages,
-        total=len(messages),
+        total=total,
         session_id=session_id
     )
 
@@ -386,6 +458,22 @@ async def update_session(
     return await _get_session_by_id(session_id, db, user_id)
 
 
+async def _begin_history_delete(db, user_id: int, session_id: Optional[int] = None) -> None:
+    # Keep the activity check and deletion in one transaction. A cascading
+    # delete would erase the worker's queue entry while it is still editing.
+    await db.execute("BEGIN IMMEDIATE")
+    async with db.execute(
+        """SELECT 1 FROM task_queue q JOIN sessions s ON s.id = q.session_id
+           WHERE s.user_id = ? AND (? IS NULL OR s.id = ?)
+             AND q.status IN ('queued', 'running') LIMIT 1""",
+        (user_id, session_id, session_id),
+    ) as cursor:
+        active = await cursor.fetchone()
+    if active:
+        await db.rollback()
+        raise HTTPException(409, "Finish or stop active tasks in Monitor before deleting their chats.")
+
+
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
 async def clear_all_sessions(
     confirm: bool = Query(False, description="Confirm deletion of all sessions"),
@@ -407,6 +495,14 @@ async def clear_all_sessions(
             detail="Confirmation is required to clear all sessions (set ?confirm=true)"
         )
 
+    await _begin_history_delete(db, user_id)
+    # Collect context file paths before CASCADE deletes their rows
+    cf_cur = await db.execute(
+        "SELECT DISTINCT stored_path FROM context_files WHERE session_id IN (SELECT id FROM sessions WHERE user_id = ?)",
+        (user_id,),
+    )
+    candidate_paths = [row["stored_path"] for row in await cf_cur.fetchall() if row["stored_path"]]
+
     # BIZ-06: Find and kill all active PTY runtimes for sessions belonging to this user
     cursor = await db.execute(
         "SELECT id FROM cli_runtimes WHERE session_id IN (SELECT id FROM sessions WHERE user_id = ?)",
@@ -417,11 +513,21 @@ async def clear_all_sessions(
     for r in runtimes:
         pty_manager.remove(r["id"])
 
+    # Clean up cli_native_sessions rows (no FK cascade on that table)
+    try:
+        await db.execute(
+            "DELETE FROM cli_native_sessions WHERE session_id IN (SELECT id FROM sessions WHERE user_id = ?)",
+            (user_id,),
+        )
+    except Exception:
+        logger.debug("cli_native_sessions cleanup skipped", exc_info=True)
+
     await db.execute(
         "DELETE FROM sessions WHERE user_id = ?",
         (user_id,)
     )
     await db.commit()
+    await _unlink_unreferenced_context_files(db, candidate_paths)
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -453,6 +559,14 @@ async def delete_session(
             detail=f"Session with id {session_id} not found"
         )
 
+    await _begin_history_delete(db, user_id, session_id)
+    # Collect context file paths before CASCADE deletes their rows
+    cf_cur = await db.execute(
+        "SELECT DISTINCT stored_path FROM context_files WHERE session_id = ?",
+        (session_id,),
+    )
+    candidate_paths = [row["stored_path"] for row in await cf_cur.fetchall() if row["stored_path"]]
+
     # BIZ-06: Kill all active PTY runtimes for this specific session
     cursor = await db.execute(
         "SELECT id FROM cli_runtimes WHERE session_id = ?",
@@ -463,9 +577,19 @@ async def delete_session(
     for r in runtimes:
         pty_manager.remove(r["id"])
 
+    # Clean up cli_native_sessions rows for this session
+    try:
+        await db.execute(
+            "DELETE FROM cli_native_sessions WHERE session_id = ?",
+            (session_id,),
+        )
+    except Exception:
+        logger.debug("cli_native_sessions cleanup skipped", exc_info=True)
+
     await db.execute(
         "DELETE FROM sessions WHERE id = ? AND user_id = ?",
         (session_id, user_id)
     )
     await db.commit()
+    await _unlink_unreferenced_context_files(db, candidate_paths)
 

@@ -21,11 +21,18 @@ export function Dropdown<T extends string>({
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [rect, setRect] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [rect, setRect] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+    above: boolean;
+  } | null>(null);
 
   // Move focus into the list when it opens so arrow keys work immediately.
   useEffect(() => {
-    if (!open || !rect) return;
+    if (!open) return;
     const id = requestAnimationFrame(() => {
       const menu = menuRef.current;
       if (!menu) return;
@@ -33,7 +40,7 @@ export function Dropdown<T extends string>({
       (selected ?? menu.querySelector<HTMLButtonElement>('[role="option"]'))?.focus();
     });
     return () => cancelAnimationFrame(id);
-  }, [open, rect]);
+  }, [open]);
 
   const closeAndRefocus = () => {
     setOpen(false);
@@ -47,6 +54,7 @@ export function Dropdown<T extends string>({
     const idx = items.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       closeAndRefocus();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -67,19 +75,45 @@ export function Dropdown<T extends string>({
 
   useLayoutEffect(() => {
     if (!open) return;
-    const update = () => {
+    const update = (event?: Event) => {
+      if (event?.target instanceof Node && menuRef.current?.contains(event.target)) return;
       const r = btnRef.current?.getBoundingClientRect();
-      if (r) setRect({ top: r.bottom + 4, left: r.left, width: r.width });
+      if (!r) return;
+      const estimatedHeight = Math.min(options.length * 32 + 12, window.innerHeight * 0.6);
+      const spaceBelow = window.innerHeight - r.bottom - 8;
+      const spaceAbove = r.top - 8;
+      const above = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(
+        100,
+        Math.min(window.innerHeight * 0.6, above ? spaceAbove - 4 : spaceBelow - 4),
+      );
+      setRect(
+        above
+          ? {
+              bottom: window.innerHeight - r.top + 4,
+              left: Math.max(8, Math.min(r.left, window.innerWidth - r.width - 8)),
+              width: Math.min(r.width, window.innerWidth - 16),
+              maxHeight,
+              above: true,
+            }
+          : {
+              top: r.bottom + 4,
+              left: Math.max(8, Math.min(r.left, window.innerWidth - r.width - 8)),
+              width: Math.min(r.width, window.innerWidth - 16),
+              maxHeight,
+              above: false,
+            },
+      );
     };
     update();
     window.addEventListener("scroll", update, true);
     window.addEventListener("resize", update);
     const onDown = (e: MouseEvent) => {
-      if (btnRef.current && !btnRef.current.contains(e.target as Node)) {
-        const menu = document.getElementById("dropdown-portal-menu");
-        if (menu && menu.contains(e.target as Node)) return;
-        setOpen(false);
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return;
       }
+      setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => {
@@ -87,7 +121,7 @@ export function Dropdown<T extends string>({
       window.removeEventListener("resize", update);
       document.removeEventListener("mousedown", onDown);
     };
-  }, [open]);
+  }, [open, options.length]);
 
   return (
     <div className={`relative ${className}`}>
@@ -113,41 +147,50 @@ export function Dropdown<T extends string>({
         <span className="truncate">{labels?.[value] ?? value}</span>
         <ChevronDown className={`h-3 w-3 shrink-0 text-fg-subtle transition ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && rect && typeof document !== "undefined" &&
+      {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
-            <motion.div
-              id="dropdown-portal-menu"
-              ref={menuRef}
-              role="listbox"
-              onKeyDown={onMenuKeyDown}
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              style={{ position: "fixed", top: rect.top, left: rect.left, width: rect.width }}
-              className="z-[1000] max-h-[60vh] overflow-y-auto rounded-md border border-zinc-200 bg-white p-1 shadow-xl dark:border-white/10 dark:bg-zinc-950"
-            >
-              {options.map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  role="option"
-                  aria-selected={o === value}
-                  onClick={() => {
-                    onChange(o);
-                    closeAndRefocus();
-                  }}
-                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition hover:bg-surface-hover ${
-                    mono ? "font-mono" : ""
-                  } ${o === value ? "text-violet-600 dark:text-violet-300" : "text-fg-muted"}`}
-                >
-                  {labels?.[o] ?? o}
-                  {o === value && <Check className="h-3 w-3" />}
-                </button>
-              ))}
-            </motion.div>
+            {open && rect && (
+              <motion.div
+                ref={menuRef}
+                role="listbox"
+                onKeyDown={onMenuKeyDown}
+                initial={{ opacity: 0, y: rect.above ? 4 : -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: rect.above ? 4 : -4 }}
+                transition={{ duration: 0.12 }}
+                style={{
+                  position: "fixed",
+                  top: rect.top,
+                  bottom: rect.bottom,
+                  left: rect.left,
+                  width: rect.width,
+                  maxHeight: rect.maxHeight,
+                }}
+                className="z-[1000] overflow-y-auto rounded-md border border-zinc-200 bg-white p-1 shadow-xl dark:border-white/10 dark:bg-zinc-950"
+              >
+                {options.map((o) => (
+                  <button
+                    key={o}
+                    type="button"
+                    role="option"
+                    aria-selected={o === value}
+                    onClick={() => {
+                      onChange(o);
+                      closeAndRefocus();
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition hover:bg-surface-hover ${
+                      mono ? "font-mono" : ""
+                    } ${o === value ? "text-accent-fg font-medium" : "text-fg-muted"}`}
+                  >
+                    {labels?.[o] ?? o}
+                    {o === value && <Check className="h-3 w-3" />}
+                  </button>
+                ))}
+              </motion.div>
+            )}
           </AnimatePresence>,
-          document.body
+          document.body,
         )}
     </div>
   );

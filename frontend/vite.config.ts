@@ -12,7 +12,7 @@ const normalizedApiBase = normalizedApiBaseRaw.endsWith('/') && normalizedApiBas
 
 const backendProxy = {
   target: backendTarget,
-  changeOrigin: true,
+  changeOrigin: false,
   configure(proxy: any) {
     proxy.on('error', (err: any, _req: any, res: any) => {
       const message = err?.code || err?.message || 'backend unavailable'
@@ -37,7 +37,25 @@ export default defineConfig({
       '/ws': {
         target: backendTarget.replace(/^http/, 'ws'),
         ws: true,
-        changeOrigin: true,
+        changeOrigin: false,
+        configure(proxy: any) {
+          proxy.on('error', (err: any, _req: any, res: any) => {
+            const message = err?.code || err?.message || 'backend unavailable'
+            console.warn(`[vite] ws proxy unavailable: ${message}`)
+            if (res && typeof res.writeHead === 'function' && !res.headersSent) {
+              res.writeHead(503, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ detail: 'Backend is starting or unavailable' }))
+            } else if (res && typeof res.destroy === 'function') {
+              res.destroy()
+            }
+          })
+          proxy.on('proxyReqWs', (_proxyReq: any, _req: any, socket: any) => {
+            socket?.on('error', (err: any) => {
+              const message = err?.code || err?.message || 'socket error'
+              console.warn(`[vite] ws proxy socket error: ${message}`)
+            })
+          })
+        },
       },
     },
   },
@@ -54,6 +72,7 @@ export default defineConfig({
           // and xterm is shared by the lazy ProcessesView/TerminalFullscreen views.
           'vendor-react': ['react', 'react-dom', 'react-router'],
           'vendor-motion': ['motion'],
+          'vendor-markdown': ['react-markdown', 'remark-gfm'],
           'vendor-xterm': ['@xterm/xterm', '@xterm/addon-fit'],
         },
       },

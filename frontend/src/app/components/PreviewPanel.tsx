@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ExternalLink,
   Globe,
@@ -8,18 +8,18 @@ import {
   Tablet,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { localPreviewUrl } from "../lib/studioText";
+import { usePolling } from "../lib/usePolling";
 
 type DetectedPort = { port: number; url: string };
 
-const LOCAL_URL_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/.*)?$/i;
-
 function getSelfPort(): number | null {
   if (typeof window === "undefined") return null;
-  const p = Number(window.location.port);
+  const p = Number(window.location.port || (window.location.protocol === "https:" ? 443 : 80));
   return Number.isInteger(p) && p > 0 ? p : null;
 }
 
-export function PreviewPanel() {
+export function PreviewPanel({ visible = true }: { visible?: boolean }) {
   const [ports, setPorts] = useState<DetectedPort[]>([]);
   const [urlInput, setUrlInput] = useState("http://localhost:3000");
   const [activeUrl, setActiveUrl] = useState<string>("");
@@ -27,20 +27,41 @@ export function PreviewPanel() {
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const manualInput = useRef(false);
+  const scanAbortRef = useRef<AbortController | null>(null);
 
-  const scanPorts = useCallback(async (autoSelect = false) => {
+  useEffect(() => {
+    return () => {
+      scanAbortRef.current?.abort();
+    };
+  }, []);
+
+  const scanPorts = useCallback(async (autoSelect = false, externalSignal?: AbortSignal) => {
+    let localCtrl: AbortController | null = null;
+    let signal = externalSignal;
+    if (!signal) {
+      scanAbortRef.current?.abort();
+      localCtrl = new AbortController();
+      scanAbortRef.current = localCtrl;
+      signal = localCtrl.signal;
+    }
     setScanning(true);
     try {
       const selfPort = getSelfPort();
       const qs = selfPort ? `?exclude_port=${selfPort}` : "";
-      const res = await apiFetch(`/workspace/preview/ports${qs}`, { cache: "no-store", timeoutMs: 4000 });
-      if (!res.ok) return;
+      const res = await apiFetch(`/workspace/preview/ports${qs}`, {
+        cache: "no-store",
+        timeoutMs: 4000,
+        signal,
+      });
+      if (!res.ok || signal.aborted) return;
       const data = await res.json();
+      if (signal.aborted) return;
       const found: DetectedPort[] = (Array.isArray(data.ports) ? data.ports : []).filter(
-        (p: DetectedPort) => p.port !== selfPort,
+        (p: DetectedPort) => p.port !== selfPort && !!localPreviewUrl(p.url, selfPort),
       );
       setPorts(found);
-      if (autoSelect && found.length > 0) {
+      if (autoSelect && !manualInput.current && found.length > 0) {
         setUrlInput(found[0].url);
         setActiveUrl(found[0].url);
         setError(null);
@@ -48,30 +69,23 @@ export function PreviewPanel() {
     } catch {
       // ignore transient probe failures
     } finally {
-      setScanning(false);
+      if (!signal.aborted) setScanning(false);
     }
   }, []);
 
-  useEffect(() => {
-    void scanPorts(true);
-  }, [scanPorts]);
+  // Lightly poll for newly started dev servers while Preview is visible and no URL is active.
+  usePolling(
+    (signal) => scanPorts(true, signal),
+    6_000,
+    visible && activeUrl === "",
+  );
 
   const navigate = (raw: string) => {
-    const trimmed = raw.trim();
-    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-    if (!LOCAL_URL_RE.test(normalized)) {
-      setError("Preview only embeds local dev servers (http://localhost:<port> or 127.0.0.1).");
+    manualInput.current = true;
+    const normalized = localPreviewUrl(raw, getSelfPort());
+    if (!normalized) {
+      setError("Enter a local web address on a different port, such as http://localhost:3000.");
       return;
-    }
-    const selfPort = getSelfPort();
-    try {
-      const targetPort = Number(new URL(normalized).port);
-      if (selfPort && targetPort === selfPort) {
-        setError(`Port ${selfPort} is Orchestrator itself — start your app dev server on another port (e.g. 3000 or 5174).`);
-        return;
-      }
-    } catch {
-      // ignore URL parse error; regex already validated
     }
     setError(null);
     setUrlInput(normalized);
@@ -96,7 +110,12 @@ export function PreviewPanel() {
           <Globe className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
           <input
             value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
+            aria-label="Local preview URL"
+            onChange={(e) => {
+              manualInput.current = !!e.target.value;
+              setUrlInput(e.target.value);
+              setError(null);
+            }}
             placeholder="http://localhost:3000"
             className="min-w-0 flex-1 bg-transparent font-mono text-xs text-zinc-800 outline-none dark:text-zinc-200"
           />
@@ -136,7 +155,7 @@ export function PreviewPanel() {
           type="button"
           title="Reload preview & rescan localhost ports"
           onClick={() => {
-            void scanPorts(false);
+            void scanPorts(!activeUrl);
             if (activeUrl) setReloadNonce((n) => n + 1);
           }}
           className="rounded border border-zinc-200 bg-white p-1.5 text-fg-subtle hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:text-zinc-100"
@@ -188,12 +207,13 @@ export function PreviewPanel() {
       <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-auto bg-zinc-100/80 dark:bg-[#090A0D]">
         {activeUrl ? (
           <iframe
+            referrerPolicy="no-referrer"
             key={`${activeUrl}#${reloadNonce}`}
             src={activeUrl}
             title="Localhost preview"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
             style={{ width: frameWidth }}
-            className="h-full border-0 bg-white shadow-sm transition-all"
+            className="h-full shrink-0 border-0 bg-white shadow-sm transition-all"
           />
         ) : (
           <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-fg-subtle">

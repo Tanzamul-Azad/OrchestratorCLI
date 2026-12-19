@@ -669,6 +669,7 @@ class ChatRequest(BaseModel):
     mode: Literal["auto", "answer", "ask", "team", "plan"] = "auto"
     stream: bool = True
     context_files: Optional[List[str]] = None
+    context_file_ids: Optional[Dict[str, int]] = None
     worker_models: Optional[Dict[str, str]] = None
     worker_efforts: Optional[Dict[str, str]] = None
     skill_paths: Optional[List[str]] = None

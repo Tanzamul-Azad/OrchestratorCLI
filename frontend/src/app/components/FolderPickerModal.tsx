@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowUp, Check, Folder, FolderGit2, HardDrive, Loader2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUp, Check, Folder, FolderGit2, HardDrive, Home, Loader2, RefreshCw, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
 
 type DirItem = {
   name: string;
@@ -37,8 +38,15 @@ export function FolderPickerModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const lastPathRef = useRef<string | undefined>(undefined);
+  const requestRef = useRef<AbortController | null>(null);
 
   const loadDir = useCallback(async (targetPath?: string) => {
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    lastPathRef.current = targetPath;
     setLoading(true);
     setError("");
     try {
@@ -46,22 +54,46 @@ export function FolderPickerModal({
       const res = await apiFetch(`/workspace/browse-dirs${qs}`, {
         cache: "no-store",
         timeoutMs: 8000,
+        signal: controller.signal,
       });
-      if (!res.ok) throw new Error("Could not list local folders.");
+      if (!res.ok) throw new Error(await parseApiError(res));
       const payload = (await res.json()) as BrowsePayload;
+      if (controller.signal.aborted) return;
       setData(payload);
       setFilter("");
     } catch (e) {
+      if (controller.signal.aborted) return;
       setError(e instanceof Error ? e.message : "Could not load folders.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!open) return;
+    const previous = document.activeElement;
+    setData(null);
     void loadDir(initialPath?.trim() || undefined);
+    const frame = requestAnimationFrame(() => filterInputRef.current?.focus());
+    return () => {
+      requestRef.current?.abort();
+      cancelAnimationFrame(frame);
+      if (previous instanceof HTMLElement) previous.focus();
+    };
   }, [open, initialPath, loadDir]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -123,24 +155,36 @@ export function FolderPickerModal({
             </button>
           ))}
           {(data?.roots ?? []).length > 1 &&
-            (data?.roots ?? []).map((root) => (
-              <button
-                key={root}
-                type="button"
-                onClick={() => void loadDir(root)}
-                className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-2xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
-              >
-                <HardDrive className="h-2.5 w-2.5" />
-                {root.replace(/\\$/, "")}
-              </button>
-            ))}
+            (data?.roots ?? []).map((root) => {
+              const normCurrent = (data?.current ?? "").replace(/\//g, "\\").toLowerCase();
+              const normRoot = root.replace(/\//g, "\\").toLowerCase();
+              const isActiveDrive = Boolean(normRoot) && normCurrent.startsWith(normRoot);
+              return (
+                <button
+                  key={root}
+                  type="button"
+                  aria-pressed={isActiveDrive}
+                  onClick={() => void loadDir(root)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-2xs transition ${
+                    isActiveDrive
+                      ? "border-accent-line bg-accent-soft font-semibold text-accent-fg"
+                      : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                  }`}
+                >
+                  <HardDrive className="h-2.5 w-2.5" />
+                  {root.replace(/\\$/, "")}
+                </button>
+              );
+            })}
         </div>
 
         {/* Filter bar */}
         <div className="border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
           <input
+            ref={filterInputRef}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
+            aria-label="Filter folders in current directory"
             placeholder="Filter folders in current directory…"
             className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
           />
@@ -154,8 +198,26 @@ export function FolderPickerModal({
               Reading folders…
             </div>
           ) : error ? (
-            <div className="px-3 py-6 text-center text-xs text-rose-600 dark:text-rose-300">
-              {error}
+            <div className="flex flex-col items-center gap-3 px-3 py-8 text-center text-xs text-rose-600 dark:text-rose-300">
+              <span>{error}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadDir(lastPathRef.current)}
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadDir(undefined)}
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                >
+                  <Home className="h-3 w-3" />
+                  Go Home
+                </button>
+              </div>
             </div>
           ) : visibleDirs.length === 0 ? (
             <div className="px-3 py-8 text-center text-xs text-fg-subtle">
@@ -222,7 +284,7 @@ export function FolderPickerModal({
             </button>
             <button
               type="button"
-              disabled={!data?.current}
+              disabled={loading || Boolean(error) || !data?.current}
               onClick={() => {
                 if (data?.current) {
                   onSelect(data.current);

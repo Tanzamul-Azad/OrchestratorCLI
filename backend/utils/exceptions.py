@@ -437,14 +437,12 @@ async def http_exception_handler(
     # Get request ID if available
     request_id = getattr(request.state, "request_id", None)
 
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=format_error_response(
-            message=exc.detail,
-            status_code=exc.status_code,
-            request_id=request_id,
-        ),
+    # Keep the structured envelope and the FastAPI detail used by older clients.
+    payload = format_error_response(
+        message=exc.detail, status_code=exc.status_code, request_id=request_id,
     )
+    payload["detail"] = exc.detail
+    return JSONResponse(status_code=exc.status_code, content=payload, headers=exc.headers)
 
 
 async def general_exception_handler(request: Request, exc: Exception) -> JSONResponse:

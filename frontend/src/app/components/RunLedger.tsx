@@ -71,7 +71,7 @@ export function RunLedger({message}: {message: Msg}) {
     [0, 1, 2].map(i => parts.reduce((sum, entry) => sum + entry![i], 0)) : null;
   const cacheWrites = rows.reduce((sum, row) => sum + (row.usage?.cache_creation_input_tokens ?? 0), 0);
   const active = rows.filter(r => r.status === "running").length;
-  const paused = rows.filter(r => r.status === "waiting").length;
+  const paused = (message.divisions ?? []).filter(d => d.status === "waiting").length;
   const failed = message.divisions?.some(d => d.status === "failed") ||
     (!message.divisions?.length && message.plan_quality === "degraded");
   const settled = message.divisions?.every(d => d.status === "done");

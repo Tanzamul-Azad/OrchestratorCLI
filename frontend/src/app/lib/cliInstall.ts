@@ -14,9 +14,9 @@ export const CLI_INSTALL_BY_ID: Record<string, CliInstallInfo> = {
     notes: "Requires Node.js 18+. Then run `claude` and sign in.",
   },
   gemini: {
-    install: "npm install -g @google/gemini-cli",
-    verify: "gemini --version",
-    notes: "Requires Node.js 18+. Use `gemini auth login` after install.",
+    install: "Install Antigravity CLI: https://antigravity.google/docs/cli/tutorial/",
+    verify: "agy --version",
+    notes: "Download the Google Antigravity CLI installer, then sign in with your Google account.",
   },
   codex: {
     install: "npm install -g @openai/codex",

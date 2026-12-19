@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -125,9 +126,27 @@ export function InlineLoginTerminal({
 
     const ws = new WebSocket(wsPath(session.wsUrl));
 
+    const sendResize = () => {
+      try {
+        fit.fit();
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+        }
+      } catch {}
+    };
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => sendResize())
+        : null;
+    if (resizeObserver && containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
+
     let disposable: { dispose: () => void } | undefined;
     ws.onopen = () => {
       setConnected(true);
+      sendResize();
       disposable = term.onData((data) => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "input", data }));
@@ -146,6 +165,7 @@ export function InlineLoginTerminal({
     };
 
     return () => {
+      resizeObserver?.disconnect();
       try {
         disposable?.dispose();
       } catch {}
@@ -154,8 +174,9 @@ export function InlineLoginTerminal({
         ws.close();
       } catch {}
       term.dispose();
+      void apiFetch(`/runtimes/${session.runtimeId}`, { method: "DELETE" }).catch(() => {});
     };
-  }, [session.wsUrl]);
+  }, [session.runtimeId, session.wsUrl]);
 
   return (
     <div className="mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-[#0B0D11] dark:border-zinc-700">
@@ -163,7 +184,7 @@ export function InlineLoginTerminal({
         <div className="flex items-center gap-2 font-mono text-2xs text-zinc-300">
           <TerminalIcon className="h-3 w-3 text-emerald-400" />
           <span>{session.name} sign-in</span>
-          <span className="text-fg-subtle">· {connected ? "open" : ended ? "closed" : "opening…"}</span>
+          <span className="text-zinc-400">· {connected ? "open" : ended ? "closed" : "opening…"}</span>
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -181,7 +202,7 @@ export function InlineLoginTerminal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-0.5 text-fg-subtle hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
             aria-label="Cancel sign-in"
           >
             <X className="h-3.5 w-3.5" />
@@ -209,6 +230,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     exists: boolean;
     isGit?: boolean;
     branch?: string;
+    error?: string;
   }>({ checked: false, exists: false });
   const [recentFolders, setRecentFolders] = useState<string[]>([]);
 
@@ -257,31 +279,26 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       const raw = localStorage.getItem("orch.recent_workspaces");
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setRecentFolders(parsed);
+        if (Array.isArray(parsed)) setRecentFolders(parsed.filter((item) => typeof item === "string" && item.trim()));
       }
     } catch {}
   }, []);
 
-  // Pre-fill previously configured project workspace, but never pre-fill Orchestrator's own source repo.
+  // Pre-fill previously configured project workspace ONCE on mount, never overriding user edits.
   useEffect(() => {
     if (folderPath) return;
     let ignore = false;
     void apiFetch("/workspace/git")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.workspace_path && !data?.is_app_dir && !ignore) {
+        if (data?.workspace_path && !data?.is_app_dir && !ignore && folderRequest.current === 0) {
           setFolderPath(data.workspace_path);
-          setFolderValid({
-            checked: true,
-            exists: true,
-            isGit: Boolean(data.is_repo),
-            branch: data.branch,
-          });
         }
       })
       .catch(() => {});
     return () => { ignore = true; };
-  }, [folderPath]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fetchCliAuthStatus = useCallback(async (fresh = false) => {
     const request = ++authRequest.current;
@@ -340,15 +357,29 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           exists,
           isGit: Boolean(d.is_git_repo),
           branch: d.branch,
+          error: exists ? undefined : d.error || "Folder not found — check the path",
         });
         return exists;
       }
+      const errDetail = await parseApiError(res);
+      if (request === folderRequest.current) {
+        setFolderValid({
+          checked: true,
+          exists: false,
+          error: errDetail || "Could not verify folder.",
+        });
+      }
     } catch {
-      // Backend errors and invalid paths both keep the user on the folder step.
+      if (request === folderRequest.current) {
+        setFolderValid({
+          checked: true,
+          exists: false,
+          error: "Local engine offline — start the backend and try again.",
+        });
+      }
     } finally {
       if (request === folderRequest.current) setValidatingFolder(false);
     }
-    if (request === folderRequest.current) setFolderValid({ checked: true, exists: false });
     return false;
   };
 
@@ -360,10 +391,14 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const pickFolder = async () => {
     const selectWorkspaceFolder = window.electronAPI?.selectWorkspaceFolder;
     if (selectWorkspaceFolder) {
-      const picked = await selectWorkspaceFolder();
-      if (picked) {
-        setFolderPath(picked);
-        void validateFolder(picked);
+      try {
+        const picked = await selectWorkspaceFolder();
+        if (picked) {
+          setFolderPath(picked);
+          void validateFolder(picked);
+        }
+      } catch {
+        setBrowseOpen(true);
       }
       return;
     }
@@ -592,15 +627,27 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
       setWorkspace({ path: trimmed, name: workspaceName });
       setOrchestrator((prev) => ({ ...prev, model: brainChoice }));
+      const onboardingCliIds = new Set(["claude", "gemini", "codex"]);
+      const optionalApiIds = new Set(["grok", "gemini-api", "deepseek-api"]);
       setProviders((prev) =>
-        prev.map((p) => ({
-          ...p,
-          enabled: selected.includes(p.id) || ["grok", "gemini-api", "deepseek-api"].includes(p.id),
-          configured:
-            selected.includes(p.id)
-              ? Boolean(cliItems.find((c) => c.id === p.id)?.logged_in)
+        prev.map((p) => {
+          const hasEnteredKey = optionalApiIds.has(p.id) && Boolean(apiKeys[p.id]?.trim());
+          return {
+            ...p,
+            enabled: onboardingCliIds.has(p.id)
+              ? selected.includes(p.id)
+              : optionalApiIds.has(p.id)
+              ? hasEnteredKey || p.enabled
+              : p.enabled,
+            configured: onboardingCliIds.has(p.id)
+              ? selected.includes(p.id)
+                ? Boolean(cliItems.find((c) => c.id === p.id)?.logged_in)
+                : p.configured
+              : hasEnteredKey
+              ? true
               : p.configured,
-        })),
+          };
+        }),
       );
       try {
         const raw = localStorage.getItem("orch.recent_workspaces");
@@ -735,18 +782,23 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
                 {folderValid.checked && (
                   <div
+                    role={folderValid.exists ? "status" : "alert"}
                     className={`flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-xs ${
                       folderValid.exists
                         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
                     }`}
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    {folderValid.exists ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
                     {folderValid.exists
                       ? folderValid.isGit
                         ? `Valid Git repository · branch ${folderValid.branch || "main"}`
                         : "Folder ready"
-                      : "Folder not found — check the path"}
+                      : folderValid.error || "Folder not found — check the path"}
                   </div>
                 )}
 
@@ -775,12 +827,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </div>
 
               <div className="mt-6 flex items-center justify-between border-t border-zinc-200 pt-4 dark:border-zinc-800">
-                <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1.5 text-ui text-fg-muted">
+                <button type="button" onClick={() => { folderRequest.current++; setValidatingFolder(false); setStep(0); }} className="inline-flex items-center gap-1.5 text-ui text-fg-muted">
                   <ArrowLeft className="h-3.5 w-3.5" /> Accounts
                 </button>
                 <button
                   type="button"
-                  disabled={!folderPath.trim()}
+                  disabled={!folderPath.trim() || validatingFolder}
                   onClick={reviewFolder}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-ui font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
                 >
@@ -920,7 +972,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                             {item.installed && item.id !== "gemini" && (
                               <select aria-label={"Switch " + ACCOUNT_NAMES[item.id] + " account"} value=""
                                 disabled={accountSetupBusy || loadingAuth} onChange={(event) => void chooseProfile(item, event.target.value)}
-                                className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+                                className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-fg dark:border-zinc-700 dark:bg-zinc-900 [&_option]:bg-surface-raised [&_option]:text-fg">
                                 <option value="">Switch account</option>
                                 {profiles.filter((p) => p.slug === item.id && p.profile !== item.profile).map((p) =>
                                   <option value={p.profile} key={p.profile}>{p.label}</option>)}
@@ -1038,7 +1090,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               <label className="mt-4 block text-sm font-medium text-fg">
                 Preferred planner
                 <select value={brainChoice} onChange={(event) => setPreferredPlanner(event.target.value)}
-                  className="mt-1.5 block w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 dark:border-zinc-700 dark:bg-[#101119]">
+                  className="mt-1.5 block w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-fg dark:border-zinc-700 dark:bg-[#101119] [&_option]:bg-surface-raised [&_option]:text-fg">
                   {availablePlanners
                     .map((brain) => <option key={brain.id} value={brain.id}>{brain.label}</option>)}
                 </select>

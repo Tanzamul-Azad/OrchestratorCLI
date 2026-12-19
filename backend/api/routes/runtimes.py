@@ -3,9 +3,9 @@ CLI Runtime management API routes.
 Handles CLI process execution, monitoring, and approval.
 """
 
-from typing import List, Optional
+from typing import Annotated, List, Optional
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from datetime import datetime, timezone
 from pydantic import BaseModel
 import aiosqlite
@@ -95,8 +95,8 @@ class ApprovalRequest(BaseModel):
 async def get_all_runtimes(
     status_filter: Optional[RuntimeStatus] = None,
     session_id: Optional[int] = None,
-    limit: int = 50,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id)
 ) -> RuntimeListResponse:
@@ -141,7 +141,7 @@ async def get_all_runtimes(
         "SELECT r.* FROM cli_runtimes r "
         "LEFT JOIN sessions s ON r.session_id = s.id "
         "WHERE " + " AND ".join(where_clauses) + " "
-        "ORDER BY r.started_at DESC "
+        "ORDER BY r.started_at DESC, r.id DESC "
         "LIMIT ? OFFSET ?"
     )
 
@@ -219,8 +219,8 @@ def _active_runtime_snapshots(limit: int = 50, offset: int = 0) -> ActiveRuntime
 
 @router.get("/active", response_model=ActiveRuntimesResponse)
 async def list_active_runtimes(
-    limit: int = 50,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
     user_id: int = Depends(get_current_user_id),
 ) -> ActiveRuntimesResponse:
     return _active_runtime_snapshots(limit, offset)
@@ -228,8 +228,8 @@ async def list_active_runtimes(
 
 @router.get("/live", response_model=ActiveRuntimesResponse)
 async def list_live_runtimes(
-    limit: int = 50,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
     user_id: int = Depends(get_current_user_id),
 ) -> ActiveRuntimesResponse:
     """Alias for /active — avoids Starlette matching `active` as a path param."""
@@ -243,7 +243,7 @@ async def spawn_runtime(
     user_id: int = Depends(get_current_user_id),
 ) -> SpawnResponse:
     """
-    Spawn a real Windows PTY (PowerShell) tied to a provider/agent card.
+    Spawn a native PTY tied to a provider/agent card.
     Returns a runtime_id + ws_url the frontend should attach to.
     """
     if not PTY_AVAILABLE:
@@ -262,7 +262,22 @@ async def spawn_runtime(
     if requested and not Path(normalize_workspace_path(requested)).is_dir():
         raise HTTPException(400, "Project folder unavailable.")
     cwd = await _resolve_pty_cwd(db, user_id, requested)
+    provider_name = spawn.provider_name or ""
+
     if spawn.provider_id is not None:
+        cur = await db.execute(
+            "SELECT id, display_name FROM providers WHERE id = ?",
+            (spawn.provider_id,),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Provider {spawn.provider_id} not found",
+            )
+        if not provider_name:
+            provider_name = row["display_name"]
+
         existing = pty_manager.active_for_provider(spawn.provider_id, user_id, cwd)
         if existing is not None:
             return SpawnResponse(
@@ -273,18 +288,8 @@ async def spawn_runtime(
                 cwd=existing.cwd,
                 pid=existing.pid,
                 status=existing.status,
+                shell_label=existing.shell_label,
             )
-
-    provider_name = spawn.provider_name or ""
-
-    if spawn.provider_id is not None and not provider_name:
-        cur = await db.execute(
-            "SELECT display_name FROM providers WHERE id = ?",
-            (spawn.provider_id,),
-        )
-        row = await cur.fetchone()
-        if row:
-            provider_name = row["display_name"]
 
     now = utc_now()
     # Determine actual shell label before inserting the DB record
@@ -310,29 +315,53 @@ async def spawn_runtime(
     if runtime_id is None:
         raise HTTPException(500, "Failed to allocate runtime id")
 
-    try:
-        session = await asyncio.wait_for(
-            asyncio.to_thread(
-                pty_manager.create,
-                runtime_id=int(runtime_id),
-                provider_id=spawn.provider_id,
-                provider_name=provider_name or "Terminal",
-                cwd=cwd,
-                user_id=user_id,
-            ),
-            timeout=10.0,
+    from backend.api.websockets.terminals import persist_terminal_exit
+    loop = asyncio.get_running_loop()
+
+    def record_detached_exit(session) -> None:
+        # Invoked on the PTY reader thread, including idle expiry.
+        try:
+            loop.call_soon_threadsafe(lambda: loop.create_task(persist_terminal_exit(session)))
+        except RuntimeError:
+            pass  # Application loop already shut down.
+
+    create_task = asyncio.create_task(
+        asyncio.to_thread(
+            pty_manager.create,
+            runtime_id=int(runtime_id),
+            provider_id=spawn.provider_id,
+            provider_name=provider_name or "Terminal",
+            cwd=cwd,
+            user_id=user_id,
+            on_exit=record_detached_exit,
         )
+    )
+    try:
+        session = await asyncio.wait_for(asyncio.shield(create_task), timeout=10.0)
         if spawn.cols and spawn.rows:
             session.resize(spawn.cols, spawn.rows)
-    except asyncio.TimeoutError as e:
+    except (asyncio.TimeoutError, asyncio.CancelledError) as e:
+        rid_int = int(runtime_id)
+
+        def _cleanup_late_pty(fut: asyncio.Future, _rid: int = rid_int) -> None:
+            try:
+                fut.result()
+            except BaseException:
+                pass
+            pty_manager.remove(_rid)
+
+        create_task.add_done_callback(_cleanup_late_pty)
+        pty_manager.remove(rid_int)
         await db.execute(
             "UPDATE cli_runtimes SET status='failed', completed_at=? WHERE id=?",
             (utc_now().isoformat(), runtime_id),
         )
         await db.commit()
+        if isinstance(e, asyncio.CancelledError):
+            raise
         raise HTTPException(
-            500,
-            "Failed to spawn PTY: Windows terminal backend timed out",
+            504,
+            "Timed out opening the terminal. Try again.",
         ) from e
     except PtyLimitError as e:
         await db.execute(
@@ -373,9 +402,9 @@ async def refresh_ws_token(
     runtime_id: int = Depends(verify_runtime_exists),
     user_id: int = Depends(get_current_user_id),
 ) -> WsUrlResponse:
-    """Issue a new single-use WebSocket token for an active PTY session."""
+    """Allow replay after offline exit until the idle timer removes the session."""
     session = pty_manager.get(runtime_id)
-    if session is None or not session.is_alive():
+    if session is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Active PTY for runtime {runtime_id} not found",
@@ -393,8 +422,8 @@ async def refresh_ws_token(
 async def get_runtime(
     runtime_id: int = Depends(verify_runtime_exists),
     include_logs: bool = True,
-    log_limit: int = 100,
-    log_offset: int = 0,
+    log_limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    log_offset: Annotated[int, Query(ge=0)] = 0,
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id)
 ) -> RuntimeDetailResponse:
@@ -453,9 +482,9 @@ async def get_runtime(
             SELECT * FROM (
                 SELECT * FROM cli_logs
                 WHERE runtime_id = ?
-                ORDER BY timestamp DESC
+                ORDER BY timestamp DESC, id DESC
                 LIMIT ? OFFSET ?
-            ) ORDER BY timestamp ASC
+            ) ORDER BY timestamp ASC, id ASC
             """,
             (runtime_id, log_limit, log_offset)
         )
@@ -630,6 +659,18 @@ async def create_runtime(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Session {runtime_data.session_id} not found"
             )
+
+    # Validate provider_id FK before insert
+    if runtime_data.provider_id is not None:
+        pcur = await db.execute(
+            "SELECT id FROM providers WHERE id = ?",
+            (runtime_data.provider_id,),
+        )
+        if await pcur.fetchone() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Provider {runtime_data.provider_id} not found",
+            )
     
     now = utc_now()
     
@@ -765,7 +806,7 @@ async def kill_runtime(
     """Kill a live PTY and mark its DB row as killed."""
     pty_manager.remove(runtime_id)
     await db.execute(
-        "UPDATE cli_runtimes SET status='killed', completed_at=? WHERE id=?",
+        "UPDATE cli_runtimes SET status='killed', completed_at=? WHERE id=? AND status IN ('running','paused','pending')",
         (utc_now().isoformat(), runtime_id),
     )
     await db.commit()
@@ -778,12 +819,16 @@ async def pause_runtime(
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id),
 ) -> CLIRuntime:
-    """Mark a runtime as paused (best-effort on Windows; UI hint only)."""
+    """Pause a running terminal process."""
     session = pty_manager.get(runtime_id)
-    if session:
+    if session is None:
+        raise HTTPException(409, "Terminal process is no longer active")
+    try:
         session.pause()
+    except OSError as exc:
+        raise HTTPException(409, "Unable to pause terminal process") from exc
     await db.execute(
-        "UPDATE cli_runtimes SET status='paused' WHERE id=?",
+        "UPDATE cli_runtimes SET status='paused' WHERE id=? AND status='running'",
         (runtime_id,),
     )
     await db.commit()
@@ -803,10 +848,17 @@ async def resume_runtime(
 ) -> CLIRuntime:
     """Resume a previously paused PTY."""
     session = pty_manager.get(runtime_id)
-    if session:
+    if session is None or not session.is_alive():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Runtime {runtime_id} is no longer alive and cannot be resumed",
+        )
+    try:
         session.resume()
+    except OSError as exc:
+        raise HTTPException(409, "Unable to resume terminal process") from exc
     await db.execute(
-        "UPDATE cli_runtimes SET status='running' WHERE id=?",
+        "UPDATE cli_runtimes SET status='running' WHERE id=? AND status='paused'",
         (runtime_id,),
     )
     await db.commit()

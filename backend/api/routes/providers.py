@@ -4,8 +4,12 @@ Handles provider listing, configuration, and credential management.
 """
 
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from datetime import datetime
+from urllib.parse import urlparse
+import asyncio
+import ipaddress
+import socket
 import aiosqlite
 import json
 from pydantic import BaseModel, Field
@@ -38,11 +42,106 @@ class CredentialSubmit(BaseModel):
 from backend.utils.credentials import decrypt_credential, encrypt_credential, get_encryption_key, is_masked_credential
 
 
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+})
+
+
+def _is_forbidden_ip(ip_obj: ipaddress._BaseAddress) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def _validate_provider_base_url(base_url: str, provider_name: str) -> str:
+    """Validate provider base_url against SSRF / private / metadata targets."""
+    cleaned = base_url.strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(400, "Enter a valid provider URL and port.") from exc
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="base_url must include a valid hostname",
+        )
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="base_url cannot contain credentials, query parameters or fragments",
+        )
+
+    is_ollama_local = (
+        provider_name.lower() == "ollama"
+        and scheme in ("http", "https")
+        and host in ("localhost", "127.0.0.1", "::1")
+    )
+    if is_ollama_local:
+        return cleaned
+
+    if scheme != "https":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="base_url must use https:// (http://localhost is only permitted for ollama)",
+        )
+
+    if host in _BLOCKED_METADATA_HOSTS or host in ("localhost", "0.0.0.0") or host.endswith((".local", ".internal")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="base_url host is not allowed",
+        )
+
+    # Reject literal private / loopback / link-local / metadata IP addresses.
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if _is_forbidden_ip(ip_obj):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="base_url must not target private, loopback, or link-local IP addresses",
+            )
+        return cleaned
+
+    # Best-effort DNS check to catch hostnames resolving to private/metadata IPs.
+    try:
+        infos = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+    except OSError:
+        infos = []
+    for info in infos:
+        addr = info[4][0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            continue
+        if _is_forbidden_ip(resolved_ip):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="base_url resolves to a forbidden private or link-local address",
+            )
+    return cleaned
+
+
 @router.get("", response_model=ProviderListResponse)
 async def list_providers(
     provider_type: Optional[ProviderType] = None,
     enabled_only: bool = False,
-    db: aiosqlite.Connection = Depends(get_db)
+    db: aiosqlite.Connection = Depends(get_db),
+    _user_id: int = Depends(get_current_user_id),
 ) -> ProviderListResponse:
     """
     List all providers with optional filtering.
@@ -92,7 +191,8 @@ async def list_providers(
 @router.get("/{provider_id}", response_model=Provider)
 async def get_provider(
     provider_id: int = Depends(verify_provider_exists),
-    db: aiosqlite.Connection = Depends(get_db)
+    db: aiosqlite.Connection = Depends(get_db),
+    _user_id: int = Depends(get_current_user_id),
 ) -> Provider:
     """
     Get provider details by ID.
@@ -131,7 +231,8 @@ async def get_provider(
 async def update_provider(
     provider_update: ProviderUpdate,
     provider_id: int = Depends(verify_provider_exists),
-    db: aiosqlite.Connection = Depends(get_db)
+    db: aiosqlite.Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
 ) -> Provider:
     """
     Update provider configuration.
@@ -153,8 +254,12 @@ async def update_provider(
         params.append(provider_update.display_name)
     
     if provider_update.base_url is not None:
+        cur = await db.execute("SELECT name FROM providers WHERE id = ?", (provider_id,))
+        prow = await cur.fetchone()
+        pname = str(prow["name"]) if prow else ""
+        validated_url = await asyncio.to_thread(_validate_provider_base_url, provider_update.base_url, pname)
         update_fields.append("base_url = ?")
-        params.append(provider_update.base_url)
+        params.append(validated_url)
     
     if provider_update.is_enabled is not None:
         update_fields.append("is_enabled = ?")
@@ -182,7 +287,7 @@ async def update_provider(
     
     if not update_fields:
         # No fields to update, just return current provider
-        return await get_provider(provider_id, db)
+        return await get_provider(provider_id, db, user_id)
     
     # Add updated_at
     update_fields.append("updated_at = ?")
@@ -198,7 +303,7 @@ async def update_provider(
     await db.commit()
     
     # Return updated provider
-    return await get_provider(provider_id, db)
+    return await get_provider(provider_id, db, user_id)
 
 
 @router.post("/{provider_id}/credentials", response_model=ProviderCredential, status_code=status.HTTP_201_CREATED)
@@ -223,10 +328,16 @@ async def store_credentials(
     """
     now = utc_now()
     
-    # Check if credentials already exist for this user/provider
+    # Check if credentials already exist for this (user_id, provider_id, credential_name)
     cursor = await db.execute(
-        "SELECT id, api_key, api_secret FROM provider_credentials WHERE user_id = ? AND provider_id = ?",
-        (user_id, provider_id)
+        """
+        SELECT id, api_key, api_secret
+        FROM provider_credentials
+        WHERE user_id = ? AND provider_id = ? AND credential_name = ?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (user_id, provider_id, credential_data.credential_name)
     )
     existing = await cursor.fetchone()
 
@@ -334,6 +445,7 @@ async def store_credentials(
 @router.get("/{provider_id}/credentials", response_model=ProviderCredential)
 async def get_credentials(
     provider_id: int = Depends(verify_provider_exists),
+    credential_name: Optional[str] = Query(default=None),
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id)
 ) -> ProviderCredential:
@@ -343,6 +455,7 @@ async def get_credentials(
     
     Args:
         provider_id: Provider ID
+        credential_name: Optional credential name filter
         db: Database connection
         user_id: Current user ID
         
@@ -352,10 +465,26 @@ async def get_credentials(
     Raises:
         HTTPException: If credentials not found
     """
-    cursor = await db.execute(
-        "SELECT * FROM provider_credentials WHERE user_id = ? AND provider_id = ?",
-        (user_id, provider_id)
-    )
+    if credential_name is not None:
+        cursor = await db.execute(
+            """
+            SELECT * FROM provider_credentials
+            WHERE user_id = ? AND provider_id = ? AND credential_name = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_id, provider_id, credential_name),
+        )
+    else:
+        cursor = await db.execute(
+            """
+            SELECT * FROM provider_credentials
+            WHERE user_id = ? AND provider_id = ?
+            ORDER BY (credential_name = 'default') DESC, id DESC
+            LIMIT 1
+            """,
+            (user_id, provider_id),
+        )
     row = await cursor.fetchone()
     
     if row is None:
@@ -386,6 +515,7 @@ async def get_credentials(
 @router.delete("/{provider_id}/credentials", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_credentials(
     provider_id: int = Depends(verify_provider_exists),
+    credential_name: Optional[str] = Query(default=None),
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id)
 ):
@@ -394,16 +524,23 @@ async def revoke_credentials(
     
     Args:
         provider_id: Provider ID
+        credential_name: Optional credential name to target
         db: Database connection
         user_id: Current user ID
         
     Raises:
         HTTPException: If credentials not found
     """
-    cursor = await db.execute(
-        "DELETE FROM provider_credentials WHERE user_id = ? AND provider_id = ?",
-        (user_id, provider_id)
-    )
+    if credential_name is not None:
+        cursor = await db.execute(
+            "DELETE FROM provider_credentials WHERE user_id = ? AND provider_id = ? AND credential_name = ?",
+            (user_id, provider_id, credential_name),
+        )
+    else:
+        cursor = await db.execute(
+            "DELETE FROM provider_credentials WHERE user_id = ? AND provider_id = ?",
+            (user_id, provider_id),
+        )
     await db.commit()
     
     if cursor.rowcount == 0:

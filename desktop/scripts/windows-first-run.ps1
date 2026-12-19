@@ -1,21 +1,35 @@
 # Disposable hosted Windows runners only. Do not install over a developer's desktop.
+param([switch]$Candidate, [switch]$Upgrade)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
-$version = '1.0.0-rc.3'
-$expected = '6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64'
-$index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
-$link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
-if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
-$root = Join-Path $env:RUNNER_TEMP 'Windows Beta Check'
+if ($Upgrade -and !$Candidate) { throw 'Upgrade requires the candidate build' }
+$publicVersion = '1.0.0-rc.3'
+$publicHash = '6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64'
+$root = Join-Path $env:RUNNER_TEMP ("Windows Beta Check " + [Guid]::NewGuid().ToString("N"))
 New-Item -Type Directory $root | Out-Null
 $setup = Join-Path $root 'Setup.exe'
 $install = Join-Path $root 'Installed App'
 $profilePath = Join-Path $root 'New profile'
 $project = Join-Path $root 'Demo project'
 New-Item -Type Directory $project | Out-Null
-curl.exe -fsSL --retry 2 --max-time 150 -o $setup $link[0]
-if ($LASTEXITCODE -or (Get-FileHash $setup).Hash -ne $expected -or $index.Content -notmatch $expected) { throw 'Unverified download' }
-Write-Host 'PASS public download and pinned checksum'
+if ($Candidate) {
+  $version = (Get-Content ./desktop/package.json -Raw | ConvertFrom-Json).version
+  $source = "./temp/windows-$version/AI-Orchestrator-Setup-$version.exe"
+  $manifest = Get-Content "./temp/windows-$version/latest.yml" -Raw
+  $digest = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash -Algorithm SHA512 -LiteralPath $source).Hash))
+  if (!$manifest.Contains("sha512: $digest")) { throw 'Candidate digest mismatch' }
+  Copy-Item -LiteralPath $source -Destination $setup
+  Write-Host 'PASS local candidate matches the update manifest'
+} else {
+  $version = $publicVersion
+  $expected = $publicHash
+  $index = Invoke-WebRequest 'https://tanzamul-azad.github.io/OrchestratorCLI/' -TimeoutSec 30
+  $link = @($index.Links.href | Where-Object { $_ -like '*.exe' })
+  if ($link.Count -ne 1 -or $link[0] -cne "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$version/AI-Orchestrator-Setup-$version.exe") { throw 'Unexpected public installer link' }
+  curl.exe -fsSL --retry 2 --max-time 150 -o $setup $link[0]
+  if ($LASTEXITCODE -or (Get-FileHash $setup).Hash -ne $expected -or $index.Content -notmatch $expected) { throw 'Unverified download' }
+  Write-Host 'PASS public download and pinned checksum'
+}
 function Read-Registration {
   Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'AI Orchestrator Beta'
 }
@@ -23,9 +37,22 @@ if ((Read-Registration) -or (Test-Path $profilePath)) { throw 'Expected no previ
 $env:ORCHESTRATOR_QA_USER_DATA_DIR = $profilePath
 $env:ORCHESTRATOR_QA_SESSION_KEY = [Guid]::NewGuid().ToString('N')
 $auth = @{'X-Orchestrator-Session'=$env:ORCHESTRATOR_QA_SESSION_KEY}
-$installer = Start-Process $setup -WindowStyle Hidden -ArgumentList @('/S','/currentuser',"/D=$install") -Wait -PassThru
 $exe = Join-Path $install 'AI Orchestrator Beta.exe'
-if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $version) { throw 'First install failed' }
+function Install-Beta([string]$File, [string]$ExpectedVersion) {
+  $installer = Start-Process $File -WindowStyle Hidden -ArgumentList @('/S','/currentuser',"/D=$install") -Wait -PassThru
+  if ($installer.ExitCode -or !(Test-Path $exe) -or (Read-Registration).DisplayVersion -ne $ExpectedVersion) {
+    throw "Installation failed for $ExpectedVersion"
+  }
+}
+if ($Upgrade) {
+  $previous = Join-Path $root 'Previous.exe'
+  $url = "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$publicVersion/AI-Orchestrator-Setup-$publicVersion.exe"
+  curl.exe -fsSL --retry 2 --max-time 150 -o $previous $url
+  if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $publicHash) { throw 'Unverified previous installer' }
+  Install-Beta $previous $publicVersion
+} else {
+  Install-Beta $setup $version
+}
 Write-Host 'PASS per-user setup in a path with spaces'
 $resources = Join-Path $install 'resources'
 $updates = Get-Content -LiteralPath (Join-Path $resources 'app-update.yml') -Raw
@@ -98,6 +125,15 @@ try {
   if ($saved.budget -ne 42000) { throw 'Project budget missing' }
   Write-Host 'PASS invalid folder rejected, setup without accounts and new chat'
   Stop-Beta
+  if ($Upgrade) {
+    Install-Beta $setup $version
+    $installedArchive = Join-Path $resources 'app.asar'
+    $candidateArchive = "./temp/windows-$version/win-unpacked/resources/app.asar"
+    if ((Get-FileHash -LiteralPath $installedArchive).Hash -ne (Get-FileHash -LiteralPath $candidateArchive).Hash) {
+      throw 'The upgrade did not install the candidate archive'
+    }
+    Write-Host "PASS installation upgraded from $publicVersion to $version"
+  }
   Start-Beta
   $restored = Invoke-RestMethod -Headers $auth -Uri "$url/api/sessions/$($chat.id)"
   if ($restored.title -ne 'First run') { throw 'Session missing after restart' }
@@ -106,6 +142,8 @@ try {
   $againInstructions = Invoke-RestMethod -Headers $auth -Uri "$url/api/workspace/projects/$($workspace.workspace_id)/instructions"
   if ($againTeam.inline_small_files -ne $true -or $againTeam.isolated -ne $true -or $againTeam.share_new_sources -ne $true -or $againTeam.budget -ne 42000 -or $againTeam.routes.debugging.agent -ne 'codex' -or $againTeam.routes.debugging.effort -ne 'low' -or $againTeam.decisions -ne $teamConfig.decisions -or $againInstructions.text -ne $teamConfig.instructions) { throw 'Project team missing after restart' }
   Write-Host 'PASS roles, effort, instructions, decisions, small file preference and budget survived restart'
+  # The clean-install job covers CLI installation. Avoid downloading it twice.
+  if ($Upgrade) { return }
   $result = Invoke-WebRequest -Headers $auth -Uri "$url/api/installer/install/codex-cli" -Method Post -TimeoutSec 180
   foreach ($line in ($result.Content -split "\n")) {
     if ($line.StartsWith("data: ")) {

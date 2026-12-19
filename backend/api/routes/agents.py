@@ -94,7 +94,10 @@ async def list_agents(
 
 
 @router.post("/a2a/send")
-async def send_a2a_message(body: A2ASendRequest) -> Dict[str, Any]:
+async def send_a2a_message(
+    body: A2ASendRequest,
+    _user_id: int = Depends(get_current_user_id),
+) -> Dict[str, Any]:
     bus = get_a2a_bus()
     envelope = A2AEnvelope.create(
         from_agent=body.from_agent,
@@ -109,7 +112,11 @@ async def send_a2a_message(body: A2ASendRequest) -> Dict[str, Any]:
 
 
 @router.get("/a2a/inbox/{agent_id}")
-async def agent_inbox(agent_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+async def agent_inbox(
+    agent_id: str,
+    limit: int = 20,
+    _user_id: int = Depends(get_current_user_id),
+) -> List[Dict[str, Any]]:
     bus = get_a2a_bus()
     messages = await bus.receive(agent_id, limit=limit)
     return [
@@ -130,6 +137,7 @@ async def agent_inbox(agent_id: str, limit: int = 20) -> List[Dict[str, Any]]:
 async def a2a_history(
     session_id: Optional[int] = None,
     limit: int = 50,
+    _user_id: int = Depends(get_current_user_id),
 ) -> List[Dict[str, Any]]:
     bus = get_a2a_bus()
     messages = await bus.history(session_id=session_id, limit=limit)

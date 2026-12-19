@@ -14,7 +14,11 @@ python packaging/fetch_python.py
 npm run dist:beta --prefix desktop
 ```
 
-A successful run stages the installer, checksum and local website together under `release/1.0.0-rc.3/site`. The beta script never publishes or signs artifacts. Keep the signed release checks enabled for stable builds.
+A successful run stages the installer, checksum and local website together under `release/1.0.0-rc.4/site`. The default beta script creates an unsigned installer. It never publishes. Keep the signed release checks enabled for stable builds.
+
+The desktop npm configuration omits auto-installed peers. This excludes Squirrel.Windows, which the NSIS and AppX targets do not use. Run `npm audit --prefix desktop --include=peer` to review those additional dependencies before changing installer targets.
+
+The candidate site uses the staged package version, size and SHA-256. The ordinary website build keeps its previously published version, checksum and size until release. Update those values, the public redirect and the public download checks together when promoting a verified build.
 
 ## Other packaging targets
 
@@ -61,7 +65,7 @@ and version information. Its installer is unsigned.
 ## Bundled Python
 
 The package check requires the pinned Python build and checks its architecture
-and backend imports. The fetch script verifies the release archive with a pinned
+and backend imports against the pinned requirements. Run the [packaged checks](../docs/BETA_CHECKS.md#test-an-unpacked-windows-build) on each candidate. The fetch script verifies the release archive with a pinned
 SHA-256 digest.
 
 ```bash

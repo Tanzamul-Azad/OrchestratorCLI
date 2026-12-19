@@ -104,20 +104,48 @@ export async function readSseJsonStream(
   if (!reader) throw new Error("No response body");
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop() ?? "";
-    for (const part of parts) {
-      const line = part.trim();
-      if (!line.startsWith("data: ")) continue;
-      try {
-        onEvent(JSON.parse(line.slice(6)) as Record<string, unknown>);
-      } catch {
-        // ignore malformed chunks
+
+  const emit = (payload: string) => {
+    if (!payload || payload === "[DONE]") return true;
+    let event: unknown;
+    try {
+      event = JSON.parse(payload);
+    } catch {
+      return false;
+    }
+    if (event && typeof event === "object" && !Array.isArray(event)) {
+      onEvent(event as Record<string, unknown>);
+    }
+    return true;
+  };
+
+  const emitBlock = (block: string) => {
+    const lines = block.split("\n").filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart());
+    // SSE joins data fields with a newline. Also tolerate older servers
+    // that omit blank separators between independent JSON objects.
+    if (!emit(lines.join("\n")) && lines.length > 1) lines.forEach(emit);
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      // Keep a trailing CR until we can distinguish CR from split CRLF.
+      const pendingCR = !done && buffer.endsWith("\r");
+      const complete = pendingCR ? buffer.slice(0, -1) : buffer;
+      const parts = complete.replace(/\r\n?/g, "\n").split("\n\n");
+      buffer = (parts.pop() ?? "") + (pendingCR ? "\r" : "");
+      for (const part of parts) emitBlock(part);
+      if (done) {
+        if (buffer.trim()) emitBlock(buffer);
+        break;
       }
     }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
 }

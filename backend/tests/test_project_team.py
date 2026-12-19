@@ -365,7 +365,8 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         ctx = SharedContext(1, str(self.root))
         ctx.task_state.update(policy=Policy(isolated=True))
         healthy = [ProviderHealth(slug + "-cli", ProviderHealthStatus.HEALTHY) for slug in ("codex", "gemini")]
-        with (patch.object(engine.router, "health_check_all", return_value=healthy),
+        with (patch("backend.services.providers.cli_llm.resolve_cli_executable", side_effect=lambda binary: binary),
+              patch.object(engine.router, "health_check_all", return_value=healthy),
               patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
               patch.object(engine.router, "complete_with_fallback") as complete):
             complete.return_value = (
@@ -422,7 +423,8 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
             return (CompletionResult("ok", "gpt-6-astra", "codex-cli", tokens_used=1),
                     RoutingDecision("codex-cli", "gpt-6-astra", "primary provider"))
 
-        with (patch.object(engine.router, "health_check_all",
+        with (patch("backend.services.providers.cli_llm.resolve_cli_executable", side_effect=lambda binary: binary),
+              patch.object(engine.router, "health_check_all",
                            return_value=[ProviderHealth("codex-cli", ProviderHealthStatus.HEALTHY)]),
               patch("backend.services.orchestrator.core.schedule_capacity_refresh"),
               patch.object(engine.router, "complete_with_fallback", side_effect=slow)):

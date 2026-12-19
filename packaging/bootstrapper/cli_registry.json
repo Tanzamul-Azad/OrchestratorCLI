@@ -50,7 +50,26 @@
       }
     },
     {
-      "name": "Gemini CLI",
+      "name": "Antigravity CLI",
+      "slug": "antigravity-cli",
+      "package": "n/a",
+      "npm_package": null,
+      "bin_name": "agy",
+      "install_command": "Install Antigravity CLI: https://antigravity.google/docs/cli/tutorial/",
+      "verify_command": "agy --version",
+      "node_required": false,
+      "required": false,
+      "priority": 3,
+      "description": "Google Antigravity CLI (agy) — frontend UI, TypeScript & large-context assistant",
+      "specialties": ["frontend", "ui", "design", "typescript"],
+      "fallback_doc_url": "https://antigravity.google/docs/cli/tutorial/",
+      "rate_limits": {
+        "daily": 2000,
+        "hourly": 200
+      }
+    },
+    {
+      "name": "Gemini CLI (Legacy)",
       "slug": "gemini-cli",
       "package": "@google/gemini-cli",
       "npm_package": "@google/gemini-cli",
@@ -60,8 +79,8 @@
       "node_required": true,
       "node_min_version": 18,
       "required": false,
-      "priority": 3,
-      "description": "Google's Gemini AI coding assistant",
+      "priority": 8,
+      "description": "Google's standalone Gemini CLI (optional — Onboarding uses Antigravity CLI / agy)",
       "specialties": ["frontend", "ui", "design", "typescript"],
       "fallback_doc_url": "https://github.com/google-gemini/gemini-cli",
       "rate_limits": {

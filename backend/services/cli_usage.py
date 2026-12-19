@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -52,14 +52,11 @@ _RE_RATE_LIMIT = re.compile(
 
 # "resets at <time>" / "resets in <duration>"
 _RE_RESET_AT = re.compile(
-    r"""
-    reset(?:s)?\s+(?:at|in|on)\s+
-    ([\d]{1,2}[:/][\d]{2}(?:[:/][\d]{2})?  # HH:MM or HH:MM:SS
-     |\d{4}-\d{2}-\d{2}(?:T[\d:]+)?         # ISO date/datetime
-     |in\s+\d+\s+(?:second|minute|hour)s?   # relative "in N minutes"
-    )
-    """,
-    re.IGNORECASE | re.VERBOSE,
+    r"resets?\s+(?:at|in|on)\s+"
+    r"(\d{1,6}\s+(?:second|minute|hour|day)s?\b"
+    r"|\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d\d:\d\d)?)?"
+    r"|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)",
+    re.IGNORECASE,
 )
 
 # "X% of [your|the] [daily|weekly|monthly|hourly] [usage] (limit|quota|cap)"
@@ -67,7 +64,7 @@ _RE_RESET_AT = re.compile(
 # ("your"/"the") between "of" and the window are tolerated.
 _RE_PCT_OF_LIMIT = re.compile(
     r"""
-    (\d+(?:\.\d+)?)\s*%\s+of\s+
+    (?<![\d.])(\d{1,6}(?:\.\d{1,6})?)\s*%\s+of\s+
     (?:your\s+|the\s+)?
     (?:(daily|weekly|monthly|hourly)\s+)?
     (?:usage\s+)?(?:limit|quota|cap)
@@ -79,8 +76,8 @@ _RE_PCT_OF_LIMIT = re.compile(
 _RE_USED_OF_LIMIT = re.compile(
     r"""
     (?:used?|consumed?|spent?)\s+
-    ([\d,]+)\s*/\s*([\d,]+)               # "used 8000 / 10000"
-    | ([\d,]+)\s+(?:tokens?|requests?)\s+of\s+([\d,]+)  # "800 tokens of 1000"
+    (?<![\d,])(\d(?:[\d,]{0,16}\d)?)(?!\d|,\d)\s*/\s*(?<![\d,])(\d(?:[\d,]{0,16}\d)?)(?!\d|,\d)               # "used 8000 / 10000"
+    | (?<![\d,])(\d(?:[\d,]{0,16}\d)?)(?!\d|,\d)\s+(?:tokens?|requests?)\s+of\s+(?<![\d,])(\d(?:[\d,]{0,16}\d)?)(?!\d|,\d)  # "800 tokens of 1000"
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -214,24 +211,24 @@ def parse_usage_from_text(text: str) -> Optional[dict]:
 def _try_parse_reset_time(raw: str) -> Optional[str]:
     """Attempt to parse a reset-time string into an ISO-8601 UTC string."""
     raw = raw.strip()
-    # Already ISO-ish
-    for fmt in (
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%dT%H:%M",
-        "%Y-%m-%d",
-        "%H:%M:%S",
-        "%H:%M",
-    ):
-        try:
-            dt = datetime.strptime(raw, fmt)
-            if dt.year == 1900:
-                # Time-only formats: combine with today's UTC date
-                today = datetime.now(tz=timezone.utc).date()
-                dt = dt.replace(year=today.year, month=today.month, day=today.day,
-                                tzinfo=timezone.utc)
-            elif dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.isoformat()
-        except ValueError:
-            continue
-    return None
+    now = datetime.now(timezone.utc)
+    duration = re.fullmatch(r"(\d{1,6})\s+(second|minute|hour|day)s?", raw.lower())
+    if duration:
+        delta = timedelta(**{duration[2] + "s": int(duration[1])})
+        return (now + delta).isoformat()
+    try:
+        if re.match(r"^\d{4}-", raw):
+            dt = datetime.fromisoformat(raw.upper())
+            return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
+        clock = raw.replace(" ", "").upper()
+        meridiem = clock.endswith(("AM", "PM"))
+        fmt = ("%I" if meridiem else "%H") + ":%M"
+        if clock.count(":") == 2:
+            fmt += ":%S"
+        dt = datetime.strptime(clock, fmt + ("%p" if meridiem else ""))
+        reset = datetime.combine(now.date(), dt.time(), tzinfo=timezone.utc)
+        if reset <= now:
+            reset += timedelta(days=1)
+        return reset.isoformat()
+    except (ValueError, OverflowError):
+        return None

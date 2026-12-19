@@ -1,6 +1,8 @@
-AI Orchestrator for Windows | 1.0.0-rc.3 | Public beta · Tanzamul-Azad/OrchestratorCLI
+AI Orchestrator for Windows | 1.0.0-rc.4 | Test release · Tanzamul-Azad/OrchestratorCLI
 
-1. Check that Windows is x64. Compare the installer SHA-256 with the checksum from the distributor. This build is unsigned, so SmartScreen may say "Windows protected your PC". If the checksum matches, select More info, then Run anyway. If it does not match, delete the file and download it again.
+Install RC.4 manually from https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.4. RC.3 will skip this candidate during update checks.
+
+1. Check that Windows is x64. Compare the installer SHA-256 with the checksum from the distributor. This build is unsigned, so SmartScreen may say "Windows protected your PC". Use a disposable test environment. A matching checksum confirms file integrity only. Stop if the checksum differs or the source is unknown.
 2. Run Setup, select a folder, then open AI Orchestrator Beta. Start with a disposable copy of a project.
 3. Choose ChatGPT or Claude. Select Install & sign in if prompted, or sign in directly. Google uses the separate Antigravity installer. Codex and Claude setup can download a verified Node.js runtime without a system-wide install. Finish sign-in in your browser. Use Restart sign-in if the page expires. Settings > Providers shows the selected login. Access to models and quotas depends on the provider.
 4. Open Team & instructions in chat. Use Roles to assign models and Memory to save decisions. Set your soft token budget under Limits. To avoid an extra read on small tasks, enable Include small files only in projects safe to share. The app may send the named file (up to 4 KiB) to the worker before the CLI checks file access. Active calls can exceed the limit. Use project instructions for conventions and test commands. Never add secrets. The project instructions and task context are shared with participating providers.

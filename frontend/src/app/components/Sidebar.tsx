@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   ChevronDown,
   Folder,
@@ -13,15 +13,22 @@ import {
   Search,
   Settings as SettingsIcon,
   Terminal as TerminalIcon,
+  Trash2,
   X,
 } from "lucide-react";
 import { OrchestratorLogo } from "./OrchestratorLogo";
+import { FolderPickerModal } from "./FolderPickerModal";
 import { toast } from "sonner";
 import { notifySessionsChanged } from "../lib/sessionsBus";
-import { apiFetch, healthCheckUrl } from "../lib/api";
-import { gitStatusPoller, projectsPoller, type Project } from "../lib/appPollers";
+import { apiFetch } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
+import {
+  engineHealthPoller,
+  gitStatusPoller,
+  projectsPoller,
+  type Project,
+} from "../lib/appPollers";
 import { useSharedPoller } from "../lib/sharedPoller";
-import { usePolling } from "../lib/usePolling";
 import { type View } from "./TopBar";
 import { buttonClass } from "./ui/button";
 import { fieldShellClass } from "./ui/field";
@@ -44,7 +51,9 @@ export function Sidebar({
   view,
   onView,
   onOpenSettings,
+  onOpenSettingsTab,
   onNewSession,
+  onSessionDeleted,
   mobileOpen = false,
   onCloseMobile,
   activeSessionId = null,
@@ -59,7 +68,9 @@ export function Sidebar({
   view?: View;
   onView?: (v: View) => void;
   onOpenSettings?: () => void;
+  onOpenSettingsTab?: (tab: string) => void;
   onNewSession?: () => void;
+  onSessionDeleted?: (id: number) => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
   activeSessionId?: number | null;
@@ -71,16 +82,18 @@ export function Sidebar({
   onCollapsedChange?: (collapsed: boolean) => void;
   width?: number;
 }) {
-  const setCollapsed = (value: boolean) => onCollapsedChange?.(value);
+  const onCollapsedChangeRef = useRef(onCollapsedChange);
+  onCollapsedChangeRef.current = onCollapsedChange;
+  const setCollapsed = (value: boolean) => onCollapsedChangeRef.current?.(value);
   const [folded, setFolded] = useState<Record<number, boolean>>({});
-  const [adding, setAdding] = useState(false);
-  const [folderPath, setFolderPath] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [title, setTitle] = useState("");
+  const editingOriginalTitleRef = useRef("");
+  const escapeRenameRef = useRef(false);
+  const renameInFlightRef = useRef(false);
   const [gitOpen, setGitOpen] = useState(false);
   const [q, setQ] = useState("");
-  const [backendHealthy, setBackendHealthy] = useState(false);
-  const [backendLatencyMs, setBackendLatencyMs] = useState<number | null>(null);
   const [gitCmd, setGitCmd] = useState("");
   const [gitOutput, setGitOutput] = useState<string>("");
 
@@ -92,11 +105,22 @@ export function Sidebar({
     "push",
     "commit",
     "checkout",
+    "merge",
+    "rebase",
+    "reset",
   ]);
 
   const catalog = useSharedPoller(projectsPoller);
   const gitStatus = useSharedPoller(gitStatusPoller);
+  const engineHealth = useSharedPoller(engineHealthPoller);
+  const backendHealthy = engineHealth === true;
   const git: any = backendHealthy ? gitStatus.snap : null;
+
+  const openSettingsForTab = (tab: string) => {
+    if (onOpenSettingsTab) onOpenSettingsTab(tab);
+    else onOpenSettings?.();
+    onCloseMobile?.();
+  };
 
   const runGit = async () => {
     if (!gitCmd.trim()) return;
@@ -123,40 +147,22 @@ export function Sidebar({
       const stderr = j.stderr || j.detail || "";
       setGitOutput(`$ ${j.command || `git ${gitCmd}`}\n${stdout}${stderr ? "\n" + stderr : ""}`);
       setGitCmd("");
+      if (needsConfirm) {
+        gitStatusPoller.refresh();
+      }
     } catch (err) {
       setGitOutput(`error: ${err}`);
     }
   };
 
-
-
+  // Only react to viewport breakpoint transitions — never overwrite persisted
+  // sidebarCollapsed preference on initial mount.
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 1120px)");
-    const apply = () => setCollapsed(mq.matches);
-    apply();
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
+    const onChange = (e: MediaQueryListEvent) => setCollapsed(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
   }, []);
-
-  usePolling(async (signal) => {
-    const startedAt = performance.now();
-    try {
-      const response = await apiFetch(healthCheckUrl(), {
-        cache: "no-store",
-        timeoutMs: 8000,
-        signal,
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      await response.json();
-      setBackendHealthy(true);
-      setBackendLatencyMs(Math.max(1, Math.round(performance.now() - startedAt)));
-    } catch {
-      if (!signal.aborted) {
-        setBackendHealthy(false);
-        setBackendLatencyMs(null);
-      }
-    }
-  }, 15000);
 
   const query = q.trim().toLowerCase();
   const projects = catalog?.projects ?? [];
@@ -172,8 +178,7 @@ export function Sidebar({
 
   async function open(project: Pick<Project, "path" | "name">, chat?: number, fileChat = false) {
     if (await onProject(project, chat, fileChat)) {
-      setAdding(false);
-      setFolderPath("");
+      setPickerOpen(false);
       setQ("");
       onCloseMobile?.();
     }
@@ -181,22 +186,57 @@ export function Sidebar({
 
   async function addProject() {
     const pick = window.electronAPI?.selectWorkspaceFolder;
-    if (!pick) return setAdding(true);
-    const path = await pick();
-    if (path) await open({path, name: ""});
+    if (!pick) {
+      setPickerOpen(true);
+      return;
+    }
+    try {
+      const path = await pick();
+      if (path) await open({path, name: ""});
+    } catch {
+      setPickerOpen(true);
+    }
   }
 
   async function rename(id: number) {
-    if (!title.trim()) return;
+    if (renameInFlightRef.current) return;
+    const trimmed = title.trim();
+    if (!trimmed || trimmed === editingOriginalTitleRef.current) {
+      setEditing(null);
+      return;
+    }
+    renameInFlightRef.current = true;
     try {
       const res = await apiFetch("/sessions/" + id, {
-        method: "PUT", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({title: title.trim()}),
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: trimmed }),
       });
       if (!res.ok) throw new Error();
       setEditing(null);
       notifySessionsChanged();
-    } catch { toast.error("Could not rename this chat."); }
+    } catch {
+      toast.error("Could not rename this chat.");
+    } finally {
+      renameInFlightRef.current = false;
+    }
+  }
+
+  async function deleteChat(id: number, chatTitle: string) {
+    if (!confirm(`Delete "${chatTitle}" and its attachments? This also closes its terminals and cannot be undone.`)) return;
+    try {
+      const res = await apiFetch("/sessions/" + id, { method: "DELETE" });
+      if (!res.ok) {
+        toast.error(await parseApiError(res));
+        if (res.status === 409) projectsPoller.refresh();
+        return;
+      }
+      notifySessionsChanged();
+      onSessionDeleted?.(id);
+      toast.success("Chat deleted.");
+    } catch {
+      toast.error("Could not delete this chat.");
+    }
   }
 
   const content = (
@@ -254,18 +294,15 @@ export function Sidebar({
               <FolderPlus className="size-3.5" /> Open
             </button>
           </div>
-          {adding && <form className="mb-3 space-y-2 rounded-lg border border-line bg-surface-raised p-2.5 text-xs"
-            onSubmit={e => { e.preventDefault(); if (folderPath.trim()) void open({path:folderPath.trim(), name:""}); }}>
-            <label className="block">Local folder path
-              <input autoFocus required value={folderPath} onChange={e => setFolderPath(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-line bg-surface-sunken px-2 py-1.5 font-normal" />
-            </label>
-            <div className="flex justify-end gap-1.5">
-              <button type="button" className={buttonClass("ghost", "xs")} onClick={() => setAdding(false)}>Cancel</button>
-              <button className={buttonClass("primary", "xs")}>Open folder</button>
-            </div>
-          </form>}
-          {!visible.length && <p className="p-2 text-xs text-fg-subtle">{catalog ? "No matching projects or chats" : "Loading projects…"}</p>}
+          {!visible.length && (
+            <p className="p-2 text-xs text-fg-subtle">
+              {catalog
+                ? catalog.error
+                  ? "Could not load projects"
+                  : "No matching projects or chats"
+                : "Loading projects…"}
+            </p>
+          )}
           {visible.map(({project: p, items}) => {
             const selected = projectId === p.id;
             const show = query || !(folded[p.id] ?? !selected);
@@ -293,8 +330,19 @@ export function Sidebar({
                 {items.map(c => editing === c.id ?
                   <form key={c.id} onSubmit={e => { e.preventDefault(); void rename(c.id); }}>
                     <input autoFocus aria-label="Chat title" maxLength={120} value={title} onChange={e => setTitle(e.target.value)}
-                      onKeyDown={e => {if (e.key === "Escape") setEditing(null);}}
-                      onBlur={() => setEditing(null)}
+                      onKeyDown={e => {
+                        if (e.key === "Escape") {
+                          escapeRenameRef.current = true;
+                          setEditing(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (escapeRenameRef.current) {
+                          escapeRenameRef.current = false;
+                          return;
+                        }
+                        void rename(c.id);
+                      }}
                       className="w-full rounded-md border border-focus-ring bg-surface-raised px-2 py-1.5 text-xs"/>
                   </form> :
                   <div key={c.id} className={"group flex h-8 items-center rounded-md px-2 transition-colors " +
@@ -309,8 +357,29 @@ export function Sidebar({
                       <span className="truncate">{c.title}</span>
                     </button>
                     <span className="ml-2 shrink-0 text-2xs font-normal tabular-nums text-fg-subtle group-hover:hidden group-focus-within:hidden">{fmtWhen(Date.parse(c.updated_at))}</span>
-                    <button title="Rename chat" aria-label={"Rename " + c.title} className="flex w-0 shrink-0 justify-center overflow-hidden rounded-xs text-fg-subtle hover:text-fg focus-visible:w-5 group-hover:w-5 group-focus-within:w-5"
-                      onClick={() => {setEditing(c.id); setTitle(c.title);}}><Pencil size={13}/></button>
+                    <button
+                      type="button"
+                      title="Rename chat"
+                      aria-label={"Rename " + c.title}
+                      className="flex w-0 shrink-0 justify-center overflow-hidden rounded-xs text-fg-subtle hover:text-fg focus-visible:w-5 group-hover:w-5 group-focus-within:w-5"
+                      onClick={() => {
+                        escapeRenameRef.current = false;
+                        editingOriginalTitleRef.current = c.title;
+                        setEditing(c.id);
+                        setTitle(c.title);
+                      }}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete chat"
+                      aria-label={"Delete " + c.title}
+                      className="flex w-0 shrink-0 justify-center overflow-hidden rounded-xs text-fg-subtle hover:text-rose-600 focus-visible:w-5 group-hover:w-5 group-focus-within:w-5 dark:hover:text-rose-400"
+                      onClick={() => void deleteChat(c.id, c.title)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>)}
               </div>}
             </div>;
@@ -324,10 +393,7 @@ export function Sidebar({
             </span>
             <button
               type="button"
-              onClick={() => {
-                onOpenSettings?.();
-                onCloseMobile?.();
-              }}
+              onClick={() => openSettingsForTab("providers")}
               className={buttonClass("ghost", "xs")}
             >
               Manage
@@ -400,7 +466,7 @@ export function Sidebar({
               {backendHealthy && git?.error ? (
                 <button
                   type="button"
-                  onClick={onOpenSettings}
+                  onClick={() => openSettingsForTab("general")}
                   className="w-full rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300"
                 >
                   Set workspace folder
@@ -450,15 +516,23 @@ export function Sidebar({
           <div className="flex items-center gap-2">
             <span
               className={`h-2 w-2 rounded-full ${
-                backendHealthy ? "bg-emerald-500" : "bg-rose-500"
+                engineHealth === null
+                  ? "bg-amber-500 motion-safe:animate-pulse"
+                  : backendHealthy
+                  ? "bg-emerald-500"
+                  : "bg-rose-500"
               }`}
             />
             <span className="text-xs font-medium text-fg">
-              {backendHealthy ? "Local engine ready" : "Backend offline"}
+              {engineHealth === null
+                ? "Checking engine…"
+                : backendHealthy
+                ? "Local engine ready"
+                : "Backend offline"}
             </span>
           </div>
-          <span className="font-mono text-2xs tabular-nums text-fg-subtle">
-            {backendLatencyMs ? `${backendLatencyMs}ms` : "—"}
+          <span className="font-mono text-2xs text-fg-subtle">
+            {engineHealth === null ? "…" : backendHealthy ? "online" : "offline"}
           </span>
         </div>
       </div>
@@ -510,12 +584,40 @@ export function Sidebar({
                 {a.name.slice(0, 1)}
                 <span
                   className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-surface-panel ${
-                    a.live ? "bg-emerald-500" : "bg-zinc-400"
+                    a.executing
+                      ? "bg-emerald-500 motion-safe:animate-pulse"
+                      : a.live
+                      ? "bg-emerald-500"
+                      : "bg-zinc-400"
                   }`}
                 />
               </button>
             ))}
           </div>
+          <span
+            role="status"
+            title={
+              engineHealth === null
+                ? "Checking engine…"
+                : backendHealthy
+                ? "Local engine ready"
+                : "Backend offline"
+            }
+            aria-label={
+              engineHealth === null
+                ? "Checking engine"
+                : backendHealthy
+                ? "Local engine ready"
+                : "Backend offline"
+            }
+            className={`h-2.5 w-2.5 rounded-full ${
+              engineHealth === null
+                ? "bg-amber-500 motion-safe:animate-pulse"
+                : backendHealthy
+                ? "bg-emerald-500"
+                : "bg-rose-500"
+            }`}
+          />
           <button
             type="button"
             onClick={() => onView?.(view === "processes" ? "split" : "processes")}
@@ -541,6 +643,12 @@ export function Sidebar({
           {content}
         </aside>
       )}
+      <FolderPickerModal
+        open={pickerOpen}
+        initialPath={current?.path}
+        onSelect={(picked) => void open({ path: picked, name: "" })}
+        onClose={() => setPickerOpen(false)}
+      />
     </>
   );
 }

@@ -30,7 +30,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { GlobalChatBar, type ChatMode, type UploadedAttachmentMeta } from "./components/GlobalChatBar";
 import { type CliRuntime } from "./components/TerminalCard";
 import { type CtxFile } from "./components/ContextDropzone";
-import { apiFetch, healthCheckUrl, isAbortError, readSseJsonStream } from "./lib/api";
+import { apiFetch, isAbortError, readSseJsonStream } from "./lib/api";
 import { activateProject, gitStatusPoller, loadProjects, type Project } from "./lib/appPollers";
 import { useSharedPoller } from "./lib/sharedPoller";
 import { usePolling } from "./lib/usePolling";
@@ -136,14 +136,17 @@ function Shell() {
     prefProvidersRef.current = prefProviders;
   }, [prefProviders]);
 
-  const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>("split");
+  const [prevView, setPrevView] = useState<View>("split");
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [clis, setClis] = useState<CliRuntime[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
   const [chatInput, setChatInput] = useState("");
   const [sending, setSending] = useState<Record<string, number>>({});
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatLoadError, setChatLoadError] = useState<string | null>(null);
+  const [chatMountKey, setChatMountKey] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<string>("auto");
   const [chatMode, setChatMode] = useState<ChatMode>("auto");
@@ -166,14 +169,59 @@ function Shell() {
   const chatSending = Boolean(sending[sendKey]);
   const selectedChatRef = useRef<number | null>(null);
   const selectionVersionRef = useRef(0);
+  const renderedSelection = selectionVersionRef.current;
   const historyRequestRef = useRef(0);
   const processesRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const priorDivisionStatusRef = useRef<
+    Map<string, { status: Division["status"]; hasQuestion: boolean }>
+  >(new Map());
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const [highlightAgentId, setHighlightAgentId] = useState<string | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("terminals");
-  const [editorRequest, setEditorRequest] = useState<{ path: string; workspace?: string } | null>(null);
+  const [editorRequest, setEditorRequest] = useState<{ path: string; workspace?: string; line?: number } | null>(null);
   const { snap: gitSnap } = useSharedPoller(gitStatusPoller);
+
+  // Abort any in-flight chat requests on unmount.
+  useEffect(() => {
+    return () => {
+      for (const ctrl of abortControllersRef.current.values()) {
+        ctrl.abort();
+      }
+      abortControllersRef.current.clear();
+    };
+  }, []);
+
+  const navigateView = useCallback(
+    (next: View) => {
+      setView((current) => {
+        if (next === "settings" && current !== "settings") {
+          setPrevView(current);
+        }
+        return next;
+      });
+      if (next === "processes") {
+        setWorkspaceOpen(true);
+      }
+    },
+    [setWorkspaceOpen],
+  );
+
+  const openSettings = useCallback((tab?: string) => {
+    setSettingsTab(tab);
+    setView((current) => {
+      if (current !== "settings") setPrevView(current);
+      return "settings";
+    });
+    setSidebarOpen(false);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setSettingsTab(undefined);
+    setView(prevView === "settings" ? "split" : prevView);
+  }, [prevView]);
 
   const enabledAgentIds = useMemo(
     () => new Set(clis.map((c) => c.id.toLowerCase())),
@@ -226,13 +274,33 @@ function Shell() {
       models: Array.from(new Set(brain.models ?? [])),
     }));
 
+  const workingAgents = useMemo(
+    () =>
+      new Set(
+        msgs.flatMap((message) =>
+          (message.divisions ?? [])
+            .filter((division) => division.status === "running" && division.execution_id)
+            .map((division) => (division.active_agent ?? division.short).toLowerCase()),
+        ),
+      ),
+    [msgs],
+  );
+
   const agentsWithModels = useMemo(() => clis.map((agent) => {
     const catalog = brains.find((brain) => brain.ready && brain.provider_id === `${agent.id}-cli`);
     const models = catalog?.models;
-    if (!models?.length) return agent;
-    const model = models.includes(agent.model) ? agent.model : models[0];
-    return { ...agent, models, model };
-  }), [brains, clis]);
+    const model = models?.length ? (models.includes(agent.model) ? agent.model : models[0]) : agent.model;
+    const state: CliRuntime["state"] = workingAgents.has(agent.id.toLowerCase())
+      ? "executing"
+      : agent.state === "limited" || agent.state === "permission"
+      ? agent.state
+      : "idle";
+    return {
+      ...agent,
+      ...(models?.length ? { models, model } : {}),
+      state,
+    };
+  }), [brains, clis, workingAgents]);
 
   usePolling(
     async (signal) => {
@@ -247,8 +315,38 @@ function Shell() {
           agent: string;
         })[];
         if (signal.aborted) return;
-        const byId = new Map(rows.map((row) => [row.execution_id, row]));
+
+        // Compute status transitions synchronously from priorDivisionStatusRef BEFORE
+        // calling setMsgs so React 18 batching never delays newlySettled / notifications.
         let newlySettled = false;
+        const newlyDone: string[] = [];
+        const newlyWaiting: string[] = [];
+        for (const run of rows) {
+          const prev = priorDivisionStatusRef.current.get(run.execution_id);
+          const hasQuestion = Boolean(run.pending_question);
+          if (prev) {
+            if (prev.status !== "done" && run.status === "done") {
+              newlySettled = true;
+              newlyDone.push(run.agent);
+            } else if (prev.status !== "failed" && run.status === "failed") {
+              newlySettled = true;
+            }
+            if (
+              (prev.status !== "waiting" && run.status === "waiting") ||
+              (!prev.hasQuestion && hasQuestion)
+            ) {
+              newlyWaiting.push(run.agent);
+            }
+          } else if (run.status === "done") {
+            newlySettled = true;
+          }
+          priorDivisionStatusRef.current.set(run.execution_id, {
+            status: run.status,
+            hasQuestion,
+          });
+        }
+
+        const byId = new Map(rows.map((row) => [row.execution_id, row]));
         setMsgs((messages) => {
           let changed = false;
           const next = messages.map((message) => {
@@ -265,7 +363,6 @@ function Shell() {
                 division.wait_reason === run.wait_reason &&
                 JSON.stringify(division.attempts) === JSON.stringify(run.attempts)
               )) return division;
-              if (division.status !== "done" && run.status === "done") newlySettled = true;
               changedDivisions = true;
               return {
                 ...division, status: run.status, output: run.output, live_output: run.live_output, pending_question: run.pending_question, error: run.error, model: run.model,
@@ -278,7 +375,22 @@ function Shell() {
           });
           return changed ? next : messages;
         });
+
         if (newlySettled) gitStatusPoller.refresh();
+        const away = document.hidden || !document.hasFocus();
+        if (away && newlyWaiting.length > 0) {
+          notifyUser(
+            "Input needed",
+            `${newlyWaiting.join(", ")} paused for your input or approval.`,
+            prefsRef.current,
+          );
+        } else if (away && newlyDone.length > 0) {
+          notifyUser(
+            "Agent finished",
+            `${newlyDone.join(", ")} completed its task.`,
+            prefsRef.current,
+          );
+        }
       } catch {
         // The backend keeps running jobs while this status request is unavailable.
       }
@@ -293,14 +405,19 @@ function Shell() {
   async function loadMessagesForSession(sid: number) {
     const requestId = ++historyRequestRef.current;
     const isCurrent = () => selectedChatRef.current === sid && historyRequestRef.current === requestId;
+    setChatLoadError(null);
     try {
       const msgRes = await apiFetch(`/sessions/${sid}/messages`, { timeoutMs: 8000 });
-      if (!msgRes.ok) return;
+      if (!msgRes.ok) {
+        const detail = await parseApiError(msgRes);
+        throw new Error(detail || `Failed to load messages (${msgRes.status}).`);
+      }
       const msgData = await msgRes.json();
       if (!isCurrent()) return;
       const raw = msgData.messages ?? [];
       if (raw.length === 0) {
         setMsgs([]);
+        setChatLoadError(null);
         return;
       }
       const mapped: Msg[] = raw.map((m: any) => {
@@ -338,9 +455,27 @@ function Shell() {
           attachments: meta?.attachments,
         };
       });
+      // Seed prior division statuses from persisted history so already-done tasks never notify.
+      priorDivisionStatusRef.current.clear();
+      for (const msg of mapped) {
+        for (const div of msg.divisions ?? []) {
+          if (div.execution_id) {
+            priorDivisionStatusRef.current.set(div.execution_id, {
+              status: div.status,
+              hasQuestion: Boolean(div.pending_question),
+            });
+          }
+        }
+      }
       setMsgs(mapped);
+      setChatLoadError(null);
     } catch (err) {
       console.error("Failed to load session messages:", err);
+      if (isCurrent()) {
+        setChatLoadError(
+          err instanceof Error ? err.message : "Could not load conversation history.",
+        );
+      }
     } finally {
       if (isCurrent()) setChatLoading(false);
     }
@@ -349,7 +484,10 @@ function Shell() {
   function selectChat(sid: number | null, loadHistory: boolean) {
     selectedChatRef.current = sid;
     selectionVersionRef.current++;
+    priorDivisionStatusRef.current.clear();
     setActiveSessionId(sid);
+    setChatMountKey((k) => k + 1);
+    setChatLoadError(null);
     if (sid != null) saveLastSessionId(sid);
     setMsgs([]);
     setChatInput("");
@@ -391,6 +529,17 @@ function Shell() {
       const target = changed || fileChat
         ? await activateProject(folder.path, folder.name, fileChat ? chat : undefined)
         : project;
+      // Activation commits on the server. Switch the UI even if the following
+      // chat request fails, so file operations always target the displayed folder.
+      if (changed) {
+        setProject(target);
+        setWorkspace({path: target.path, name: target.name});
+        setProjectError(false);
+        setClis([]);
+        setCtxFiles([]);
+        setHighlightAgentId(null);
+        selectChat(null, false);
+      }
       let sid = chat ?? null;
       if (chat === 0) {
         sid = await createSession("New chat", target.id);
@@ -399,15 +548,7 @@ function Shell() {
         const {chats} = await loadProjects();
         sid = chats.find(c => c.workspace_id === target.id)?.id ?? null;
       }
-      if (changed) {
-        setProject(target);
-        setWorkspace({path:target.path, name:target.name});
-        setProjectError(false);
-        setClis([]);
-        setCtxFiles([]);
-        setHighlightAgentId(null);
-      }
-      if (changed || sid !== selectedChatRef.current) selectChat(sid, sid != null && chat !== 0);
+      if (sid !== selectedChatRef.current) selectChat(sid, sid != null && chat !== 0);
       if (view !== "split") setView("chat");
       notifySessionsChanged();
       return true;
@@ -426,7 +567,7 @@ function Shell() {
 
   const send = async (rawText: string) => {
     const trimmed = rawText.trim();
-    if (!trimmed || chatSending || chatLoading || switching.current) return;
+    if (!trimmed || chatSending || chatLoading || switching.current || abortControllersRef.current.has(sendKey)) return;
     if (!project || workspace?.path !== project.path) return toast.info("Open a project first.");
     const v =
       selectedTarget !== "auto" && !trimmed.startsWith("@")
@@ -436,9 +577,19 @@ function Shell() {
     if (view === "settings") setView("split");
     const ts = new Date().toTimeString().slice(0, 5);
     const sentContextFiles = contextFilePaths.length ? [...contextFilePaths] : undefined;
+    const sentAttachedMeta = sentContextFiles ? { ...attachedMeta } : undefined;
     const optimisticAttachments = sentContextFiles
       ?.map((fp) => attachedMeta[fp])
       .filter((a): a is UploadedAttachmentMeta => Boolean(a));
+    const restoreDraft = () => {
+      setChatInput((prev) => (prev.trim() ? prev : trimmed));
+      if (sentContextFiles?.length) {
+        setContextFilePaths((prev) => Array.from(new Set([...sentContextFiles, ...prev])));
+      }
+      if (sentAttachedMeta) {
+        setAttachedMeta((prev) => ({ ...sentAttachedMeta, ...prev }));
+      }
+    };
     const userMsg: Msg = {
       id: `u${Date.now()}`,
       role: "user",
@@ -452,6 +603,8 @@ function Shell() {
     let replySessionId = sessionAtSend;
     let busyKey = sendKey;
     const started = Date.now();
+    let streamedText = "";
+    let preview = "";
 
     const controller = new AbortController();
     abortControllersRef.current.set(busyKey, controller);
@@ -515,6 +668,9 @@ function Shell() {
           skill_paths: selectedSkills,
           stream: true,
           context_files: sentContextFiles,
+          context_file_ids: sentContextFiles && Object.fromEntries(
+            sentContextFiles.map((name) => [name, sentAttachedMeta?.[name]?.context_file_id]),
+          ),
           worker_models: workerModels,
           critical_models: orchestrator.criticalModels,
         }),
@@ -547,8 +703,6 @@ function Shell() {
         let finalMetadata: Record<string, unknown> = {};
         let finalMessageId = streamMsgId;
         let tokensUsed = 0;
-        let streamedText = "";
-        let preview = "";
         let finished = false;
         let streamError: string | null = null;
 
@@ -595,17 +749,28 @@ function Shell() {
         });
 
         if (!finished && !streamError) streamError = "The connection ended before the response was confirmed. Reopen this chat to check whether the run was saved.";
-        if (finished) notifySessionsChanged();
+        if (finished) {
+          notifySessionsChanged();
+          gitStatusPoller.refresh();
+        }
         if (!isVisible()) return;
         if (streamError) {
           toast.error(`Stream error: ${streamError}`);
           setMsgs((m) =>
             m.map((row) =>
               row.id === streamMsgId
-                ? { ...row, id: `err-${Date.now()}`, content: streamError!, pending: false }
+                ? {
+                    ...row,
+                    id: `err-${Date.now()}`,
+                    content: streamError!,
+                    pending: false,
+                    error: true,
+                    retryPrompt: trimmed,
+                  }
                 : row,
             ),
           );
+          restoreDraft();
         } else {
           const meta = finalMetadata as {
             mode?: string;
@@ -627,13 +792,21 @@ function Shell() {
             resumed?: boolean;
           };
           const divisions = (meta.divisions || []) as Division[];
+          for (const div of divisions) {
+            if (div.execution_id) {
+              priorDivisionStatusRef.current.set(div.execution_id, {
+                status: div.status,
+                hasQuestion: Boolean(div.pending_question),
+              });
+            }
+          }
           setMsgs((m) =>
             m.map((row) =>
               row.id === streamMsgId
                 ? {
                     ...row,
                     id: finalMessageId,
-                    content: streamedText || "The response completed without any text.",
+                    content: streamedText || preview || "The response completed without any text.",
                     pending: false,
                     thinking: meta.thinking || [],
                     divisions,
@@ -655,6 +828,9 @@ function Shell() {
                 : row,
             ),
           );
+          if ((document.hidden || !document.hasFocus()) && divisions.length === 0) {
+            notifyUser("Orchestrator finished", "Your response is ready.", prefsRef.current);
+          }
           void trackAnalyticsEvent("message_received", {
             sessionId: finalSessionId,
             tokensUsed,
@@ -664,8 +840,17 @@ function Shell() {
         const data = await res.json();
         acceptReplySession(data.session_id);
         notifySessionsChanged();
+        gitStatusPoller.refresh();
         if (!isVisible()) return;
         const divisions = (data.metadata?.divisions || []) as Division[];
+        for (const div of divisions) {
+          if (div.execution_id) {
+            priorDivisionStatusRef.current.set(div.execution_id, {
+              status: div.status,
+              hasQuestion: Boolean(div.pending_question),
+            });
+          }
+        }
         const reply: Msg = {
           id: data.message_id.toString(),
           role: "orchestrator",
@@ -699,14 +884,30 @@ function Shell() {
             role: "orchestrator",
             ts: new Date().toTimeString().slice(0, 5),
             content: `Orchestrator error: ${detail}`,
+            error: true,
+            retryPrompt: trimmed,
           },
         ]);
-        setChatInput(trimmed);
+        restoreDraft();
       }
     } catch (err) {
       if (!isVisible()) return;
       if (controller.signal.aborted) {
-        setMsgs((m) => m.filter((row) => !row.id.startsWith("stream-")));
+        const partial = (streamedText || preview).trim();
+        setMsgs((m) =>
+          m.flatMap((row) => {
+            if (!row.id.startsWith("stream-")) return [row];
+            if (!partial) return [];
+            return [
+              {
+                ...row,
+                id: `stopped-${Date.now()}`,
+                content: `${partial}\n\n*(Stopped)*`,
+                pending: false,
+              },
+            ];
+          }),
+        );
         return;
       }
       const timedOut = err instanceof DOMException && err.name === "TimeoutError";
@@ -721,9 +922,11 @@ function Shell() {
           role: "orchestrator",
           ts: new Date().toTimeString().slice(0, 5),
           content: errMsg,
+          error: true,
+          retryPrompt: trimmed,
         },
       ]);
-      setChatInput(trimmed);
+      restoreDraft();
     } finally {
       if (abortControllersRef.current.get(busyKey) === controller) {
         abortControllersRef.current.delete(busyKey);
@@ -872,26 +1075,30 @@ function Shell() {
   const handleOpenProcesses = useCallback((divisions?: Division[]) => {
     const first = divisions?.[0]?.short;
     if (first) setHighlightAgentId(first.toLowerCase());
+    setWorkspaceOpen(true);
     setWorkspaceTab("terminals");
     setView("split");
-  }, []);
+  }, [setWorkspaceOpen]);
 
   const handleFocusAgent = useCallback((slug: string) => {
     setHighlightAgentId(slug.toLowerCase());
+    setWorkspaceOpen(true);
     setWorkspaceTab("terminals");
     if (view !== "split") setView("split");
-  }, [view]);
+  }, [view, setWorkspaceOpen]);
 
   const handleOpenChanges = useCallback(() => {
+    setWorkspaceOpen(true);
     setWorkspaceTab("changes");
     if (view !== "split") setView("split");
-  }, [view]);
+  }, [view, setWorkspaceOpen]);
 
-  const handleOpenFile = useCallback((relPath: string) => {
-    setEditorRequest({ path: relPath, workspace: project?.path });
+  const handleOpenFile = useCallback((relPath: string, line?: number) => {
+    setEditorRequest({ path: relPath, workspace: project?.path, line });
+    setWorkspaceOpen(true);
     setWorkspaceTab("files");
     if (view !== "split") setView("split");
-  }, [view, project?.path]);
+  }, [view, project?.path, setWorkspaceOpen]);
 
   const handleAskAboutFile = useCallback((relPath: string) => {
     setChatInput((prev) => {
@@ -903,14 +1110,16 @@ function Shell() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || !onboarded) return;
       if (document.querySelector("dialog[data-guide][open]")) return;
       const mod = e.metaKey || e.ctrlKey;
-      // Terminals keep their own Ctrl shortcuts.
+      // Terminals keep their own Ctrl / Escape shortcuts.
       const inTerminal = e.target instanceof Element && Boolean(e.target.closest(".xterm"));
-      if (mod && !e.shiftKey && !inTerminal && e.key.toLowerCase() === "b") {
+      if (inTerminal) return;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarCollapsed((c) => !c);
-      } else if (mod && !e.shiftKey && !inTerminal && e.key.toLowerCase() === "j") {
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setWorkspaceOpen((o) => !o);
       } else if (mod && e.key.toLowerCase() === "k") {
@@ -918,56 +1127,45 @@ function Shell() {
         setPaletteOpen((o) => !o);
       } else if (mod && e.key === ",") {
         e.preventDefault();
-        setView("settings");
+        openSettings();
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void handleNewSession();
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
-        setView((v) => (v === "processes" ? "split" : "processes"));
+        navigateView(view === "processes" ? "split" : "processes");
       } else if (mod && e.shiftKey && ["1","2","3"].includes(e.code.replace("Digit",""))) {
         e.preventDefault();
-        setView(e.code==="Digit1" ? "chat" : e.code==="Digit2" ? "split" : "processes");
+        navigateView(e.code==="Digit1" ? "chat" : e.code==="Digit2" ? "split" : "processes");
       } else if (mod && e.shiftKey && e.key.toLowerCase()==="l") {
         e.preventDefault();
-        setView("chat");
+        navigateView("chat");
         setSelectedTarget("auto");
         setChatMode(m=>m==="plan"?"auto":"plan");
         requestAnimationFrame(()=>chatInputRef.current?.focus());
       } else if (mod && e.key === "/") {
         e.preventDefault();
-        if (!chatInputRef.current) setView("chat");
+        if (!chatInputRef.current) navigateView("chat");
         requestAnimationFrame(()=>chatInputRef.current?.focus());
       } else if (e.key === "Escape") {
-        if (!paletteOpen && view === "settings") setView("chat");
+        if (!paletteOpen && view === "settings" && !document.querySelector("dialog[open]")) {
+          closeSettings();
+        }
         setPaletteOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleNewSession, paletteOpen, view]);
-
-  useEffect(() => {
-    if (!backendHydrated) return;
-    let cancelled = false;
-    const boot = async () => {
-      try {
-        await apiFetch(healthCheckUrl(), { cache: "no-store" });
-      } catch {}
-      if (!cancelled) setLoading(false);
-    };
-    void boot();
-    return () => {
-      cancelled = true;
-    };
-  }, [backendHydrated]);
+  }, [handleNewSession, paletteOpen, view, navigateView, openSettings, closeSettings, setSidebarCollapsed, setWorkspaceOpen, onboarded]);
 
   usePolling(
     async (signal) => {
       try {
-        const provRes = await apiFetch("/providers?enabled_only=true", { signal });
-        const activeRes = await apiFetch("/runtimes/live", { signal }).catch(() => null);
-        const usageRes = await apiFetch("/analytics/usage?days=1", { signal }).catch(() => null);
+        const [provRes, activeRes, usageRes] = await Promise.all([
+          apiFetch("/providers?enabled_only=true", { signal }),
+          apiFetch("/runtimes/live", { signal }).catch(() => null),
+          apiFetch("/analytics/usage?days=1", { signal }).catch(() => null),
+        ]);
         if (signal.aborted) return;
         if (!provRes.ok) {
           return;
@@ -975,6 +1173,7 @@ function Shell() {
         const provJson = await provRes.json();
         const activeJson = activeRes?.ok ? await activeRes.json() : { runtimes: [] };
         const usageJson = usageRes && usageRes.ok ? await usageRes.json() : null;
+        if (signal.aborted) return;
 
         const activeByProvider = new Map<number, any>();
         for (const r of activeJson.runtimes ?? []) {
@@ -1084,11 +1283,8 @@ function Shell() {
   );
 
   const activeAgents = clis.filter((c) => c.runtimeId != null).length;
-  const workingAgents = new Set(msgs.flatMap((message) => (message.divisions ?? [])
-    .filter((division) => division.status === "running" && division.execution_id)
-    .map((division) => division.active_agent ?? division.short)));
 
-  if (backendHydrated && !loading && !onboarded) {
+  if (backendHydrated && !onboarded) {
     return (
       <div className="relative h-screen w-full overflow-hidden bg-surface-app font-sans text-fg antialiased">
         <Suspense fallback={null}>
@@ -1108,11 +1304,25 @@ function Shell() {
   const chatPane = (
     <div className="flex h-full min-h-0 flex-col">
       <ChatView
-        key={activeSessionId}
+        key={chatMountKey}
         msgs={chatSending && !chatLoading && !msgs.some(m => m.pending)
           ? [...msgs, {id:"pending",role:"orchestrator",content:"Waiting for the agent…",ts:"",pending:true}]
           : msgs}
         loading={chatLoading}
+        loadError={chatLoadError}
+        onRetryLoad={
+          activeSessionId != null
+            ? () => {
+                setChatLoading(true);
+                void loadMessagesForSession(activeSessionId);
+              }
+            : undefined
+        }
+        onRetryMessage={(prompt) => {
+          if (chatInput.trim() && chatInput !== prompt && !confirm("Replace the current draft with this prompt?")) return;
+          setChatInput(prompt);
+          chatInputRef.current?.focus();
+        }}
         onSuggest={(t) => {setChatInput(t);chatInputRef.current?.focus();}}
         onOpenProcesses={handleOpenProcesses}
         onReviewOutputs={() => void handleReviewOutputs()}
@@ -1126,18 +1336,21 @@ function Shell() {
         onOpenFile={handleOpenFile}
       />
       <GlobalChatBar
+        key={`composer-${chatMountKey}`}
         projectId={project?.id}
         value={chatInput}
         onChange={setChatInput}
         onSubmit={() => void send(chatInput)}
         onCancel={chatSending ? handleCancelChat : undefined}
         onVoice={(t) => void send(t)}
-        onPartial={setChatInput}
         sessionId={activeSessionId}
         onEnsureSession={async () => {
           if (selectedChatRef.current != null) return selectedChatRef.current;
-          if (!project) return null;
+          if (!project || switching.current) return null;
+          const version = selectionVersionRef.current;
           const sid = await createSession("New chat", project.id);
+          if (version !== selectionVersionRef.current || switching.current) return null;
+          if (selectedChatRef.current != null) return selectedChatRef.current;
           if (sid != null) {
             selectedChatRef.current = sid;
             setActiveSessionId(sid);
@@ -1149,6 +1362,7 @@ function Shell() {
         disabled={chatLoading || chatSending}
         allowDraftWhileBusy={!chatLoading}
         attachedFiles={contextFilePaths}
+        attachedMeta={attachedMeta}
         onAttached={(paths, meta) => {
           setContextFilePaths((prev) => Array.from(new Set([...prev, ...paths])));
           if (meta?.length) {
@@ -1191,18 +1405,21 @@ function Shell() {
 
   return (
     <div className="relative h-screen w-full overflow-hidden bg-surface-app font-sans text-fg antialiased">
-      <Loader visible={loading || !backendHydrated} />
+      <Loader visible={!backendHydrated} />
 
       <div className="flex h-full">
         <Sidebar
           view={view}
           onView={(v) => {
-            setView(v);
+            navigateView(v);
             setSidebarOpen(false);
           }}
-          onOpenSettings={() => {
-            setView("settings");
-            setSidebarOpen(false);
+          onOpenSettings={() => openSettings()}
+          onOpenSettingsTab={openSettings}
+          onSessionDeleted={(id) => {
+            if (selectedChatRef.current === id) {
+              selectChat(null, false);
+            }
           }}
           onNewSession={() => void handleNewSession()}
           mobileOpen={sidebarOpen}
@@ -1217,7 +1434,7 @@ function Shell() {
             id: c.id,
             name: c.name,
             live: c.runtimeId != null,
-            executing: workingAgents.has(c.id),
+            executing: workingAgents.has(c.id.toLowerCase()),
           }))}
           onFocusAgent={handleFocusAgent}
         />
@@ -1230,14 +1447,15 @@ function Shell() {
         <main className="flex min-w-0 flex-1 flex-col">
           <TopBar
             view={view}
-            onView={setView}
+            onView={navigateView}
+            onOpenSettingsTab={openSettings}
             activeAgents={activeAgents}
             canDraft={Boolean(project && !chatInput && !chatLoading && !chatSending)}
             onDraft={(prompt) => {
               setSelectedTarget("auto");
               setChatMode("ask");
               setChatInput(prompt);
-              setView("chat");
+              navigateView("chat");
               requestAnimationFrame(() => chatInputRef.current?.focus());
             }}
             onOpenPalette={() => setPaletteOpen(true)}
@@ -1247,8 +1465,30 @@ function Shell() {
             onOpenChanges={handleOpenChanges}
           />
 
-          <TaskActivity monitor={view==="processes"} busy={Object.keys(sending).length>0 || workingAgents.size>0}
-            openMonitor={()=>setView("processes")}/>
+          <TaskActivity
+            monitor={view === "processes"}
+            busy={Object.keys(sending).length > 0 || workingAgents.size > 0}
+            openMonitor={() => {
+              setWorkspaceOpen(true);
+              navigateView("processes");
+            }}
+            onRunCancelled={(executionId) => {
+              if (!executionId) return;
+              setMsgs((messages) =>
+                messages.map((message) => {
+                  if (!message.divisions?.some((d) => d.execution_id === executionId)) return message;
+                  return {
+                    ...message,
+                    divisions: message.divisions.map((d) =>
+                      d.execution_id === executionId
+                        ? { ...d, status: "failed", error: "Cancelled by user.", wait_reason: null }
+                        : d,
+                    ),
+                  };
+                }),
+              );
+            }}
+          />
           {projectError && (
             <div role="alert" className="flex shrink-0 items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-900 dark:text-amber-200">
               <AlertTriangle className="size-3.5 shrink-0" />
@@ -1277,6 +1517,20 @@ function Shell() {
                     <Suspense fallback={<ViewFallback />}>
                       <ProcessesView
                         ref={processesRef}
+                        workspacePath={project?.path}
+                        dispatchDisabled={!project || chatSending || chatLoading}
+                        onDispatched={(sessionId) => {
+                          // A long planning call may finish after navigation.
+                          if (renderedSelection !== selectionVersionRef.current || selectedChatRef.current !== activeSessionId ||
+                              switching.current || abortControllersRef.current.has(sendKey)) return;
+                          if (activeSessionId == null) {
+                            selectedChatRef.current = sessionId;
+                            setActiveSessionId(sessionId);
+                            saveLastSessionId(sessionId);
+                          }
+                          setChatLoading(true);
+                          void loadMessagesForSession(sessionId);
+                        }}
                         clis={agentsWithModels}
                         parallelism={orchestrator.parallelism}
                         highlightAgentId={highlightAgentId}
@@ -1320,12 +1574,13 @@ function Shell() {
                             files={ctxFiles}
                             setFiles={setCtxFiles}
                             onResyncShared={() => void loadSharedContext()}
-                            onOpenSettings={() => setView("settings")}
+                            onOpenSettings={() => openSettings("providers")}
+                            paneVisible={workspaceTab === "terminals" && workspaceOpen}
                           />
                         </div>
                         {workspaceTab === "changes" && (
                           <Suspense fallback={<ViewFallback />}>
-                            <GitChangesPanel workspacePath={project?.path} onOpenFile={handleOpenFile} />
+                            <GitChangesPanel key={project?.path} workspacePath={project?.path} onOpenFile={handleOpenFile} />
                           </Suspense>
                         )}
                         {workspaceTab === "files" && (
@@ -1339,11 +1594,12 @@ function Shell() {
                             />
                           </Suspense>
                         )}
-                        {workspaceTab === "preview" && (
+                        {/* Keep Preview mounted so active URL & viewport survive tab switches. */}
+                        <div className={workspaceTab === "preview" ? "h-full" : "hidden"}>
                           <Suspense fallback={<ViewFallback />}>
-                            <PreviewPanel />
+                            <PreviewPanel visible={workspaceTab === "preview" && workspaceOpen} />
                           </Suspense>
-                        )}
+                        </div>
                       </div>
                     </div>
                     )}
@@ -1361,7 +1617,18 @@ function Shell() {
             {view === "settings" && (
               <ViewErrorBoundary label="settings">
                 <Suspense fallback={<ViewFallback />}>
-                  <Settings onClose={() => setView("split")} clis={agentsWithModels} />
+                  <Settings
+                    onClose={closeSettings}
+                    clis={agentsWithModels}
+                    initialTab={settingsTab}
+                    onRuntime={handleRuntimeUpdate}
+                    activeSessionId={activeSessionId}
+                    parallelism={orchestrator.parallelism}
+                    onSessionsCleared={() => {
+                      selectChat(null, false);
+                      notifySessionsChanged();
+                    }}
+                  />
                 </Suspense>
               </ViewErrorBoundary>
             )}
@@ -1374,7 +1641,11 @@ function Shell() {
         onClose={() => setPaletteOpen(false)}
         onView={(next) => {
           setPaletteOpen(false);
-          setView(next);
+          navigateView(next);
+        }}
+        onOpenSettingsTab={(tab) => {
+          setPaletteOpen(false);
+          openSettings(tab);
         }}
         onNewChat={() => {
           setPaletteOpen(false);

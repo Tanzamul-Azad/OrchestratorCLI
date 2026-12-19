@@ -92,8 +92,8 @@ class InstallerBuilder:
         if not bundled_python.exists():
             print("\n[3/4] Bundled Python deps")
             print("-" * 70)
-            print("  SKIP no bundled Python runtime found")
-            return True
+            print("  ERROR missing bundled Python. Run python packaging/fetch_python.py first.")
+            return False
 
         print("\n[3/4] Installing backend deps into bundled Python")
         print("-" * 70)
@@ -105,6 +105,8 @@ class InstallerBuilder:
                     "pip",
                     "install",
                     "--upgrade",
+                    "--only-binary=:all:",
+                    "--no-compile",
                     "--no-warn-script-location",
                     "-r",
                     str(requirements),
@@ -115,8 +117,7 @@ class InstallerBuilder:
             subprocess.run(
                 [
                     str(bundled_python),
-                    "-c",
-                    "import fastapi, uvicorn, aiosqlite, cryptography; print('bundled deps OK')",
+                    "-I", "-B", str(self.backend_dir / "check_runtime.py"),
                 ],
                 cwd=str(self.project_root),
                 check=True,
@@ -139,7 +140,8 @@ class InstallerBuilder:
             target_flag = ['--mac']
             extra_args = []
         else:
-            target_flag = ['--linux']
+            arch = "--arm64" if platform.machine().lower() in ("arm64", "aarch64") else "--x64"
+            target_flag = ["--linux", arch]
             extra_args = []
 
         if extra_args:
@@ -162,7 +164,7 @@ class InstallerBuilder:
 
     def windows_unsigned_local_args(self):
         """Keep executable branding in local builds without a signing certificate."""
-        if self.has_windows_signing_config():
+        if os.environ.get("ORCHESTRATOR_PUBLIC_RELEASE") == "1" or self.has_windows_signing_config():
             return []
         return ["--config.win.signExecutable=false"]
 
@@ -228,6 +230,8 @@ class InstallerBuilder:
             print("\nERROR Cannot continue without backend venv.")
             return 1
         frontend_ok = self.build_frontend()
+        if not frontend_ok:
+            return 1
         bundled_python_ok = self.install_bundled_python_deps()
         if not bundled_python_ok:
             print("\nERROR Cannot continue with broken bundled Python runtime.")

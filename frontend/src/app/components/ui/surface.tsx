@@ -117,7 +117,7 @@ export function Segmented<T extends string>({
             key={id}
             type="button"
             aria-pressed={active}
-            aria-label={text}
+            aria-label={compactLabels ? text : undefined}
             title={title ?? text}
             onClick={() => onChange(id)}
             className={cn(

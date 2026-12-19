@@ -30,9 +30,12 @@ import aiosqlite
 
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
-COMMAND_RE = re.compile(r"^[A-Za-z0-9_.+/\\-]+$")
+# Allow executable names, relative/POSIX paths, and safe Windows absolute paths (e.g. C:\tools\cli.exe)
+COMMAND_RE = re.compile(r"^(?:[A-Za-z]:[\\/])?[A-Za-z0-9_.+/\\-]+$")
+QUOTED_PROMPT_RE = re.compile(r"""['"]\s*\{prompt\}|\{prompt\}\s*['"]""")
 MAX_DISPLAY_NAME = 80
 MAX_DESCRIPTION = 500
+MAX_ARGS_TEMPLATE = 512
 DEFAULT_ARGS_TEMPLATE = "{prompt}"
 
 
@@ -71,12 +74,15 @@ def _validate_slug(slug: str) -> str:
 def _validate_command(command: str) -> str:
     if not isinstance(command, str) or not command.strip():
         raise CustomCliError("Command is required.")
-    if not COMMAND_RE.match(command.strip()):
+    cleaned = command.strip()
+    if ".." in cleaned or cleaned.startswith("\\\\"):
+        raise CustomCliError("Command must not contain path traversal ('..') or UNC paths.")
+    if not COMMAND_RE.match(cleaned):
         raise CustomCliError(
             "Command may only contain letters, digits, '.', '_', '+', '/', "
-            "'\\', and '-'."
+            "'\\', '-', and an optional Windows drive prefix (e.g. C:\\...)."
         )
-    return command.strip()
+    return cleaned
 
 
 def _validate_display_name(name: str) -> str:
@@ -106,12 +112,20 @@ def _validate_args_template(template: Optional[str]) -> str:
         return DEFAULT_ARGS_TEMPLATE
     if not isinstance(template, str):
         raise CustomCliError("Args template must be a string.")
+    if len(template) > MAX_ARGS_TEMPLATE:
+        raise CustomCliError(
+            f"Args template must be ≤ {MAX_ARGS_TEMPLATE} characters."
+        )
     # Disallow shell metas even inside the template; orchestrator will render
     # the prompt from a controlled source but defense in depth here is cheap.
     if re.search(r"[;&|`$<>\n\r]", template):
         raise CustomCliError(
             "Args template must not contain shell metacharacters "
             "(';', '&', '|', '`', '$', '<', '>', newlines)."
+        )
+    if QUOTED_PROMPT_RE.search(template):
+        raise CustomCliError(
+            "Args template must not wrap {prompt} in quotes; pass {prompt} unquoted."
         )
     return template
 

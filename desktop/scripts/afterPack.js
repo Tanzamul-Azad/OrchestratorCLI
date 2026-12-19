@@ -12,8 +12,11 @@ exports.default = async function verifyPackagedResources(context) {
   const paths = [
     "LICENSE.txt", "central_ai.json",
     "frontend/dist/index.html", "backend/main.py", "backend/database/schema.sql",
-    "migrations/006_cli_capacity.sql", "migrations/007_project_chats.sql",
-    "backend/services/orchestrator/switching.py", "migrations/008_cli_profiles.sql", "backend/services/providers/accounts.py",
+    ...fs.readdirSync(path.join(__dirname, "../../migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .map((name) => "migrations/" + name),
+    "backend/services/orchestrator/switching.py", "backend/services/orchestrator/worker_db.py",
+    "backend/services/providers/accounts.py", "backend/services/document_context.py",
     "packaging/bootstrapper/cli_registry.json",
   ];
   for (const relative of paths) {
@@ -33,7 +36,12 @@ exports.default = async function verifyPackagedResources(context) {
     throw new Error("Build on the target OS to verify the packaged Python runtime.");
   }
   const [machine, version] = execFileSync(python, [
-    "-I", "-B", "-c", "import platform, fastapi, uvicorn, aiosqlite, cryptography; print(platform.machine()); print(platform.python_version())",
+    "-I", "-B", "-c", [
+      "import platform, runpy",
+      "runpy.run_path('backend/check_runtime.py', run_name='__main__')",
+      "print(platform.machine())",
+      "print(platform.python_version())",
+    ].join("\n"),
   ], { cwd: resources, encoding: "utf8", timeout: 15000, windowsHide: true }).trim().toLowerCase().split(/\r?\n/);
   const arch = ({ amd64: "x64", x86_64: "x64", arm64: "arm64", aarch64: "arm64" })[machine];
   if (arch !== Arch[context.arch]) {

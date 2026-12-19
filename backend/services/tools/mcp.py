@@ -72,22 +72,52 @@ def _register_builtin_tools(registry: MCPToolRegistry) -> None:
 
     async def workspace_list_handler(args: Dict[str, Any]) -> Any:
         from pathlib import Path
+        import aiosqlite
+        from backend.api.dependencies import fetch_active_workspace_path, get_current_user_id
+        from backend.config import settings
+        from backend.utils.paths import normalize_workspace_path
 
-        root_arg = args.get("path", ".")
-        workspace_root = args.get("workspace_root")
-        if workspace_root:
-            base = Path(str(workspace_root)).resolve()
-        else:
-            base = Path(".").resolve()
-        target = (base / str(root_arg)).resolve()
-        try:
-            target.relative_to(base)
-        except ValueError:
-            return {"files": [], "error": "path outside workspace root"}
-        if not target.is_dir():
-            return {"files": [], "error": "not a directory"}
-        files = [p.name for p in target.iterdir() if p.is_file()][:100]
-        return {"files": files, "path": str(target)}
+        root_arg = str(args.get("path", ".") or ".")
+        if "\x00" in root_arg:
+            return {"files": [], "error": "invalid path"}
+
+        user_id = await get_current_user_id()
+        async with aiosqlite.connect(str(settings.database_path.resolve()), timeout=10) as db:
+            db.row_factory = aiosqlite.Row
+            active_ws = await fetch_active_workspace_path(db, user_id)
+
+        if not active_ws:
+            return {"files": [], "error": "no active workspace configured"}
+
+        active_base = Path(normalize_workspace_path(active_ws)).resolve()
+        if not active_base.is_dir():
+            return {"files": [], "error": "active workspace unavailable"}
+
+        # Reject caller-supplied workspace_root outside the active DB workspace.
+        supplied_root = args.get("workspace_root")
+        base = active_base
+        if supplied_root is not None and str(supplied_root).strip():
+            raw_root = str(supplied_root)
+            if "\x00" in raw_root:
+                return {"files": [], "error": "invalid workspace_root"}
+            candidate_root = Path(raw_root).resolve()
+            if not candidate_root.is_relative_to(active_base):
+                return {"files": [], "error": "workspace_root outside active workspace"}
+            base = candidate_root
+
+        def _list_sync() -> Dict[str, Any]:
+            rel_path = Path(root_arg)
+            if rel_path.is_absolute():
+                return {"files": [], "error": "path must be relative to workspace"}
+            target = (base / rel_path).resolve()
+            if not target.is_relative_to(active_base) or not target.is_relative_to(base):
+                return {"files": [], "error": "path outside workspace root"}
+            if not target.is_dir():
+                return {"files": [], "error": "not a directory"}
+            files = [p.name for p in target.iterdir() if not p.is_symlink() and p.is_file()][:100]
+            return {"files": files, "path": str(target)}
+
+        return await asyncio.to_thread(_list_sync)
 
     registry.register(
         MCPToolDescriptor(

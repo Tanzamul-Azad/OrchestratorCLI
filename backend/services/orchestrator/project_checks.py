@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..providers.cli_llm import _kill_tree
+
 TIMEOUT_SECONDS = 180
 _OUTPUT_CHARS = 2500
 _NO_COMMANDS = re.compile(
@@ -83,7 +85,7 @@ def _summary(output: str) -> str:
 
 async def run_project_tests(workspace: str, command: list[str] | None = None) -> dict | None:
     """Run the tests in the workspace. Leaves no caches or temp folders behind in it."""
-    command = command or detect_test_command(workspace)
+    command = command or await asyncio.to_thread(detect_test_command, workspace)
     if not command:
         return None
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"}
@@ -93,15 +95,28 @@ async def run_project_tests(workspace: str, command: list[str] | None = None) ->
         if "pytest" in argv:
             argv += ["--basetemp", str(Path(scratch) / "pytest")]
         try:
-            proc = await asyncio.to_thread(
-                subprocess.run, argv, cwd=workspace, env=env, capture_output=True, text=True,
-                errors="replace", timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
-            )
-        except subprocess.TimeoutExpired as exc:
-            out = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
-            return {"command": _display(command), "exit_code": None, "timed_out": True,
-                    "seconds": TIMEOUT_SECONDS, "output_tail": _summary(out)}
+            # Keep only the end of large test logs in memory. A file also avoids
+            # blocking on pipes inherited by a test runner's child processes.
+            with tempfile.TemporaryFile(dir=scratch) as output:
+                proc = subprocess.Popen(
+                    argv, cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, start_new_session=sys.platform != "win32",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
+                )
+                timed_out = False
+                try:
+                    await asyncio.to_thread(proc.wait, timeout=TIMEOUT_SECONDS)
+                except (subprocess.TimeoutExpired, asyncio.CancelledError) as exc:
+                    await asyncio.to_thread(_kill_tree, proc)
+                    await asyncio.to_thread(proc.wait)
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise
+                    timed_out = True
+                output.seek(max(0, output.tell() - 4 * _OUTPUT_CHARS))
+                tail = _summary(output.read().decode("utf-8", errors="replace"))
+                if timed_out:
+                    return {"command": _display(command), "exit_code": None, "timed_out": True,
+                            "seconds": TIMEOUT_SECONDS, "output_tail": tail}
         except OSError as exc:
             return {"command": _display(command), "exit_code": None, "error": str(exc)[:300],
                     "seconds": round(time.monotonic() - started, 1), "output_tail": ""}
@@ -110,7 +125,7 @@ async def run_project_tests(workspace: str, command: list[str] | None = None) ->
         "exit_code": proc.returncode,
         "passed": proc.returncode == 0,
         "seconds": round(time.monotonic() - started, 1),
-        "output_tail": _summary(f"{proc.stdout}\n{proc.stderr}"),
+        "output_tail": tail,
     }
 
 

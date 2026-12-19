@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   ChevronDown,
@@ -15,6 +15,7 @@ import {
 import { useStore, type SessionEntry } from "./store";
 import { apiFetch } from "../lib/api";
 import { sessionsPoller } from "../lib/appPollers";
+import { notifySessionsChanged } from "../lib/sessionsBus";
 import { useSharedPoller } from "../lib/sharedPoller";
 
 const fmtDate = (t: number) => {
@@ -29,9 +30,12 @@ const fmtDate = (t: number) => {
 };
 
 const fmtDuration = (s: SessionEntry) => {
-  if (!s.endedAt) return s.status === "paused" ? "paused" : "active";
-  const ms = s.endedAt - s.startedAt;
+  if (s.status !== "completed" || !s.endedAt) {
+    return s.status === "paused" ? "paused" : s.status === "archived" ? "archived" : "active";
+  }
+  const ms = Math.max(0, s.endedAt - s.startedAt);
   const m = Math.round(ms / 60000);
+  if (m < 1) return "<1m";
   if (m < 60) return `${m}m`;
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
@@ -65,23 +69,33 @@ const StatusBadge = ({ s }: { s: SessionEntry["status"] }) => {
   );
 };
 
-export function SessionHistory() {
+export function SessionHistory({
+  onSessionsCleared,
+}: {
+  onSessionsCleared?: () => void;
+} = {}) {
   const { clearSessions } = useStore();
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [details, setDetails] = useState<Record<string, { summary: string; artifacts: string[] }>>(
-    {},
-  );
+  const [details, setDetails] = useState<
+    Record<string, { summary: string; artifacts: string[]; loaded: boolean; error?: boolean }>
+  >({});
 
   const remoteSessions = useSharedPoller(sessionsPoller);
-  const sessions = remoteSessions ?? [];
+  const sessions = remoteSessions?.entries ?? [];
   const isLoading = remoteSessions === null;
 
   const loadDetails = async (sessionId: string) => {
-    if (details[sessionId]) return;
+    if (details[sessionId]?.loaded && !details[sessionId]?.error) return;
     try {
       const res = await apiFetch(`/sessions/${sessionId}/messages`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        setDetails((prev) => ({
+          ...prev,
+          [sessionId]: { summary: "", artifacts: [], loaded: true, error: true },
+        }));
+        return;
+      }
       const data = await res.json();
       const messages = data.messages ?? [];
       const lastAssistant = [...messages].reverse().find((m: any) => m.role !== "user");
@@ -99,9 +113,13 @@ export function SessionHistory() {
         }
         artifacts = (meta?.artifacts ?? []).map((a: any) => a.name ?? String(a));
       }
-      setDetails((prev) => ({ ...prev, [sessionId]: { summary, artifacts } }));
+      setDetails((prev) => ({ ...prev, [sessionId]: { summary, artifacts, loaded: true } }));
     } catch (err) {
       console.warn("Failed to load session messages", err);
+      setDetails((prev) => ({
+        ...prev,
+        [sessionId]: { summary: "", artifacts: [], loaded: true, error: true },
+      }));
     }
   };
 
@@ -130,6 +148,13 @@ export function SessionHistory() {
     );
   }
 
+  const warning = remoteSessions?.error && (
+    <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-line p-3 text-xs">
+      {sessions.length ? "Showing cached sessions. Refresh failed." : "Could not load sessions."}
+      <button type="button" className="font-semibold text-accent-fg" onClick={() => sessionsPoller.refresh()}>Retry</button>
+    </div>
+  );
+  if (!sessions.length && warning) return warning;
   if (sessions.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-zinc-300/70 bg-zinc-50/40 px-6 py-12 text-center dark:border-white/10 dark:bg-white/[0.02]">
@@ -144,21 +169,29 @@ export function SessionHistory() {
 
   return (
     <div className="space-y-3">
+      {warning}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-1 items-center gap-1.5 rounded-md border border-zinc-200/70 bg-white/60 px-2 dark:border-white/[0.07] dark:bg-white/[0.02]">
           <Search className="h-3 w-3 text-fg-subtle" />
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            aria-label="Search sessions"
             placeholder="Search prompts, agents…"
             className="w-full bg-transparent py-1.5 text-xs text-zinc-800 outline-none placeholder:text-fg-subtle dark:text-zinc-200"
           />
         </div>
         <button
+          type="button"
           onClick={() => {
-            if (confirm("Clear all session history?")) {
+            if (confirm("Delete chats and attachments across all projects and close their terminals? This cannot be undone.")) {
               void clearSessions().then((ok) => {
-                if (ok) sessionsPoller.refresh();
+                if (ok) {
+                  setDetails({});
+                  setOpenId(null);
+                  notifySessionsChanged();
+                  onSessionsCleared?.();
+                }
               });
             }
           }}
@@ -178,6 +211,8 @@ export function SessionHistory() {
               className="overflow-hidden rounded-xl border border-zinc-200/70 bg-white/60 dark:border-white/[0.06] dark:bg-zinc-950/40"
             >
               <button
+                type="button"
+                aria-expanded={open}
                 onClick={() => {
                   const next = open ? null : s.id;
                   setOpenId(next);
@@ -220,7 +255,11 @@ export function SessionHistory() {
                           Summary
                         </div>
                         <p className="leading-relaxed">
-                          {detail?.summary || s.summary || "Loading…"}
+                          {detail?.loaded
+                            ? detail.summary ||
+                              s.summary ||
+                              (detail.error ? "Could not load summary." : "No summary yet.")
+                            : s.summary || "Loading…"}
                         </p>
                       </div>
                       {(detail?.artifacts ?? s.artifacts).length > 0 && (

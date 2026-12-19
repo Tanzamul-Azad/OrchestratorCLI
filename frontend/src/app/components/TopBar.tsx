@@ -24,7 +24,7 @@ import { apiFetch } from "../lib/api";
 import { engineHealthPoller, gitStatusPoller } from "../lib/appPollers";
 import { useSharedPoller } from "../lib/sharedPoller";
 import { usePolling } from "../lib/usePolling";
-import { formatShortcut } from "../lib/shortcuts";
+import { formatShortcut, isMacPlatform } from "../lib/shortcuts";
 import { Button, buttonClass } from "./ui/button";
 import { Kbd, badgeClass } from "./ui/badge";
 import { Segmented } from "./ui/surface";
@@ -55,7 +55,7 @@ function UpdateBanner({ version, onInstall }: { version: string; onInstall: () =
         </button>
         <button
           onClick={() => setDismissed(true)}
-          className="text-fg-subtle hover:text-white"
+          className="text-zinc-400 hover:text-white"
           aria-label="Dismiss update banner"
         >
           ×
@@ -68,6 +68,7 @@ function UpdateBanner({ version, onInstall }: { version: string; onInstall: () =
 export function TopBar({
   view,
   onView,
+  onOpenSettingsTab,
   activeAgents,
   onOpenPalette,
   onToggleSidebar,
@@ -83,6 +84,7 @@ export function TopBar({
   canDraft: boolean;
   view: View;
   onView: (v: View) => void;
+  onOpenSettingsTab?: (tab: string) => void;
   activeAgents: number;
   onOpenPalette: () => void;
   onToggleSidebar?: () => void;
@@ -112,15 +114,19 @@ export function TopBar({
     };
   }, []);
 
-  usePolling(async (signal) => {
-    try {
-      const r = await apiFetch("/analytics/events/recent?limit=15", {
-        timeoutMs: 12_000,
-        signal,
-      });
-      if (r.ok && !signal.aborted) setNotifs(await r.json());
-    } catch {}
-  }, 20000);
+  usePolling(
+    async (signal) => {
+      try {
+        const r = await apiFetch("/analytics/events/recent?limit=15", {
+          timeoutMs: 12_000,
+          signal,
+        });
+        if (r.ok && !signal.aborted) setNotifs(await r.json());
+      } catch {}
+    },
+    20000,
+    notifOpen,
+  );
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -152,6 +158,11 @@ export function TopBar({
     api?.installUpdate?.();
   };
 
+  const openGeneralSettings = () => {
+    if (onOpenSettingsTab) onOpenSettingsTab("general");
+    else onView("settings");
+  };
+
   const iconBtn = buttonClass("ghost", "icon-sm");
 
   return (
@@ -175,7 +186,7 @@ export function TopBar({
               <Tooltip content={workspace.path}>
                 <button
                   type="button"
-                  onClick={() => onView("settings")}
+                  onClick={openGeneralSettings}
                   aria-label={`Workspace: ${workspace.path}`}
                   className="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-surface-hover"
                 >
@@ -184,15 +195,19 @@ export function TopBar({
                 </button>
               </Tooltip>
             ) : (
-              <Button size="sm" variant="secondary" onClick={() => onView("settings")} className="border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300">
+              <Button size="sm" variant="secondary" onClick={openGeneralSettings} className="border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300">
                 <FolderGit2 className="size-3.5" />
                 Set workspace
               </Button>
             )}
-            <span aria-hidden className="text-fg-subtle/60">/</span>
-            <Tooltip content={`Branch: ${branch}`}>
-              <span tabIndex={0} className="min-w-0 max-w-40 truncate rounded-xs font-mono text-xs text-fg-muted">{branch}</span>
-            </Tooltip>
+            {git?.is_repo && (
+              <>
+                <span aria-hidden className="text-fg-subtle/60">/</span>
+                <Tooltip content={`Branch: ${branch}`}>
+                  <span tabIndex={0} className="min-w-0 max-w-40 truncate rounded-xs font-mono text-xs text-fg-muted">{branch}</span>
+                </Tooltip>
+              </>
+            )}
             <Tooltip content={git?.is_repo ? "Inspect Git diffs, revert changes, or commit" : "Not a Git repository"}>
               <button
                 type="button"
@@ -231,13 +246,22 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenPalette}
+            aria-label={`Command palette (${formatShortcut("⌘ K")})`}
+            title={`Command palette (${formatShortcut("⌘ K")})`}
+            className={cn(iconBtn, "lg:hidden")}
+          >
+            <Search className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPalette}
             className={cn(buttonClass("secondary", "sm"), "hidden text-fg-subtle hover:text-fg lg:inline-flex")}
             title={`Command palette (${formatShortcut("⌘ K")})`}
           >
             <Search className="size-3.5" />
             <span>Search</span>
             <Kbd className="ml-1 h-[18px]">
-              {/Mac/.test(navigator.platform) ? <Command className="size-2.5" /> : "Ctrl+"}K
+              {isMacPlatform() ? <Command className="size-2.5" /> : "Ctrl+"}K
             </Kbd>
           </button>
 

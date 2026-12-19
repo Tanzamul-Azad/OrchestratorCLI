@@ -507,7 +507,7 @@ def _marker(path: Path) -> dict | None:
 
 def _sweep_session(folder: Path) -> int:
     removed = 0
-    if folder.is_dir() and not folder.is_symlink():
+    if folder.is_dir() and not folder.is_symlink() and not _junction(folder):
         for key in sorted({entry.name.split(".", 1)[0] for entry in folder.iterdir()}):
             tree = folder / key
             info = _marker(folder / f"{key}.json") or (_gitfile_info(tree) if tree.is_dir() else None) or {}
@@ -839,7 +839,7 @@ class Worktree:
         links = []
         for name in _DEPENDENCIES:
             source, dest = self.workspace / name, self.directory / name
-            if (not source.is_dir() or os.path.lexists(_long(dest))
+            if (source.is_symlink() or _junction(source) or not source.is_dir() or os.path.lexists(_long(dest))
                     or (name != "node_modules" and not (source / "pyvenv.cfg").is_file())):
                 continue
             # Recorded before it exists, so removal after a crash still unlinks it first.

@@ -20,7 +20,8 @@ from pathlib import Path
 from .terminal_context import clean
 
 _URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[\w.-]+\.local)(?::\d+)?[^\s'\"<>)]*")
-_PROMPT_LINE = re.compile(r"^(?:PS [^\n>]*>|[A-Za-z]:\\[^\n>]*>|[\w.@-]*[$#])\s*$")
+_PROMPT_LINE = re.compile(
+    r"^(?:\([^()\r\n]{1,100}\)\s+)?(?:PS [^\n>]*>|[A-Za-z]:\\[^\n>]*>|[\w.@:~/+-]*[$#])\s*$")
 _FAILURE = re.compile(
     r"(?i)\b(?:error|failed to compile|eaddrinuse|address already in use|err!|cannot find module|"
     r"module not found|traceback|exception|is not recognized as)\b")

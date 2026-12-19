@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## 1.0.0-rc.4 · 19 December 2026
+
+Windows x64 pre-release for manual testing. Download the unsigned installer from [GitHub Releases](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.4). This candidate is excluded from automatic updates.
+
+- Review an interrupted task before resuming on another account. The worker receives the earlier checkpoint and chat history.
+- See how much text was read from a PDF or DOCX attachment, including when extraction stopped early.
+- Keep unsaved edits when another program changes the file. Git and file changes check which project is open.
+- Reconnect to terminal output after a disconnect and see a warning if the output exceeded the buffer.
+- Navigate onboarding, settings and the workspace with a keyboard. Improve text contrast and screen-reader labels.
+
 ## 1.0.0-rc.3 · 19 December 2026
 
 - **Orchestrator updates itself.** It looks for a newer GitHub release when it starts and every four hours, downloads it in the background, checks its SHA-512 and shows a bar with Restart to update; closing the app installs it too. Release candidates now get updates (before, only final builds looked for them), and an rc build moves on to the final release. Settings > About shows the download progress and a Restart to update button. Builds before 1.0.0-rc.3 still need one manual download.

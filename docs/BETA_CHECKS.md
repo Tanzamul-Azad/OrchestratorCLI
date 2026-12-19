@@ -4,11 +4,33 @@ The release targets Windows 10 and 11 on x64. Run the automated suite from the r
 
 ```powershell
 python -m pytest backend/tests -q
-# After npm ci --prefix frontend
-node --test frontend/tests/run-ledger.test.mjs
+# After npm ci --prefix frontend and npm ci --prefix desktop
+npm test
+npm run desktop:build
 ```
 
-The suite covers workflow planning, handoffs, permission checks, account selection and local usage. The beta.6 release preparation run passed 67 tests.
+The suite covers planning, worker cancellation, project boundaries, account selection, usage, studio interactions and the update feed. See the [RC.3 audit and RC.4 verification](RC3_AUDIT.md) for results and remaining checks.
+
+### Test an unpacked Windows build
+
+Run the following command from the repository root after packaging. Use the unpacked executable, never the installer. The script starts two instances in sequence with an isolated temporary profile and no provider accounts. It checks local chat, restart persistence, the desktop session header and a real terminal WebSocket. The terminal calculates a number and exits. The script stores and recovers a synthetic credential, with no provider login.
+
+```powershell
+python desktop/tests/packaged_windows.py "desktop/release/win-unpacked/AI Orchestrator.exe"
+node desktop/tests/renderer.cjs "desktop/release/win-unpacked/AI Orchestrator.exe"
+python -m backend.tests.benchmark_terminal_recovery
+```
+
+The renderer test needs Git on PATH and the desktop development dependencies. It opens Electron, uses a temporary project and profile, and commits only in that temporary repository. It checks keyboard navigation, chat, document upload, local preview, file conflicts, Git, deleting history, clearing cache and resetting setup. It uses simulated microphone denial and clipboard access. The benchmark runs separately with a temporary database.
+
+To exercise a profile upgrade, pass an older unpacked app that supports the QA profile and session variables. The installer argument checks the local manifest, serves the same file as a future version on loopback and verifies the downloaded copy in a temporary cache. With `--verify-previous-update`, the previous app downloads the real, unmodified manifest and package before the new app reopens the profile. Use this option only with a previous app that supports the download-only QA feed. Neither script installs the app.
+
+```powershell
+$dir = "temp/windows-1.0.0-rc.4"
+python desktop/tests/packaged_windows.py "$dir/win-unpacked/AI Orchestrator Beta.exe" --previous "temp/windows-1.0.0-rc.3/win-unpacked/AI Orchestrator Beta.exe" --installer "$dir/AI-Orchestrator-Setup-1.0.0-rc.4.exe" --verify-previous-update
+```
+
+The [Release checks workflow](../.github/workflows/release-checks.yml) runs offline regression tests on Windows, Ubuntu and macOS. Manual dispatch also builds the Windows candidate, tests the unpacked app and runs an upgrade from the checksum-pinned RC.3 installer, fresh Setup, CLI installation and uninstall on a disposable GitHub-hosted runner. The older Windows first-run workflow verifies a pinned public download separately.
 
 ## Unreleased · where the team's tokens go
 

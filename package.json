@@ -1,9 +1,12 @@
 {
   "name": "orchestrator-cli",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "private": true,
   "description": "AI Orchestrator - multi-agent platform",
   "scripts": {
+    "test:frontend": "node --test --test-concurrency=1 frontend/tests/*.test.mjs",
+    "test:desktop": "npm run build:main --prefix desktop && node --test desktop/tests/*.test.cjs",
+    "test": "npm run test:frontend && npm run test:desktop",
     "desktop:dev": "npm run dev --prefix desktop",
     "desktop:build": "npm run build --prefix desktop",
     "desktop:dist": "npm run dist --prefix desktop",

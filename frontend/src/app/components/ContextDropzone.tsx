@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useStore } from "./store";
+import { mapSharedFilesToCtx, type SharedContextFileDto } from "../lib/workspaceContext";
 import { motion, AnimatePresence } from "motion/react";
 import {
   ChevronDown,
@@ -23,24 +25,27 @@ export type CtxFile = {
   pinned?: boolean;
 };
 
-async function uploadSharedFile(file: File): Promise<void> {
+async function uploadSharedFile(file: File, workspacePath: string): Promise<SharedContextFileDto> {
   const form = new FormData();
   form.append("file", file);
+  form.append("workspace_path", workspacePath);
   const res = await apiFetch("/workspace/shared", { method: "POST", body: form, timeoutMs: 30_000 });
   if (!res.ok) {
     throw new Error(`Upload failed (${res.status})`);
   }
+  return res.json();
 }
 
 async function uploadSharedFiles(
-  fileList: FileList | File[],
+  files: File[],
+  workspacePath: string,
   setFiles: React.Dispatch<React.SetStateAction<CtxFile[]>>,
   agentCount: number,
   onResync?: () => void,
 ) {
-  const files = Array.from(fileList);
+  const batch = Date.now();
   const placeholders: CtxFile[] = files.map((f, i) => ({
-    id: `${Date.now()}-${i}`,
+    id: "pending:" + batch + ":" + i,
     name: f.name,
     size: `${(f.size / 1024).toFixed(1)} kb`,
     status: "syncing",
@@ -50,11 +55,13 @@ async function uploadSharedFiles(
   setFiles((p) => [...placeholders, ...p]);
   for (let i = 0; i < files.length; i++) {
     try {
-      await uploadSharedFile(files[i]);
+      const saved = await uploadSharedFile(files[i], workspacePath);
+      const [uploaded] = mapSharedFilesToCtx([saved], agentCount);
       const id = placeholders[i].id;
-      setFiles((p) =>
-        p.map((f) => (f.id === id ? { ...f, status: "synced" as const } : f)),
-      );
+      setFiles((p) => {
+        if (!p.some((f) => f.id === id)) return p;
+        return p.filter((f) => f.id !== uploaded.id).map((f) => f.id === id ? uploaded : f);
+      });
     } catch (e: any) {
       const id = placeholders[i].id;
       setFiles((p) =>
@@ -83,6 +90,23 @@ export function ContextDropzone({
   onResync?: () => void;
   onDeleteFile?: (file: CtxFile) => Promise<boolean> | boolean;
 }) {
+  const { workspace } = useStore();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const upload = (list: FileList) => {
+    if (!workspace?.path) {
+      toast.error("Open a project before uploading shared files.");
+      return;
+    }
+    const names = new Set(files.map((file) => file.id.toLowerCase()));
+    const selected = Array.from(list).filter((file) => {
+      const name = file.name.toLowerCase();
+      const storedName = /\.(js|py|sh|ps1|bat|cmd|exe|com|pif|scr|vbs|jar|msi|dll)$/.test(name) ? name + ".txt" : name;
+      if (names.has(storedName) && !window.confirm("Replace the existing shared file " + storedName + "?")) return false;
+      names.add(storedName);
+      return true;
+    });
+    if (selected.length) void uploadSharedFiles(selected, workspace.path, setFiles, agentCount, onResync);
+  };
   const [drag, setDrag] = useState(false);
   const [filter, setFilter] = useState<"all" | "user" | "orch">("all");
 
@@ -90,26 +114,39 @@ export function ContextDropzone({
     filter === "all" ? true : filter === "user" ? f.source === "user" : f.source === "orchestrator"
   );
 
+  const headerContent = (
+    <>
+      <div className="flex items-center gap-2">
+        <span className="font-medium text-2xs tracking-[0.22em] text-fg-subtle">
+          Workspace Context
+        </span>
+        <span className="rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
+          shared · {agentCount > 0 ? `${agentCount} agents` : "workspace folder"}
+        </span>
+      </div>
+      {onToggle && (
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-fg-subtle transition ${collapsed ? "" : "rotate-180"}`}
+        />
+      )}
+    </>
+  );
+
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-lg border border-line bg-surface-panel">
-      <button
-        onClick={onToggle}
-        className="flex items-center justify-between border-b border-zinc-200/70 px-4 py-3 text-left dark:border-white/[0.06]"
-      >
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-2xs tracking-[0.22em] text-fg-subtle">
-            Workspace Context
-          </span>
-          <span className="rounded-md border border-emerald-300/40 bg-emerald-50 px-1.5 py-0.5 font-mono text-2xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
-            shared · {agentCount > 0 ? `${agentCount} agents` : "workspace folder"}
-          </span>
+      {onToggle ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex items-center justify-between border-b border-zinc-200/70 px-4 py-3 text-left dark:border-white/[0.06]"
+        >
+          {headerContent}
+        </button>
+      ) : (
+        <div className="flex items-center justify-between border-b border-zinc-200/70 px-4 py-3 text-left dark:border-white/[0.06]">
+          {headerContent}
         </div>
-        {onToggle && (
-          <ChevronDown
-            className={`h-3.5 w-3.5 text-fg-subtle transition ${collapsed ? "" : "rotate-180"}`}
-          />
-        )}
-      </button>
+      )}
 
       {!collapsed && (
         <>
@@ -123,6 +160,7 @@ export function ContextDropzone({
             ).map(([k, l]) => (
               <button
                 key={k}
+                type="button"
                 onClick={() => setFilter(k)}
                 className={`rounded-md px-2 py-0.5 font-mono text-2xs transition ${
                   filter === k
@@ -144,29 +182,43 @@ export function ContextDropzone({
           </div>
 
           <label
+            role="button"
+            tabIndex={0}
+            aria-label="Upload shared files"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                fileInput.current?.click();
+              }
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               setDrag(true);
             }}
-            onDragLeave={() => setDrag(false)}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDrag(false);
+              }
+            }}
             onDrop={(e) => {
               e.preventDefault();
               setDrag(false);
-              void uploadSharedFiles(e.dataTransfer.files, setFiles, agentCount, onResync);
+              upload(e.dataTransfer.files);
             }}
-            className={`m-3 flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed py-6 transition ${
+            className={`m-3 flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed py-2 transition ${
               drag
                 ? "border-violet-400 bg-violet-50 dark:bg-violet-400/[0.06]"
                 : "border-zinc-300/70 bg-zinc-50/50 hover:border-zinc-400 dark:border-white/[0.08] dark:bg-white/[0.015] dark:hover:border-white/[0.18]"
             }`}
           >
             <input
+              ref={fileInput}
               type="file"
               multiple
               className="hidden"
               onChange={(e) => {
                 if (e.target.files?.length) {
-                  void uploadSharedFiles(e.target.files, setFiles, agentCount, onResync);
+                  upload(e.target.files);
                   e.target.value = "";
                 }
               }}
@@ -178,7 +230,7 @@ export function ContextDropzone({
             </div>
           </label>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
+          <div className="min-h-12 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
             {visible.length === 0 && (
               <div className="rounded-lg border border-dashed border-zinc-300/70 px-4 py-8 text-center text-xs text-fg-subtle dark:border-white/10">
                 No files in <span className="font-mono">shared/</span> yet. Add{" "}
@@ -245,10 +297,13 @@ export function ContextDropzone({
                       )}
                     </div>
                   </div>
-                  {!f.pinned && (
+                  {!f.pinned && f.status !== "syncing" && (
                     <button
+                      type="button"
+                      aria-label={`Remove ${f.name}`}
                       onClick={async () => {
-                        if (onDeleteFile) {
+                        if (f.status !== "stale" && onDeleteFile) {
+                          if (!window.confirm("Delete shared/" + f.id + " from the workspace? This cannot be undone.")) return;
                           const ok = await Promise.resolve(onDeleteFile(f)).catch(() => false);
                           if (!ok) {
                             toast.error("Failed to delete file.");
@@ -257,7 +312,7 @@ export function ContextDropzone({
                         }
                         setFiles((p) => p.filter((x) => x.id !== f.id));
                       }}
-                      className="rounded p-1 text-fg-subtle opacity-0 transition hover:bg-zinc-100 hover:text-zinc-700 group-hover:opacity-100 dark:hover:bg-white/5 dark:hover:text-zinc-200"
+                      className="rounded p-1 text-fg-subtle opacity-0 transition hover:bg-zinc-100 hover:text-zinc-700 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/5 dark:hover:text-zinc-200"
                     >
                       <X className="h-3 w-3" />
                     </button>

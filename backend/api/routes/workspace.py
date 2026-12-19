@@ -9,18 +9,21 @@ from fastapi.responses import FileResponse, Response
 from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 import aiosqlite
+import asyncio
 import json
 import hashlib
 import mimetypes
-import aiofiles
+import re
 import logging
 import os
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import quote as url_quote
 
 
 from backend.utils import utc_now
+from backend.services.document_context import DOCUMENT_EXTENSIONS, DocumentError, read_document
 from backend.services.orchestrator.isolated import publish_lock
 
 from backend.database.models import (
@@ -150,6 +153,11 @@ ORCHESTRATOR_SHARED_NAMES: Set[str] = {
 }
 
 
+class DocumentReadStatus(BaseModel):
+    characters: int
+    partial: bool
+
+
 class ContextFileResponse(BaseModel):
     """Response model for context file."""
     id: int
@@ -158,6 +166,7 @@ class ContextFileResponse(BaseModel):
     size_bytes: int
     uploaded_at: datetime
     is_indexed: bool
+    document_read: Optional[DocumentReadStatus] = None
 
 
 class ContextFilesResponse(BaseModel):
@@ -244,7 +253,7 @@ def _list_shared_dir(shared_dir: Path) -> List[SharedContextFileResponse]:
     shared_resolved = shared_dir.resolve()
     entries: List[SharedContextFileResponse] = []
 
-    for path in sorted(shared_resolved.rglob("*")):
+    for path in _regular_files(shared_resolved):
         if path.is_symlink() or not path.is_file():
             continue
         rel = path.relative_to(shared_resolved)
@@ -272,19 +281,26 @@ def _list_shared_dir(shared_dir: Path) -> List[SharedContextFileResponse]:
 
 
 async def _active_workspace_path(
-    db: aiosqlite.Connection, user_id: int
+    db: aiosqlite.Connection, user_id: int, expected: Optional[str] = None,
 ) -> Optional[str]:
     raw = await fetch_active_workspace_path(db, user_id)
     if not raw:
         return None
     try:
-        return normalize_workspace_path(raw)
+        active = normalize_workspace_path(raw)
     except Exception:
-        return raw
+        active = raw
+    if expected and Path(normalize_workspace_path(expected)) != Path(active):
+        raise HTTPException(409, "The project changed. Reopen the intended folder and try again.")
+    return active
 
 
 @router.get("/validate-path")
-async def validate_path_endpoint(path: str, require_existing: bool = False) -> dict:
+async def validate_path_endpoint(
+    path: str,
+    require_existing: bool = False,
+    _user_id: int = Depends(get_current_user_id),
+) -> dict:
     import asyncio as _asyncio
     from pathlib import Path
     try:
@@ -423,7 +439,14 @@ async def read_workspace_git_status(ws: Optional[str]) -> GitStatus:
     def run(cmd: list[str]) -> tuple[int, str, str]:
         try:
             out = subprocess.run(
-                cmd, cwd=ws, capture_output=True, text=True, timeout=8
+                cmd,
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=8,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
             return out.returncode, out.stdout, out.stderr
         except FileNotFoundError:
@@ -489,18 +512,35 @@ _GIT_WRITE = {
 }
 
 # Argument-level escape hatches that turn allowed subcommands into arbitrary
-# command execution or file writes (e.g. `fetch --upload-pack=<cmd>`,
-# `log --output=<path>`, `push --exec=<cmd>`).
+# command execution, file writes, or arbitrary file reads (e.g.
+# `fetch --upload-pack=<cmd>`, `log --output=<path>`, `push --exec=<cmd>`,
+# `diff --no-index`, `rebase -x <cmd>`, abbreviated prefixes like `--upload-p`).
 _GIT_ARG_BLOCKLIST = (
     "--upload-pack", "--receive-pack", "--exec", "--output",
     "--output-directory", "--open-files-in-pager", "--ext-diff",
-    "--textconv", "--config-env",
+    "--textconv", "--config-env", "--no-index", "--file",
+    "--add", "--replace-all", "--unset", "--unset-all",
+)
+_GIT_ARG_BLOCKED_PREFIXES = (
+    "--upload-p", "--receive-p", "--exe", "--outpu",
+    "--open-files-in-p", "--ext-d", "--textc", "--config-e",
+    "--file", "--no-index", "--add", "--replace-all", "--unset",
+    "--edit", "--blob",
 )
 
 # `git config` may only read: writes can plant core.fsmonitor/core.editor
 # hooks that execute on the next git invocation.
 _GIT_CONFIG_READ_FLAGS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
-_GIT_CONFIG_BLOCKED = {"--file", "-f", "--blob", "--edit", "-e", "--global", "--system"}
+_GIT_CONFIG_BLOCKED = {
+    "--file", "-f", "--blob", "--edit", "-e", "--global", "--system",
+    "--local", "--worktree", "--add", "--replace-all", "--unset", "--unset-all",
+    "--rename-section", "--remove-section",
+}
+_GIT_BRANCH_READ_FLAGS = frozenset({
+    "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose",
+    "--list", "--show-current",
+})
+_GIT_REMOTE_READ_FLAGS = frozenset({"-v", "--verbose"})
 
 
 @router.post("/git/run", response_model=GitCommandResponse)
@@ -521,7 +561,7 @@ async def workspace_git_run(
     if cmd_text.startswith("git "):
         cmd_text = cmd_text[4:]
     try:
-        parts = shlex.split(cmd_text, posix=False)
+        parts = shlex.split(cmd_text, posix=True)
     except ValueError as e:
         raise HTTPException(400, f"invalid shell tokens: {e}")
     if not parts:
@@ -536,36 +576,59 @@ async def workspace_git_run(
 
     for arg in parts[1:]:
         low = arg.lower()
+        opt_name = low.split("=", 1)[0]
+        # Reject dangerous short flags (-u / -x, including bundled forms like -ix or -u<val>).
+        # Checked case-sensitively so benign uppercase flags like `diff -U3` remain usable.
+        if arg.startswith("-") and not arg.startswith("--") and ("u" in arg[1:] or "x" in arg[1:]):
+            raise HTTPException(400, f"git argument '{arg}' is not allowed")
+        if any(opt_name.startswith(prefix) for prefix in _GIT_ARG_BLOCKED_PREFIXES):
+            raise HTTPException(400, f"git argument '{arg}' is not allowed")
         if any(low == blocked or low.startswith(blocked + "=") for blocked in _GIT_ARG_BLOCKLIST):
             raise HTTPException(400, f"git argument '{arg}' is not allowed")
 
-    # Hardening: A blocklist flag must never appear as a bare token whose
-    # value follows as a separate shell token (e.g. `git fetch --upload-pack
-    # evil`), because then neither the flag nor the value would match the
-    # blocklist string match above. Walk the parsed argv and reject any
-    # blocklisted long option that does not already carry `=value`.
-    for i, arg in enumerate(parts[1:], start=1):
-        low = arg.lower()
-        for blocked in _GIT_ARG_BLOCKLIST:
-            if low == blocked:
-                raise HTTPException(
-                    400,
-                    f"git argument '{arg}' is not allowed (use '{blocked}=...' "
-                    f"form only if absolutely required, and even then it is "
-                    f"blocked by policy for safety)",
-                )
-
     if subcmd == "config":
-        flags = {p for p in parts[1:] if p.startswith("-")}
-        if flags & _GIT_CONFIG_BLOCKED or not (flags & _GIT_CONFIG_READ_FLAGS):
+        raw_flags = {p.lower().split("=", 1)[0] for p in parts[1:] if p.startswith("-")}
+        if (
+            raw_flags & _GIT_CONFIG_BLOCKED
+            or any(
+                f.startswith(("--file", "--blob", "--edit", "--global", "--system", "--local", "--worktree"))
+                for f in raw_flags
+            )
+            or any(
+                p.startswith("-") and not p.startswith("--") and ("f" in p[1:] or "e" in p[1:])
+                for p in parts[1:]
+            )
+            or not (raw_flags & _GIT_CONFIG_READ_FLAGS)
+        ):
             raise HTTPException(
                 400,
                 "only read-only git config is allowed (--get/--get-all/--get-regexp/--list)",
             )
 
+    # Disallow mutating forms of `branch` / `remote` unless explicitly confirmed.
+    is_write = subcmd in _GIT_WRITE
+    rest = parts[1:]
+    if subcmd == "branch":
+        is_read_only_branch = (
+            all(a in _GIT_BRANCH_READ_FLAGS for a in rest)
+            or (
+                "--list" in rest
+                and all((a in _GIT_BRANCH_READ_FLAGS) or not a.startswith("-") for a in rest)
+            )
+        )
+        if not is_read_only_branch:
+            is_write = True
+    elif subcmd == "remote":
+        is_read_only_remote = (
+            all(a in _GIT_REMOTE_READ_FLAGS for a in rest)
+            or (len(rest) == 2 and rest[0] == "get-url" and not rest[1].startswith("-"))
+        )
+        if not is_read_only_remote:
+            is_write = True
+
     # Require confirmation for write operations (safety guard)
-    confirm_action = confirm or getattr(payload, "confirm", False)
-    if subcmd in _GIT_WRITE and not confirm_action:
+    confirm_action = confirm or bool(getattr(payload, "confirm", False))
+    if is_write and not confirm_action:
         raise HTTPException(
             400,
             f"Confirmation required to run git write command '{subcmd}'",
@@ -575,12 +638,19 @@ async def workspace_git_run(
     if not ws or not Path(ws).is_dir():
         raise HTTPException(404, "no active workspace")
 
-    if subcmd in _GIT_WRITE and await _git_prefix(ws):
+    if is_write and await _git_prefix(ws):
         raise HTTPException(409, "Open the repository root for Git commands or use Changes for this folder.")
 
     def run() -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["git", *parts], cwd=ws, capture_output=True, text=True, timeout=20
+            ["git", *parts],
+            cwd=ws,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
 
     try:
@@ -636,6 +706,7 @@ def _run_git_sync(ws: str, args: list[str], timeout: float = 12.0) -> tuple[int,
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
@@ -657,17 +728,20 @@ async def _git_prefix(ws: str) -> str:
 
 
 class GitStageRequest(BaseModel):
+    workspace_path: Optional[str] = None
     paths: List[str] = Field(default_factory=list)
     all: bool = False
     unstage: bool = False
 
 
 class GitRevertRequest(BaseModel):
+    workspace_path: Optional[str] = None
     path: str
     confirm: bool = False
 
 
 class GitCommitRequest(BaseModel):
+    workspace_path: Optional[str] = None
     message: str = Field(min_length=1, max_length=2000)
     stage_all: bool = False
 
@@ -792,7 +866,11 @@ async def workspace_git_diff(
     if not staged and target.is_file():
         tr_rc, _, _ = await _asyncio.to_thread(_run_git_sync, ws, ["ls-files", "--error-unmatch", "--", rel_posix])
         if tr_rc != 0:
-            raw = await _asyncio.to_thread(lambda: target.read_bytes()[:200_001])
+            def read_preview() -> bytes:
+                with target.open("rb") as handle:
+                    return handle.read(200_001)
+
+            raw = await _asyncio.to_thread(read_preview)
             if b"\x00" in raw:
                 return {"path": rel_posix, "staged": False, "untracked": True, "binary": True, "truncated": False, "diff": ""}
             truncated = len(raw) > 200_000
@@ -821,7 +899,7 @@ async def workspace_git_stage(
     """Stage or unstage selected files (or all changes) inside the active workspace."""
     import asyncio as _asyncio
 
-    ws = await _active_workspace_path(db, user_id)
+    ws = await _active_workspace_path(db, user_id, body.workspace_path)
     if not ws or not Path(ws).is_dir():
         raise HTTPException(404, "No active workspace configured")
 
@@ -859,7 +937,7 @@ async def workspace_git_revert(
 
     if not body.confirm:
         raise HTTPException(400, "Confirmation is required to revert changes.")
-    ws = await _active_workspace_path(db, user_id)
+    ws = await _active_workspace_path(db, user_id, body.workspace_path)
     if not ws or not Path(ws).is_dir():
         raise HTTPException(404, "No active workspace configured")
     _, target, rel_posix = _resolve_workspace_path(ws, body.path)
@@ -899,7 +977,7 @@ async def workspace_git_commit(
     msg = body.message.strip()
     if not msg:
         raise HTTPException(400, "Commit message cannot be empty.")
-    ws = await _active_workspace_path(db, user_id)
+    ws = await _active_workspace_path(db, user_id, body.workspace_path)
     if not ws or not Path(ws).is_dir():
         raise HTTPException(404, "No active workspace configured")
 
@@ -1150,26 +1228,135 @@ async def workspace_preview_ports(
     return {"ports": [{"port": p, "url": f"http://localhost:{p}"} for p in ports]}
 
 
+_UPLOAD_CHUNK_SIZE = 64 * 1024
+
+
+def _sanitize_filename(raw_name: str, fallback: str = "file") -> str:
+    """Extract a safe single-segment filename without control chars or path separators."""
+    if not raw_name or "\x00" in raw_name:
+        return fallback
+    base = raw_name.replace("\\", "/").rsplit("/", 1)[-1]
+    cleaned = re.sub(r'[\x00-\x1f\x7f"\\/:*?<>|]+', "_", base).strip()
+    if not cleaned or cleaned in {".", ".."}:
+        return fallback
+    return cleaned
+
+
+def _has_symlink_component(root: Path, rel_parts: tuple[str, ...]) -> bool:
+    """Return True if any path segment below root is a symlink."""
+    cur = root
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink() or (hasattr(cur, "is_junction") and cur.is_junction()):
+            return True
+    return False
+
+
+def _shared_root(workspace: str, *parts: str) -> Path:
+    root = Path(workspace).resolve()
+    if _has_symlink_component(root, ("shared", *parts)):
+        raise HTTPException(400, "The shared folder must be inside this project without links.")
+    return root.joinpath("shared", *parts)
+
+
+def _regular_files(root: Path):
+    """Prune linked directories and hidden entries before walking their children."""
+    for folder, dirs, files in os.walk(root):
+        parent = Path(folder)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".")
+                         and not _has_symlink_component(parent, (d,)))
+        for name in sorted(files):
+            if not name.startswith("."):
+                yield parent / name
+
+
+def _publish_upload(target: Path, data: bytes) -> None:
+    """Readers should only see the old file or a complete new upload."""
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        temp.write_bytes(data)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+async def _read_upload_bounded(file: UploadFile, max_bytes: int) -> bytes:
+    """Stream upload in 64KB chunks, failing fast before buffering beyond max_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File size exceeds maximum allowed size of {max_bytes} bytes",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _validate_artifact_path_in_workspace(ws: Optional[str], raw_path: str) -> Path:
+    """Resolve and enforce that an artifact path stays inside the session workspace with no symlinks."""
+    if not raw_path or "\x00" in raw_path:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid artifact path")
+    if not ws:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Session workspace unavailable")
+    ws_root = Path(normalize_workspace_path(ws)).resolve()
+    if not ws_root.is_dir():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Session workspace unavailable")
+    raw_obj = Path(raw_path)
+    if raw_obj.is_absolute():
+        candidate = raw_obj
+    else:
+        rel_norm = raw_path.replace("\\", "/")
+        if any(part == ".." for part in rel_norm.split("/")):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Artifact path traversal is not allowed")
+        candidate = ws_root / rel_norm
+
+    if candidate.is_symlink():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Symlinks are not allowed")
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(ws_root) or resolved == ws_root:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Artifact path is outside the session workspace",
+        )
+    rel_parts = resolved.relative_to(ws_root).parts
+    if _has_symlink_component(ws_root, rel_parts):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Symlinks are not allowed")
+    if not raw_obj.is_absolute():
+        raw_rel_parts = Path(raw_path.replace("\\", "/")).parts
+        if _has_symlink_component(ws_root, raw_rel_parts):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Symlinks are not allowed")
+    return resolved
+
+
 @router.post("/shared", response_model=SharedContextFileResponse, status_code=status.HTTP_201_CREATED)
 async def upload_shared_context_file(
     file: UploadFile = File(...),
+    workspace_path: Optional[str] = Form(None),
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id),
 ) -> SharedContextFileResponse:
     """Upload a file into workspace/shared (no session required)."""
-    if not file.filename:
+    if not file.filename or "\x00" in file.filename:
         raise HTTPException(status_code=400, detail="Filename is required")
-    if not validate_file_type(file.filename):
+    safe_name = _sanitize_filename(file.filename, fallback="")
+    if not safe_name or safe_name.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    if not validate_file_type(safe_name):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File type not allowed. Allowed types: {', '.join(settings.allowed_file_types)}",
         )
-    ws = await fetch_active_workspace_path(db, user_id)
+    ws = await _active_workspace_path(db, user_id, workspace_path)
     if not ws:
         raise HTTPException(status_code=404, detail="No active workspace configured")
-    shared_dir = Path(ws) / "shared"
-    shared_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = Path(file.filename).name
+
     file_ext = Path(safe_name).suffix.lower()
     if file_ext not in settings.allowed_file_types:
         raise HTTPException(
@@ -1194,16 +1381,28 @@ async def upload_shared_context_file(
     }
     if file_ext in dangerous_exts:
         safe_name = safe_name + ".txt"
-    dest = shared_dir / safe_name
-    content = await file.read()
+
+    def _prepare_dest() -> Path:
+        shared_dir = _shared_root(ws)
+        shared_dir.mkdir(parents=True, exist_ok=True)
+        shared_root = shared_dir.resolve()
+        dest_candidate = shared_root / safe_name
+        if dest_candidate.is_symlink():
+            raise HTTPException(status_code=400, detail="Symlinks are not allowed")
+        resolved_dest = dest_candidate.resolve()
+        if not resolved_dest.is_relative_to(shared_root) or resolved_dest.parent != shared_root:
+            raise HTTPException(status_code=400, detail="Invalid shared file path")
+        return dest_candidate
+
+    dest = await asyncio.to_thread(_prepare_dest)
+    content = await _read_upload_bounded(file, settings.max_upload_size)
     if not validate_file_size(len(content)):
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File size exceeds maximum allowed size of {settings.max_upload_size} bytes",
         )
-    async with aiofiles.open(dest, "wb") as f:
-        await f.write(content)
-    stat = dest.stat()
+    await asyncio.to_thread(_publish_upload, dest, content)
+    stat = await asyncio.to_thread(dest.stat)
     return SharedContextFileResponse(
         name=safe_name,
         relative_path=safe_name,
@@ -1231,12 +1430,17 @@ async def list_shared_context_files(
             total=0,
         )
 
-    shared_dir = Path(ws) / "shared"
-    files = _list_shared_dir(shared_dir)
+    shared_dir = _shared_root(ws)
+
+    def _scan_shared() -> tuple[bool, List[SharedContextFileResponse]]:
+        exists = shared_dir.is_dir()
+        return exists, _list_shared_dir(shared_dir) if exists else []
+
+    exists, files = await asyncio.to_thread(_scan_shared)
     return SharedContextFilesResponse(
         workspace_path=ws,
         shared_dir=str(shared_dir),
-        exists=shared_dir.is_dir(),
+        exists=exists,
         files=files,
         total=len(files),
     )
@@ -1245,26 +1449,42 @@ async def list_shared_context_files(
 @router.delete("/shared", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_shared_context_file(
     path: str = Query(..., description="Relative path under shared/"),
+    workspace_path: Optional[str] = None,
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id),
 ):
     """Delete a file from workspace/shared by relative path."""
-    ws = await _active_workspace_path(db, user_id)
+    ws = await _active_workspace_path(db, user_id, workspace_path)
     if not ws:
         raise HTTPException(status_code=404, detail="No active workspace configured")
 
-    shared_dir = Path(ws) / "shared"
-    shared_root = shared_dir.resolve()
-    target = (shared_dir / path).resolve()
-    if shared_root not in target.parents and target != shared_root:
+    if not path or "\x00" in path:
         raise HTTPException(status_code=400, detail="Invalid shared file path")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Shared file not found")
+    rel_norm = path.replace("\\", "/")
+    if rel_norm.startswith("/") or ":" in rel_norm or Path(path).is_absolute():
+        raise HTTPException(status_code=400, detail="Invalid shared file path")
+    if any(part == ".." for part in rel_norm.split("/")):
+        raise HTTPException(status_code=400, detail="Invalid shared file path")
 
-    try:
-        target.unlink()
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to delete file: {exc}") from exc
+    def _delete_sync() -> None:
+        shared_root = _shared_root(ws)
+        rel_parts = Path(rel_norm).parts
+        if _has_symlink_component(shared_root, rel_parts):
+            raise HTTPException(status_code=400, detail="Symlinks are not allowed")
+        candidate = shared_root / rel_norm
+        if candidate.is_symlink():
+            raise HTTPException(status_code=400, detail="Symlinks are not allowed")
+        target = candidate.resolve()
+        if not target.is_relative_to(shared_root) or target == shared_root:
+            raise HTTPException(status_code=400, detail="Invalid shared file path")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Shared file not found")
+        try:
+            target.unlink()
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to delete file: {exc}") from exc
+
+    await asyncio.to_thread(_delete_sync)
 
 
 # ---------------------------------------------------------------------------
@@ -1328,58 +1548,57 @@ async def list_session_artifacts(
     if not ws:
         return SessionArtifactDirResponse(session_id=session_id, exists=False, total=0)
 
-    workspace_path = Path(ws).resolve()
-    art_dir = (workspace_path / "shared" / "artifacts" / str(session_id)).resolve()
+    def _scan_session_artifacts() -> SessionArtifactDirResponse:
+        workspace_path = Path(ws).resolve()
+        art_dir = _shared_root(ws, "artifacts", str(session_id))
 
-    # Security: ensure art_dir is under workspace
-    try:
-        art_dir.relative_to(workspace_path)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid session artifact path")
+        if not art_dir.is_relative_to(workspace_path):
+            raise HTTPException(status_code=400, detail="Invalid session artifact path")
 
-    if not art_dir.is_dir():
+        if not art_dir.is_dir():
+            return SessionArtifactDirResponse(
+                session_id=session_id,
+                artifact_dir=str(art_dir),
+                exists=False,
+                total=0,
+            )
+
+        div_file = art_dir / "divisions.md"
+        owner_map: dict = {}
+        if div_file.is_file() and not div_file.is_symlink():
+            try:
+                owner_map = _parse_owner_from_divisions(div_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
+        files: List[SessionArtifactFileResponse] = []
+        for path in _regular_files(art_dir):
+            if not path.is_file() or path.is_symlink():
+                continue
+            rel = path.relative_to(art_dir).as_posix()
+            if rel.startswith(".") or "/." in rel:
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            files.append(SessionArtifactFileResponse(
+                name=path.name,
+                relative_path=rel,
+                size_bytes=int(stat.st_size),
+                modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+                owner_agent=owner_map.get(rel),
+            ))
+
         return SessionArtifactDirResponse(
             session_id=session_id,
             artifact_dir=str(art_dir),
-            exists=False,
-            total=0,
+            exists=True,
+            files=files,
+            total=len(files),
         )
 
-    # Try to parse ownership from divisions.md
-    div_file = art_dir / "divisions.md"
-    owner_map: dict = {}
-    if div_file.is_file():
-        try:
-            owner_map = _parse_owner_from_divisions(div_file.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-
-    files: List[SessionArtifactFileResponse] = []
-    for path in sorted(art_dir.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        rel = path.relative_to(art_dir).as_posix()
-        if rel.startswith(".") or "/." in rel:
-            continue
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
-        files.append(SessionArtifactFileResponse(
-            name=path.name,
-            relative_path=rel,
-            size_bytes=int(stat.st_size),
-            modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
-            owner_agent=owner_map.get(rel),
-        ))
-
-    return SessionArtifactDirResponse(
-        session_id=session_id,
-        artifact_dir=str(art_dir),
-        exists=True,
-        files=files,
-        total=len(files),
-    )
+    return await asyncio.to_thread(_scan_session_artifacts)
 
 
 @router.get("/artifacts/session/{session_id}/{file_path:path}")
@@ -1397,24 +1616,40 @@ async def get_session_artifact_file(
     if not ws:
         raise HTTPException(status_code=404, detail="No active workspace configured")
 
-    workspace_path = Path(ws).resolve()
-    art_dir = (workspace_path / "shared" / "artifacts" / str(session_id)).resolve()
-    target = (art_dir / file_path).resolve()
-
-    # Security: prevent path traversal
-    try:
-        target.relative_to(workspace_path)
-    except ValueError:
+    if not file_path or "\x00" in file_path:
+        raise HTTPException(status_code=400, detail="Invalid artifact file path")
+    rel_norm = file_path.replace("\\", "/")
+    if rel_norm.startswith("/") or ":" in rel_norm or Path(file_path).is_absolute():
+        raise HTTPException(status_code=400, detail="Invalid artifact file path")
+    if any(part == ".." for part in rel_norm.split("/")):
         raise HTTPException(status_code=400, detail="Invalid artifact file path")
 
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Artifact file not found")
+    def _resolve_session_artifact() -> Path:
+        workspace_path = Path(ws).resolve()
+        art_dir = _shared_root(ws, "artifacts", str(session_id))
+        if not art_dir.is_relative_to(workspace_path):
+            raise HTTPException(status_code=400, detail="Invalid session artifact path")
+        rel_parts = Path(rel_norm).parts
+        if _has_symlink_component(art_dir, rel_parts):
+            raise HTTPException(status_code=400, detail="Symlinks are not allowed")
+        candidate = art_dir / rel_norm
+        if candidate.is_symlink():
+            raise HTTPException(status_code=400, detail="Symlinks are not allowed")
+        target = candidate.resolve()
+        if not target.is_relative_to(art_dir) or target == art_dir or target.is_symlink():
+            raise HTTPException(status_code=400, detail="Invalid artifact file path")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Artifact file not found")
+        return target
 
-    mime, _ = mimetypes.guess_type(str(target))
+    target = await asyncio.to_thread(_resolve_session_artifact)
+    safe_name = _sanitize_filename(target.name, fallback="artifact")
+    mime, _ = mimetypes.guess_type(safe_name)
     return FileResponse(
         path=str(target),
         media_type=mime or "application/octet-stream",
-        filename=target.name,
+        filename=safe_name,
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -1446,7 +1681,8 @@ async def get_context_files(
     
     cursor = await db.execute(
         f"""
-        SELECT cf.id, cf.filename, cf.file_type, cf.size_bytes, cf.uploaded_at, cf.is_indexed
+        SELECT cf.id, cf.filename, cf.file_type, cf.size_bytes, cf.uploaded_at, cf.is_indexed,
+               CASE WHEN json_valid(cf.metadata) THEN json_extract(cf.metadata, '$.document_read') END AS document_read
         FROM context_files cf
         JOIN sessions s ON cf.session_id = s.id
         WHERE {where_clause} -- s.deleted_at IS NULL can be added here if soft-delete is implemented
@@ -1464,7 +1700,8 @@ async def get_context_files(
             file_type=row["file_type"],
             size_bytes=row["size_bytes"],
             uploaded_at=datetime.fromisoformat(row["uploaded_at"]),
-            is_indexed=bool(row["is_indexed"])
+            is_indexed=bool(row["is_indexed"]),
+            document_read=json.loads(row["document_read"]) if row["document_read"] else None,
         ))
     
     return ContextFilesResponse(
@@ -1507,21 +1744,27 @@ async def upload_context_file(
         )
     
     # Validate filename exists
-    if not file.filename:
+    if not file.filename or "\x00" in file.filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Filename is required"
         )
+    safe_original_name = _sanitize_filename(file.filename, fallback="")
+    if not safe_original_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid filename"
+        )
     
     # Validate file type
-    if not validate_file_type(file.filename):
+    if not validate_file_type(safe_original_name):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File type not allowed. Allowed types: {', '.join(settings.allowed_file_types)}"
         )
     
-    # Read file content
-    content = await file.read()
+    # Stream file content in 64KB chunks enforcing max_upload_size before buffering
+    content = await _read_upload_bounded(file, settings.max_upload_size)
     file_size = len(content)
     
     # Validate file size
@@ -1536,7 +1779,7 @@ async def upload_context_file(
     
     # Generate storage path
     now = utc_now()
-    file_ext = Path(file.filename).suffix.lower()
+    file_ext = Path(safe_original_name).suffix.lower()
     
     # Enforce allowed_file_types at storage step (SC-02)
     if file_ext not in settings.allowed_file_types:
@@ -1545,39 +1788,50 @@ async def upload_context_file(
             detail=f"File extension {file_ext} is not allowed."
         )
 
+    # Validate before publishing. Keep only the read status in storage metadata.
+    document_read = None
+    if file_ext in DOCUMENT_EXTENSIONS:
+        try:
+            document_read = (await asyncio.to_thread(read_document, content, file_ext)).status
+        except DocumentError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # Never write files with executable or script extensions directly (SC-02)
     dangerous_exts = {".exe", ".bat", ".cmd", ".com", ".pif", ".scr", ".vbs", ".js", ".jar", ".msi", ".dll", ".sh", ".py", ".ps1"}
     if file_ext in dangerous_exts:
         file_ext = file_ext + ".txt"
 
     stored_filename = f"{content_hash}{file_ext}"
-    stored_path = settings.context_files_dir / stored_filename
+    uploads_root = settings.context_files_dir.resolve()
+    await asyncio.to_thread(uploads_root.mkdir, parents=True, exist_ok=True)
+    stored_path = uploads_root / stored_filename
     
     # Save file to disk
-    async with aiofiles.open(stored_path, 'wb') as f:
-        await f.write(content)
+    await asyncio.to_thread(_publish_upload, stored_path, content)
     
     # Store file metadata in database
+    derived_mime = mimetypes.guess_type(safe_original_name)[0] or "application/octet-stream"
     cursor = await db.execute(
         """
         INSERT INTO context_files (
             session_id, user_id, filename, original_path, stored_path,
             file_type, mime_type, size_bytes, content_hash, is_indexed,
-            uploaded_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            uploaded_at, metadata
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             session_id,
             user_id,
-            file.filename,
+            safe_original_name,
             None,  # original_path
             str(stored_path),
             file_ext,
-            file.content_type,
+            derived_mime,
             file_size,
             content_hash,
             0,  # is_indexed
-            now.isoformat()
+            now.isoformat(),
+            json.dumps({"document_read": document_read}) if document_read else None,
         )
     )
     await db.commit()
@@ -1591,11 +1845,12 @@ async def upload_context_file(
     
     return ContextFileResponse(
         id=file_id,
-        filename=file.filename,
+        filename=safe_original_name,
         file_type=file_ext,
         size_bytes=file_size,
         uploaded_at=now,
-        is_indexed=False
+        is_indexed=False,
+        document_read=document_read,
     )
 
 
@@ -1607,18 +1862,35 @@ async def get_context_file_content(
 ):
     """Serve an uploaded context file (e.g., pasted screenshot thumbnail) owned by the user."""
     cursor = await db.execute(
-        "SELECT filename, stored_path, mime_type FROM context_files WHERE id = ? AND user_id = ?",
+        "SELECT filename, stored_path FROM context_files WHERE id = ? AND user_id = ?",
         (file_id, user_id),
     )
     row = await cursor.fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Context file not found")
-    uploads_root = settings.context_files_dir.resolve()
-    target = Path(row["stored_path"]).resolve()
-    if not target.is_relative_to(uploads_root) or not target.is_file():
-        raise HTTPException(status_code=404, detail="Stored file unavailable")
-    mime = row["mime_type"] or mimetypes.guess_type(row["filename"])[0] or "application/octet-stream"
-    return FileResponse(path=str(target), media_type=mime, filename=row["filename"])
+
+    def _resolve_context_file() -> Path:
+        uploads_root = settings.context_files_dir.resolve()
+        candidate = Path(row["stored_path"])
+        if candidate.is_symlink():
+            raise HTTPException(status_code=404, detail="Stored file unavailable")
+        target = candidate.resolve()
+        if not target.is_relative_to(uploads_root) or not target.is_file():
+            raise HTTPException(status_code=404, detail="Stored file unavailable")
+        return target
+
+    target = await asyncio.to_thread(_resolve_context_file)
+    safe_name = _sanitize_filename(row["filename"] or "", fallback=f"context-{file_id}")
+    mime = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    return FileResponse(
+        path=str(target),
+        media_type=mime,
+        filename=safe_name,
+        content_disposition_type="inline" if mime in {
+            "image/png", "image/jpeg", "image/webp", "image/gif"
+        } else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.delete("/context/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1628,17 +1900,9 @@ async def remove_context_file(
     user_id: int = Depends(get_current_user_id)
 ):
     """
-    Remove a context file.
-    
-    Args:
-        file_id: File ID to remove
-        db: Database connection
-        user_id: Current user ID
-        
-    Raises:
-        HTTPException: If file not found or access denied
+    Remove a context file, unlinking its on-disk blob only when no other
+    context_files row references the same deduplicated stored_path.
     """
-    # Get file info with user verification
     cursor = await db.execute(
         "SELECT stored_path FROM context_files WHERE id = ? AND user_id = ?",
         (file_id, user_id)
@@ -1651,22 +1915,34 @@ async def remove_context_file(
             detail=f"Context file with id {file_id} not found"
         )
     
-    # Delete file from disk (with error handling)
-    try:
-        stored_path = Path(row["stored_path"])
-        if stored_path.exists():
-            stored_path.unlink()
-    except Exception as e:
-        # Log error but continue with database deletion
-        import logging
-        logging.warning(f"Failed to delete file from disk: {e}")
-    
-    # Delete from database
+    stored_path_raw = row["stored_path"]
+
     await db.execute(
-        "DELETE FROM context_files WHERE id = ?",
-        (file_id,)
+        "DELETE FROM context_files WHERE id = ? AND user_id = ?",
+        (file_id, user_id)
     )
+    ref_cur = await db.execute(
+        "SELECT COUNT(*) AS cnt FROM context_files WHERE stored_path = ?",
+        (stored_path_raw,)
+    )
+    ref_row = await ref_cur.fetchone()
+    remaining_refs = int(ref_row["cnt"]) if ref_row else 0
     await db.commit()
+
+    if remaining_refs == 0 and stored_path_raw:
+        def _unlink_if_contained() -> None:
+            try:
+                uploads_root = settings.context_files_dir.resolve()
+                candidate = Path(stored_path_raw)
+                if candidate.is_symlink():
+                    return
+                target = candidate.resolve()
+                if target.is_relative_to(uploads_root) and target.is_file():
+                    target.unlink(missing_ok=True)
+            except Exception as e:
+                logger.warning("Failed to delete context file from disk: %s", e)
+
+        await asyncio.to_thread(_unlink_if_contained)
 
 
 @router.get("/artifacts", response_model=ArtifactsResponse)
@@ -1764,6 +2040,29 @@ async def create_artifact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Session {artifact_data.session_id} not found"
         )
+
+    # Validate message_id FK if provided (return 404 instead of DB FK 500)
+    if artifact_data.message_id is not None:
+        msg_cur = await db.execute(
+            "SELECT id FROM messages WHERE id = ? AND session_id = ?",
+            (artifact_data.message_id, artifact_data.session_id),
+        )
+        if await msg_cur.fetchone() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Message {artifact_data.message_id} not found in session {artifact_data.session_id}",
+            )
+
+    # Validate artifact_data.path stays inside the session's workspace
+    if artifact_data.path:
+        try:
+            ws = await session_workspace(db, user_id, artifact_data.session_id)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Session workspace unavailable for file artifact",
+            ) from exc
+        await asyncio.to_thread(_validate_artifact_path_in_workspace, ws, artifact_data.path)
     
     now = utc_now()
     
@@ -1838,42 +2137,44 @@ async def download_artifact(
 ) -> Response:
     """Stream artifact bytes as a file download."""
     row = await _fetch_artifact_row(artifact_id, db, user_id)
-    name = row["name"] or f"artifact-{artifact_id}"
-    mime_type = row["mime_type"] or mimetypes.guess_type(name)[0] or "application/octet-stream"
-    disposition = f'attachment; filename="{name}"'
+    safe_name = _sanitize_filename(row["name"] or "", fallback=f"artifact-{artifact_id}")
+    mime_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
 
     if row["path"]:
-        file_path = Path(row["path"])
-        if not file_path.is_absolute():
-            ws = await fetch_active_workspace_path(db, user_id)
-            if ws:
-                file_path = Path(normalize_workspace_path(ws)) / file_path
-        file_path = file_path.resolve()
-        ws_root = await _active_workspace_path(db, user_id)
-        if file_path.is_file():
-            if ws_root:
-                try:
-                    file_path.relative_to(Path(ws_root).resolve())
-                except ValueError:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Artifact path is outside the active workspace",
-                    )
+        try:
+            ws = await session_workspace(db, user_id, row["session_id"])
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Session workspace unavailable",
+            ) from exc
+        if not ws:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Session workspace unavailable",
+            )
+        file_path = await asyncio.to_thread(_validate_artifact_path_in_workspace, ws, row["path"])
+        if await asyncio.to_thread(file_path.is_file):
             return FileResponse(
-                path=file_path,
+                path=str(file_path),
                 media_type=mime_type,
-                filename=name,
-                headers={"Content-Disposition": disposition},
+                filename=safe_name,
+                headers={"X-Content-Type-Options": "nosniff"},
             )
 
     if row["content"]:
         body = row["content"]
         if isinstance(body, str):
             body = body.encode("utf-8")
+        encoded_name = url_quote(safe_name, safe="")
+        ascii_name = safe_name.encode("ascii", "ignore").decode("ascii") or f"artifact-{artifact_id}"
         return Response(
             content=body,
             media_type=mime_type,
-            headers={"Content-Disposition": disposition},
+            headers={
+                "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     raise HTTPException(

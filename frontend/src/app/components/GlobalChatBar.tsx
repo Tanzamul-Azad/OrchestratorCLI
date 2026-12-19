@@ -1,9 +1,12 @@
 import { ProjectInstructions } from "./ProjectInstructions";
 import { ArrowUp, CornerDownLeft, Image as ImageIcon, Paperclip, Square, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { VoiceButton } from "./VoiceButton";
 import { apiFetch } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
+import { DocumentReadStatus, type DocumentRead } from "./DocumentReadStatus";
+import { attachmentName } from "../lib/studioText";
 import { formatShortcut } from "../lib/shortcuts";
 import { Button, buttonClass } from "./ui/button";
 import { Kbd } from "./ui/badge";
@@ -14,6 +17,8 @@ import { cn } from "./ui/utils";
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
 const MAX_CHAT_CHARS = 32_000;
+// Matches the per-message limit in _resolve_context_files.
+const MAX_ATTACHMENTS = 10;
 
 export type ChatAgentTarget = {
   id: string;
@@ -32,6 +37,7 @@ export type UploadedAttachmentMeta = {
   filename: string;
   context_file_id?: number;
   is_image: boolean;
+  document_read?: DocumentRead;
 };
 
 export function GlobalChatBar({
@@ -40,7 +46,6 @@ export function GlobalChatBar({
   onSubmit,
   onCancel,
   onVoice,
-  onPartial,
   sessionId,
   onEnsureSession,
   projectId,
@@ -48,6 +53,7 @@ export function GlobalChatBar({
   allowDraftWhileBusy = false,
   onAttached,
   attachedFiles = [],
+  attachedMeta = {},
   onRemoveAttachment,
   agents = [],
   selectedTarget = "auto",
@@ -71,7 +77,6 @@ export function GlobalChatBar({
   onSubmit: () => void;
   onCancel?: () => void;
   onVoice: (t: string) => void;
-  onPartial: (t: string) => void;
   sessionId?: number | null;
   onEnsureSession?: () => Promise<number | null>;
   projectId?: number;
@@ -79,6 +84,7 @@ export function GlobalChatBar({
   allowDraftWhileBusy?: boolean;
   onAttached?: (relativePaths: string[], meta?: UploadedAttachmentMeta[]) => void;
   attachedFiles?: string[];
+  attachedMeta?: Record<string, UploadedAttachmentMeta>;
   onRemoveAttachment?: (path: string) => void;
   agents?: ChatAgentTarget[];
   selectedTarget?: string;
@@ -98,6 +104,11 @@ export function GlobalChatBar({
   onSkillsChange: (paths: string[]) => void;
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const localInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewsRef = useRef<Record<string, string>>({});
+  const skillsButtonRef = useRef<HTMLSpanElement | null>(null);
+  const skillsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const uploadRef = useRef<AbortController | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -106,23 +117,89 @@ export function GlobalChatBar({
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState(false);
 
-  // Clean up object URLs no longer attached.
+  const setTextareaRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      localInputRef.current = el;
+      if (inputRef) inputRef.current = el;
+    },
+    [inputRef],
+  );
+
+  // Auto-grow textarea smoothly up to max-h-36 (144px) with visible scrollbar on overflow.
+  useEffect(() => {
+    const el = localInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const maxHeight = 144;
+    el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [value]);
+
+  // Clean up object URLs no longer attached (revoke outside state updaters).
   useEffect(() => {
     const active = new Set(attachedFiles);
-    setPreviews((prev) => {
-      let changed = false;
-      const next: Record<string, string> = {};
-      for (const [k, url] of Object.entries(prev)) {
-        if (active.has(k)) {
-          next[k] = url;
-        } else {
-          URL.revokeObjectURL(url);
-          changed = true;
-        }
+    const current = previewsRef.current;
+    const removedUrls: string[] = [];
+    const next: Record<string, string> = {};
+    let changed = false;
+    for (const [k, url] of Object.entries(current)) {
+      if (active.has(k)) {
+        next[k] = url;
+      } else {
+        removedUrls.push(url);
+        changed = true;
       }
-      return changed ? next : prev;
-    });
+    }
+    if (changed) {
+      previewsRef.current = next;
+      setPreviews(next);
+      for (const url of removedUrls) {
+        URL.revokeObjectURL(url);
+      }
+    }
   }, [attachedFiles]);
+
+  // Revoke all remaining Object URLs on unmount.
+  useEffect(() => {
+    return () => {
+      uploadRef.current?.abort();
+      for (const url of Object.values(previewsRef.current)) {
+        URL.revokeObjectURL(url);
+      }
+      previewsRef.current = {};
+    };
+  }, []);
+
+  // Reset skills state when workspace project changes.
+  useEffect(() => {
+    setSkillsOpen(false);
+    setSkills([]);
+    setSkillsError(false);
+  }, [projectId]);
+
+  // Dismiss Skills popover on outside click or Escape.
+  useEffect(() => {
+    if (!skillsOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        skillsPopoverRef.current?.contains(target) ||
+        skillsButtonRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSkillsOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSkillsOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [skillsOpen]);
 
   const toggleSkills = async () => {
     if (skillsOpen) {
@@ -147,26 +224,57 @@ export function GlobalChatBar({
   const attachFiles = async (files: FileList | File[] | null) => {
     const list = files ? Array.from(files) : [];
     if (!list.length) return;
+    if (uploadRef.current || (disabled && !allowDraftWhileBusy)) {
+      toast.info("Please wait for the current upload or chat to finish loading.");
+      return;
+    }
+    if (list.length + attachedFiles.length > MAX_ATTACHMENTS) {
+      toast.error("A message can include up to 10 attachments. Select fewer files.");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
+    const ctrl = new AbortController();
+    uploadRef.current = ctrl;
     setUploading(true);
+    if (fileRef.current) fileRef.current.value = "";
+    const finish = () => {
+      if (uploadRef.current === ctrl) {
+        uploadRef.current = null;
+        if (!ctrl.signal.aborted) setUploading(false);
+      }
+    };
     let effectiveSessionId = sessionId ?? null;
     if (effectiveSessionId == null && onEnsureSession) {
-      effectiveSessionId = await onEnsureSession();
+      try {
+        effectiveSessionId = await onEnsureSession();
+      } catch {
+        effectiveSessionId = null;
+      }
+    }
+    if (ctrl.signal.aborted) return;
+    // Never publish a chat attachment to the project-wide shared folder on failure.
+    if (effectiveSessionId == null) {
+      finish();
+      toast.error("Could not open a chat for this attachment. Please try again.");
+      return;
     }
     const uploaded: string[] = [];
     const uploadedMeta: UploadedAttachmentMeta[] = [];
     const failed: string[] = [];
-    const nextPreviews: Record<string, string> = {};
+    const images = new Map<string, File>();
+    const usedNames = new Set(attachedFiles);
     for (const file of list) {
+      if (ctrl.signal.aborted) return;
       try {
         const fd = new FormData();
-        fd.append("file", file);
-        const path = effectiveSessionId != null ? "/workspace/context" : "/workspace/shared";
-        if (effectiveSessionId != null) {
-          fd.append("session_id", String(effectiveSessionId));
-        }
-        const res = await apiFetch(path, { method: "POST", body: fd, timeoutMs: 30_000 });
+        fd.append("file", file, attachmentName(file.name, usedNames));
+        fd.append("session_id", String(effectiveSessionId));
+        const res = await apiFetch("/workspace/context", {
+          method: "POST", body: fd, timeoutMs: 30_000, signal: ctrl.signal,
+        });
+        if (ctrl.signal.aborted) return;
         if (!res.ok) {
-          const detail = await res.text().catch(() => "");
+          const detail = await parseApiError(res);
           failed.push(file.name);
           toast.error(
             `Failed to upload "${file.name}"${detail ? `: ${detail.slice(0, 120)}` : ""}`,
@@ -176,17 +284,20 @@ export function GlobalChatBar({
         }
         const body = await res.json();
         const rel = (body.relative_path as string) || (body.filename as string) || file.name;
-        const isImg = file.type.startsWith("image/") || IMAGE_EXT_RE.test(rel);
+        const isImg = IMAGE_EXT_RE.test(rel);
+        usedNames.add(rel);
         uploaded.push(rel);
         uploadedMeta.push({
           filename: rel,
           context_file_id: typeof body.id === "number" ? body.id : undefined,
           is_image: isImg,
+          document_read: body.document_read ?? undefined,
         });
         if (isImg) {
-          nextPreviews[rel] = URL.createObjectURL(file);
+          images.set(rel, file);
         }
       } catch {
+        if (ctrl.signal.aborted) return;
         failed.push(file.name);
         toast.error(
           `Upload error for "${file.name}" — backend unreachable.`,
@@ -194,14 +305,28 @@ export function GlobalChatBar({
         );
       }
     }
-    setUploading(false);
-    if (Object.keys(nextPreviews).length) {
-      setPreviews((prev) => ({ ...prev, ...nextPreviews }));
+    if (ctrl.signal.aborted) return;
+    finish();
+    if (images.size) {
+      const nextPreviews = Object.fromEntries(
+        Array.from(images, ([path, file]) => [path, URL.createObjectURL(file)]),
+      );
+      const prev = previewsRef.current;
+      for (const [k, newUrl] of Object.entries(nextPreviews)) {
+        if (prev[k] && prev[k] !== newUrl) {
+          URL.revokeObjectURL(prev[k]);
+        }
+      }
+      const merged = { ...prev, ...nextPreviews };
+      previewsRef.current = merged;
+      setPreviews(merged);
     }
     if (uploaded.length) {
       onAttached?.(uploaded, uploadedMeta);
-      if (failed.length === 0) {
-        const imgCount = Object.keys(nextPreviews).length;
+      if (uploadedMeta.some((file) => file.document_read?.partial)) {
+        toast.warning("Only part of the text was extracted. Check files marked Partial before sending.");
+      } else if (failed.length === 0) {
+        const imgCount = images.size;
         toast.success(
           imgCount === uploaded.length
             ? `${imgCount} screenshot${imgCount > 1 ? "s" : ""} attached`
@@ -210,7 +335,6 @@ export function GlobalChatBar({
         );
       }
     }
-    if (fileRef.current) fileRef.current.value = "";
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -299,14 +423,16 @@ export function GlobalChatBar({
                 {effortOptions.map((option) => <option key={option} value={option}>{option}</option>)}
               </NativeSelect>
             )}
-            <Button
-              size="sm"
-              variant={selectedSkills.length ? "accent" : "secondary"}
-              aria-expanded={skillsOpen}
-              onClick={() => void toggleSkills()}
-            >
-              Skills{selectedSkills.length ? " (" + selectedSkills.length + ")" : ""}
-            </Button>
+            <span ref={skillsButtonRef} className="inline-flex">
+              <Button
+                size="sm"
+                variant={selectedSkills.length ? "accent" : "secondary"}
+                aria-expanded={skillsOpen}
+                onClick={() => void toggleSkills()}
+              >
+                Skills{selectedSkills.length ? " (" + selectedSkills.length + ")" : ""}
+              </Button>
+            </span>
             {projectId && <ProjectInstructions key={projectId} id={projectId} groups={teamGroups ?? modelGroups} draft={value} mode={mode} target={selectedTarget}/>}
           </div>
           {selectedTarget === "auto" && (
@@ -326,7 +452,7 @@ export function GlobalChatBar({
         </div>
 
         {skillsOpen && (
-          <div role="group" aria-label="Workspace skills" className="mb-2 max-h-40 space-y-0.5 overflow-auto rounded-lg border border-line bg-surface-raised p-1.5 text-xs">
+          <div ref={skillsPopoverRef} role="group" aria-label="Workspace skills" className="mb-2 max-h-40 space-y-0.5 overflow-auto rounded-lg border border-line bg-surface-raised p-1.5 text-xs">
             {skillsLoading ? <p role="status" className="flex items-center gap-2 px-1.5 py-1 text-fg-subtle"><Spinner className="size-3" /> Checking workspace skills…</p>
               : skillsError ? <p role="alert" className="px-1.5 py-1 text-rose-700 dark:text-rose-300">Could not load workspace skills.</p> :
               skills.length === 0 ? <p className="px-1.5 py-1 text-fg-subtle">No SKILL.md files found in this workspace.</p> : skills.map((skill) => (
@@ -356,7 +482,7 @@ export function GlobalChatBar({
                 <span
                   key={fp}
                   title={fp}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-raised pl-1.5 pr-1 font-mono text-2xs text-fg-muted"
+                  className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-raised pl-1.5 pr-1 font-mono text-2xs text-fg-muted"
                 >
                   {previewUrl ? (
                     <img src={previewUrl} alt={fp} className="size-5 rounded-xs object-cover" />
@@ -364,6 +490,7 @@ export function GlobalChatBar({
                     <ImageIcon className="h-3.5 w-3.5 text-violet-500" />
                   ) : null}
                   <span className="max-w-[160px] truncate">{fp}</span>
+                  <DocumentReadStatus status={attachedMeta[fp]?.document_read} />
                   {onRemoveAttachment && (
                     <button
                       type="button"
@@ -394,7 +521,11 @@ export function GlobalChatBar({
             e.preventDefault();
             if (!dragging) setDragging(true);
           }}
-          onDragLeave={() => setDragging(false)}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDragging(false);
+            }
+          }}
           onDrop={(e) => {
             e.preventDefault();
             setDragging(false);
@@ -409,7 +540,7 @@ export function GlobalChatBar({
             dragging ? "border-focus-ring ring-2 ring-focus-ring/25" : "border-line-strong",
           )}>
             <textarea
-              ref={inputRef}
+              ref={setTextareaRef}
               value={value}
               onChange={(e) => onChange(e.target.value)}
               onPaste={handlePaste}
@@ -426,14 +557,14 @@ export function GlobalChatBar({
               rows={2}
               disabled={disabled && !allowDraftWhileBusy}
               aria-label="Message"
-              className="scrollbar-hide block max-h-36 w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle disabled:opacity-60"
+              className="block max-h-36 w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle disabled:opacity-60"
             />
             <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
               <div className="flex items-center gap-1.5">
                 <input
                   ref={fileRef}
                   type="file"
-                  accept="image/*,.txt,.md,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.html,.css,.xml,.csv,.pdf,.docx"
+                  accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.html,.css,.xml,.csv,.pdf,.docx"
                   className="hidden"
                   multiple
                   onChange={(e) => void attachFiles(e.target.files)}
@@ -441,7 +572,7 @@ export function GlobalChatBar({
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  disabled={uploading}
+                  disabled={uploading || (disabled && !allowDraftWhileBusy)}
                   title="Attach files or screenshots (or paste with Ctrl+V)"
                   className={buttonClass("ghost", "sm")}
                 >
@@ -456,11 +587,17 @@ export function GlobalChatBar({
               </div>
               <div className="flex items-center gap-1.5">
                 <VoiceButton
+                  disabled={disabled || uploading}
+                  insertIntoDraft={!!value.trim()}
                   onTranscript={(t) => {
-                    onChange("");
-                    onVoice(t);
+                    if (disabled || uploading) return;
+                    if (value.trim() || t.length > MAX_CHAT_CHARS) {
+                      onChange(value ? value + (value.endsWith(" ") ? "" : " ") + t : t);
+                      localInputRef.current?.focus();
+                    } else {
+                      onVoice(t);
+                    }
                   }}
-                  onPartial={onPartial}
                 />
                 {disabled && onCancel && !uploading ? (
                   <button

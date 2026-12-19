@@ -6,6 +6,7 @@ import {
   MoreHorizontal,
   Pause,
   Play,
+  Power,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -13,6 +14,7 @@ import {
   Terminal as TerminalIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -79,37 +81,6 @@ const stateMap = {
 
 type WsStatus = "connecting" | "open" | "closed" | "error" | "spawning";
 
-function shellQuote(value: string, isPowerShell: boolean) {
-  const flat = value.replace(/\r?\n/g, " ");
-  return isPowerShell
-    ? `'${flat.replace(/'/g, "''")}'`
-    : `'${flat.replace(/'/g, `'\\''`)}'`;
-}
-
-function fallbackCommandForTask(cli: CliRuntime, isPowerShell: boolean, mode: RunMode) {
-  const task = shellQuote(cli.task ?? "", isPowerShell);
-  switch (cli.id) {
-    case "claude":
-      return mode === "interactive"
-        ? `claude ${task}\r`
-        : `claude -p ${task} ${mode === "yolo" ? "--dangerously-skip-permissions" : "--permission-mode acceptEdits"}\r`;
-    case "gemini":
-      return mode === "interactive"
-        ? `agy -i ${task}\r`
-        : `agy -p ${task} ${mode === "yolo" ? "--dangerously-skip-permissions" : "--mode accept-edits"}\r`;
-    case "codex":
-      return mode === "interactive"
-        ? `codex ${task}\r`
-        : `codex exec ${task} ${mode === "yolo" ? "--dangerously-bypass-approvals-and-sandbox" : "-s workspace-write"}\r`;
-    case "copilot":
-      return `copilot -p ${task} --allow-all-tools\r`;
-    default: {
-      const note = shellQuote(`[orch] Assigned task: ${cli.task ?? ""}`, isPowerShell);
-      return `${isPowerShell ? "Write-Host" : "echo"} ${note}\r`;
-    }
-  }
-}
-
 export function TerminalCard({
   cli,
   defaultMenuOpen = false,
@@ -156,16 +127,37 @@ export function TerminalCard({
   const [shellLabel, setShellLabel] = useState<string>(cli.shellLabel ?? "Terminal");
   const runtimeIdRef = useRef<number | undefined>(cli.runtimeId);
   const wsUrlRef = useRef<string | undefined>(cli.wsUrl);
-  const spawnInProgressRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const intentionalCloseRef = useRef(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (cli.runtimeId != null && cli.runtimeId !== runtimeIdRef.current) {
       runtimeIdRef.current = cli.runtimeId;
       setRuntimeId(cli.runtimeId);
       wsUrlRef.current = cli.wsUrl;
-      setConnectNonce((n) => (n === 0 ? 1 : n));
+      intentionalCloseRef.current = false;
+      reconnectAttemptsRef.current = 0;
+      setConnectNonce((n) => n + 1);
     }
   }, [cli.runtimeId, cli.wsUrl]);
 
@@ -180,7 +172,6 @@ export function TerminalCard({
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const onDataDisposeRef = useRef<(() => void) | null>(null);
-  const sendBufRef = useRef<string>("");
   const assignedTaskSentRef = useRef<string | null>(null);
   const lastRuntimeIdRef = useRef<number | undefined>(undefined);
   const cardInputRef = useRef<HTMLInputElement | null>(null);
@@ -219,16 +210,29 @@ export function TerminalCard({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(termContainer.current);
+    // Let the browser deliver native copy/paste events to xterm. This also
+    // works when Clipboard API permission is unavailable. Keep Ctrl+C as
+    // interrupt when there is no selected text.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return true;
+      const key = ev.key.toLowerCase();
+      return key !== "v" && !(key === "c" && term.hasSelection());
+    });
     termRef.current = term;
     fitRef.current = fit;
 
     queueMicrotask(() => {
       try {
-        fit.fit();
+        const el = termContainer.current;
+        if (el && el.clientWidth >= 10 && el.clientHeight >= 10) {
+          fit.fit();
+        }
       } catch {}
     });
 
-    const ro = new ResizeObserver(() => {
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width < 10 || rect.height < 10) return;
       try {
         fit.fit();
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -249,13 +253,15 @@ export function TerminalCard({
   }, []);
 
   useEffect(() => {
-    if (cli.task && connectNonce === 0) {
+    if (cli.task && connectNonce === 0 && !intentionalCloseRef.current) {
+      intentionalCloseRef.current = false;
       setConnectNonce(1);
     }
   }, [cli.task, connectNonce]);
 
   useEffect(() => {
     if (connectSignal > 0 && wsStatus !== "open" && wsStatus !== "spawning" && wsStatus !== "connecting") {
+      intentionalCloseRef.current = false;
       reconnectAttemptsRef.current = 0;
       setConnectNonce((n) => n + 1);
     }
@@ -267,6 +273,8 @@ export function TerminalCard({
     if (!visible) return;
     const id = requestAnimationFrame(() => {
       try {
+        const el = termContainer.current;
+        if (!el || el.clientWidth < 10 || el.clientHeight < 10) return;
         fitRef.current?.fit();
         const term = termRef.current;
         if (term && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -292,14 +300,14 @@ export function TerminalCard({
       return;
     }
     let cancelled = false;
+    let respawnedFor404 = false;
+    intentionalCloseRef.current = false;
 
     const ensureRuntimeAndConnect = async () => {
       let rid = runtimeIdRef.current;
       let currentWsUrl = wsUrlRef.current;
       try {
         if (rid == null) {
-          if (spawnInProgressRef.current) return;
-          spawnInProgressRef.current = true;
           setWsStatus("spawning");
           const res = await apiFetch("/runtimes/spawn", {
             method: "POST",
@@ -314,7 +322,6 @@ export function TerminalCard({
             }),
             timeoutMs: 30_000,
           });
-          spawnInProgressRef.current = false;
           if (!res.ok) {
             const body = await res.text().catch(() => "");
             throw new Error(`spawn failed (${res.status}): ${body}`);
@@ -322,7 +329,12 @@ export function TerminalCard({
           const data = await res.json();
           rid = data.runtime_id as number;
           currentWsUrl = data.ws_url as string;
-          if (cancelled) return;
+          if (cancelled) {
+            if (rid != null) {
+              void apiFetch(`/runtimes/${rid}`, { method: "DELETE" }).catch(() => {});
+            }
+            return;
+          }
           if (data.shell_label) setShellLabel(data.shell_label as string);
           runtimeIdRef.current = rid;
           wsUrlRef.current = currentWsUrl;
@@ -330,7 +342,7 @@ export function TerminalCard({
           onRuntime?.(cli.providerId, rid);
         }
       } catch (e) {
-        spawnInProgressRef.current = false;
+        if (cancelled) return;
         void trackAnalyticsEvent("error_occurred", {
           metadata: { provider: cli.id, error: String(e) },
         });
@@ -361,13 +373,17 @@ export function TerminalCard({
             if (!cancelled) wsUrlRef.current = currentWsUrl;
           }
         } else if (refreshRes.status === 404) {
-          // Stale runtime id (process died/restarted) — clear and respawn cleanly once.
+          if (cancelled) return;
+          // Stale runtime id (process died/restarted) — clear and respawn cleanly at most once.
           runtimeIdRef.current = undefined;
           wsUrlRef.current = undefined;
-          if (!cancelled) {
-            setRuntimeId(undefined);
-            onRuntime?.(cli.providerId, undefined);
+          setRuntimeId(undefined);
+          onRuntime?.(cli.providerId, undefined);
+          if (!respawnedFor404) {
+            respawnedFor404 = true;
             void ensureRuntimeAndConnect();
+          } else {
+            setWsStatus("error");
           }
           return;
         }
@@ -390,11 +406,14 @@ export function TerminalCard({
           ws.close();
           return;
         }
-        reconnectAttemptsRef.current = 0;
-        setWsStatus("open");
+        // The server accepts the upgrade before checking the runtime. Wait
+        // for hello before resetting backoff or dispatching an assigned task.
         requestAnimationFrame(() => {
           try {
-            fitRef.current?.fit();
+            const el = termContainer.current;
+            if (el && el.clientWidth >= 10 && el.clientHeight >= 10) {
+              fitRef.current?.fit();
+            }
             if (termRef.current && ws.readyState === WebSocket.OPEN) {
               ws.send(
                 JSON.stringify({
@@ -411,13 +430,6 @@ export function TerminalCard({
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: "input", data }));
           }
-          if (data === "\r") {
-            sendBufRef.current = "";
-          } else if (data === "\u007f") {
-            sendBufRef.current = sendBufRef.current.slice(0, -1);
-          } else if (!data.startsWith("\x1b")) {
-            sendBufRef.current += data;
-          }
         });
         onDataDisposeRef.current = () => {
           try {
@@ -427,15 +439,21 @@ export function TerminalCard({
       };
 
       ws.onmessage = (ev) => {
+        if (cancelled || wsRef.current !== ws) return;
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === "hello") {
+            reconnectAttemptsRef.current = 0;
+            // A fresh hello always precedes a full bounded history replay.
+            // Reset xterm before replay so a reconnect cannot duplicate output.
+            termRef.current?.reset();
+            const ended = msg.status === "exited" || msg.status === "killed";
+            setWsStatus(ended ? "closed" : "open");
             termRef.current?.writeln(
               `\r\n\x1b[90m[connected · ${msg.provider_name ?? cli.name} · pid ${msg.pid ?? "?"}]\x1b[0m`,
             );
-            if (msg.status === "exited") {
-              termRef.current?.writeln(`\r\n\x1b[33m[runtime exited]\x1b[0m`);
-            }
+            // Even exited sessions send their last output before the status frame.
+            if (ended) intentionalCloseRef.current = true;
           } else if (msg.type === "division.status") {
             setLastCompleted(msg.status === "failed" ? "failed" : "done");
             window.dispatchEvent(
@@ -444,12 +462,17 @@ export function TerminalCard({
               }),
             );
           } else if (msg.type === "output" || msg.type === "ask.token") {
+            const rawText = String(msg.data ?? msg.text ?? "");
             const colored =
               msg.type === "ask.token"
-                ? `\x1b[36m${msg.text ?? msg.data ?? ""}\x1b[0m`
-                : (msg.data ?? msg.text ?? "");
+                ? `\x1b[36m${rawText}\x1b[0m`
+                : rawText;
             termRef.current?.write(colored);
           } else if (msg.type === "status") {
+            if (msg.state === "exited" || msg.state === "killed" || msg.state === "closed") {
+              intentionalCloseRef.current = true;
+              ws.close(1000);
+            }
             termRef.current?.writeln(`\r\n\x1b[33m[status: ${msg.state}]\x1b[0m`);
           } else if (msg.type === "ask.done") {
             termRef.current?.write(`\r\n\x1b[36m[orchestrator ✓]\x1b[0m\r\n`);
@@ -460,14 +483,27 @@ export function TerminalCard({
           }
         } catch {}
       };
-      ws.onerror = () => setWsStatus("error");
+      ws.onerror = () => {
+        if (!cancelled && wsRef.current === ws) setWsStatus("error");
+      };
       ws.onclose = (ev) => {
+        if (cancelled || wsRef.current !== ws) return;
         setWsStatus("closed");
-        if (cancelled) return;
-        if (ev.code === 4404) {
+        if (ev.code === 4404 || ev.code === 1000) {
           runtimeIdRef.current = undefined;
+          wsUrlRef.current = undefined;
           setRuntimeId(undefined);
           onRuntime?.(cli.providerId, undefined);
+        }
+        if (ev.code === 4404) {
+          if (respawnedFor404) {
+            setWsStatus("error");
+            return;
+          }
+          respawnedFor404 = true;
+        }
+        if (intentionalCloseRef.current || ev.code === 1000 || ev.code === 4403) {
+          return;
         }
         const maxAttempts = 3;
         if (reconnectAttemptsRef.current < maxAttempts) {
@@ -475,13 +511,16 @@ export function TerminalCard({
           reconnectAttemptsRef.current += 1;
           if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = window.setTimeout(() => {
-            if (!cancelled) void ensureRuntimeAndConnect();
+            if (!cancelled && !intentionalCloseRef.current) void ensureRuntimeAndConnect();
           }, delay);
         }
       };
     };
 
-    void ensureRuntimeAndConnect();
+    // Skip effects torn down immediately by Strict Mode or a new connection.
+    queueMicrotask(() => {
+      if (!cancelled) void ensureRuntimeAndConnect();
+    });
 
     return () => {
       cancelled = true;
@@ -517,7 +556,8 @@ export function TerminalCard({
     const task = cli.task?.trim();
     if (!task || dispatching) return;
     if (!force && assignedTaskSentRef.current === task) return;
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    const socket = wsRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
 
     assignedTaskSentRef.current = task;
     setLastCompleted(null);
@@ -544,25 +584,30 @@ export function TerminalCard({
         timeoutMs: 12_000,
       });
 
-      if (res.ok) {
-        const payload = (await res.json()) as { command: string; brief_path?: string };
-        termRef.current?.writeln(
-          `\r\n\x1b[36m[orch] dispatching to ${cli.name} (${runMode}${model ? ` · ${model}` : ""})${
-            payload.brief_path ? ` · brief: ${payload.brief_path}` : ""
-          }\x1b[0m`,
-        );
-        sendInput(payload.command + "\r");
-        return;
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(typeof body?.detail === "string" ? body.detail : "Could not prepare task.");
       }
-    } catch {
-      // Fallback below
+      const payload = await res.json();
+      if (socket !== wsRef.current || socket.readyState !== WebSocket.OPEN) return;
+      if (typeof payload.command !== "string" || !payload.command.trim()) {
+        throw new Error("The task command was empty.");
+      }
+      termRef.current?.writeln(
+        '\r\n\x1b[36m[orch] dispatching to ' + cli.name + ' (' + runMode +
+        (model ? ' · ' + model : '') + ')' +
+        (payload.brief_path ? ' · brief: ' + payload.brief_path : '') + '\x1b[0m',
+      );
+      sendInput(payload.command + "\r");
+    } catch (err) {
+      // Never reconstruct a command locally after a backend rejection.
+      if (wsRef.current === socket) {
+        assignedTaskSentRef.current = null;
+        toast.error(err instanceof Error ? err.message : "Could not dispatch task.");
+      }
     } finally {
       setDispatching(false);
     }
-
-    const fallback = fallbackCommandForTask(cli, isPs, runMode);
-    termRef.current?.writeln(`\r\n\x1b[36m[orch] dispatching to ${cli.name}\x1b[0m`);
-    sendInput(fallback);
   };
 
   useEffect(() => {
@@ -576,52 +621,58 @@ export function TerminalCard({
     const v = (cardInputRef.current?.value ?? "").trim();
     if (!v || !sendInput(v + "\r")) return;
     if (cardInputRef.current) cardInputRef.current.value = "";
-    sendBufRef.current = "";
   };
 
-  const handleReload = async () => {
-    const rid = runtimeIdRef.current ?? runtimeId;
+  const stopTerminal = async (restart: boolean) => {
+    intentionalCloseRef.current = true;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    const rid = runtimeIdRef.current;
+    wsRef.current?.close();
+    wsRef.current = null;
+    setConnectNonce(0);
+    setPaused(false);
     if (rid != null) {
       try {
-        await apiFetch(`/runtimes/${rid}`, { method: "DELETE" });
-      } catch {}
-      try {
-        wsRef.current?.close();
-      } catch {}
-      wsRef.current = null;
-      runtimeIdRef.current = undefined;
-      wsUrlRef.current = undefined;
-      setRuntimeId(undefined);
-      onRuntime?.(cli.providerId, undefined);
-      termRef.current?.clear();
+        const res = await apiFetch('/runtimes/' + rid, { method: "DELETE" });
+        if (!res.ok && res.status !== 404) throw new Error();
+      } catch {
+        toast.error("Could not confirm the terminal stopped. Check running processes.");
+        return;
+      }
     }
-    reconnectAttemptsRef.current = 0;
-    setConnectNonce((n) => n + 1);
+    // A different connection may have replaced this one during deletion.
+    if (!termRef.current || runtimeIdRef.current !== rid || !intentionalCloseRef.current) return;
+    runtimeIdRef.current = undefined;
+    wsUrlRef.current = undefined;
+    setRuntimeId(undefined);
+    onRuntime?.(cli.providerId, undefined);
+    if (restart) {
+      termRef.current.clear();
+      intentionalCloseRef.current = false;
+      reconnectAttemptsRef.current = 0;
+      setConnectNonce((n) => n + 1);
+    }
   };
 
   const handlePause = async () => {
-    if (runtimeId == null) return;
+    const rid = runtimeIdRef.current ?? runtimeId;
+    if (rid == null) return;
     try {
-      await apiFetch(`/runtimes/${runtimeId}/${paused ? "resume" : "pause"}`, {
+      const res = await apiFetch(`/runtimes/${rid}/${paused ? "resume" : "pause"}`, {
         method: "POST",
       });
-      setPaused((p) => !p);
+      if (res.ok) setPaused((p) => !p);
     } catch {}
   };
 
-  const handleFullscreen = async () => {
+  const handleFullscreen = () => {
     if (runtimeId == null) return;
+    // Open synchronously while the click is active. The new window obtains
+    // its own one-time token without putting a credential into browser history.
     const qs = new URLSearchParams({ name: cli.name });
-    try {
-      const res = await apiFetch(`/runtimes/${runtimeId}/ws-token`, { method: "POST" });
-      if (res.ok) {
-        const data = (await res.json()) as { ws_url?: string };
-        if (data.ws_url) {
-          const token = new URL(data.ws_url, window.location.origin).searchParams.get("token");
-          if (token) qs.set("token", token);
-        }
-      }
-    } catch {}
     window.open(
       `/terminal/${runtimeId}?${qs.toString()}`,
       "_blank",
@@ -784,14 +835,14 @@ export function TerminalCard({
             <MessageSquareText className="h-3.5 w-3.5" />
           </button>
 
-          <div className="relative">
+          <div ref={menuRef} className="relative">
             <button
               type="button"
               aria-label="Terminal options"
               aria-expanded={menuOpen}
-              disabled={wsStatus !== "open"}
+              disabled={wsStatus !== "open" && runtimeId == null}
               onClick={() => setMenuOpen((o) => !o)}
-              className="rounded-md border border-zinc-200 p-1 text-zinc-500 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              className="rounded-md border border-zinc-200 p-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
@@ -812,7 +863,7 @@ export function TerminalCard({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    void handleReload();
+                    void stopTerminal(true);
                   }}
                   className="flex w-full items-center gap-2 border-t border-zinc-200 px-3 py-2 text-left text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800/70"
                 >
@@ -829,6 +880,17 @@ export function TerminalCard({
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                   <span>Pop out window</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void stopTerminal(false);
+                  }}
+                  className="flex w-full items-center gap-2 border-t border-zinc-200 px-3 py-2 text-left text-xs text-rose-600 hover:bg-rose-50 dark:border-zinc-800 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  <span>Close terminal</span>
                 </button>
               </div>
             )}
@@ -912,6 +974,7 @@ export function TerminalCard({
                 : "Use the shell for manual commands. Agent work appears in Chat and Monitor."}</p>
               {spawnAllowed && (wsStatus === "closed" || wsStatus === "error") && (
                 <button type="button" onClick={() => {
+                  intentionalCloseRef.current = false;
                   reconnectAttemptsRef.current = 0;
                   setConnectNonce(n => n + 1);
                 }}>

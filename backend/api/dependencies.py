@@ -3,9 +3,11 @@ Common dependencies for API routes.
 Provides database session management and other shared dependencies.
 """
 
+import asyncio
 from typing import AsyncGenerator, Optional
+import weakref
 import aiosqlite
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, status
 from pathlib import Path
 
 from backend.config import settings
@@ -13,22 +15,37 @@ from backend.config import settings
 
 # Database connection pool (simple implementation for SQLite)
 _db_connection: Optional[aiosqlite.Connection] = None
+_db_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
+
+
+def _get_db_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _db_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _db_locks[loop] = lock
+    return lock
 
 
 async def get_db_connection() -> aiosqlite.Connection:
-    """Get or create database connection."""
+    """Get or create database connection safely under an asyncio.Lock."""
     global _db_connection
 
-    if _db_connection is None:
-        db_path = settings.database_path.resolve()
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        _db_connection = await aiosqlite.connect(
-            str(db_path),
-            check_same_thread=False,
-        )
-        await _db_connection.execute("PRAGMA foreign_keys = ON")
-        await _db_connection.execute("PRAGMA journal_mode = WAL")
-        _db_connection.row_factory = aiosqlite.Row
+    if _db_connection is not None:
+        return _db_connection
+
+    async with _get_db_lock():
+        if _db_connection is None:
+            db_path = settings.database_path.resolve()
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = await aiosqlite.connect(
+                str(db_path),
+                check_same_thread=False,
+            )
+            await conn.execute("PRAGMA foreign_keys = ON")
+            await conn.execute("PRAGMA journal_mode = WAL")
+            conn.row_factory = aiosqlite.Row
+            _db_connection = conn
 
     return _db_connection
 
@@ -48,9 +65,10 @@ async def get_db() -> AsyncGenerator[aiosqlite.Connection, None]:
 async def close_db_connection():
     """Close the database connection. Called on application shutdown."""
     global _db_connection
-    if _db_connection is not None:
-        await _db_connection.close()
-        _db_connection = None
+    async with _get_db_lock():
+        if _db_connection is not None:
+            await _db_connection.close()
+            _db_connection = None
 
 
 class CommonQueryParams:
@@ -64,7 +82,7 @@ class CommonQueryParams:
         sort_order: str = "desc",
     ):
         self.skip = max(0, skip)
-        self.limit = min(limit, 1000)
+        self.limit = max(1, min(limit, 1000))
         self.sort_by = sort_by
         self.sort_order = sort_order.lower() if sort_order.lower() in ["asc", "desc"] else "desc"
 
@@ -167,26 +185,6 @@ async def verify_runtime_exists(
     user_id: int = Depends(get_current_user_id),
 ) -> int:
     """Verify that a CLI runtime exists and belongs to the current user."""
-    return await verify_runtime_owned_by_user(runtime_id, user_id, db)
-
-
-async def verify_ws_access(
-    runtime_id: int,
-    token: Optional[str] = Query(default=None),
-    db: aiosqlite.Connection = Depends(get_db),
-) -> int:
-    """
-    WebSocket access check. Single-user mode accepts default user;
-    optional token must match SECRET_KEY prefix when provided.
-    """
-    user_id = await get_current_user_id()
-    if token:
-        expected = (settings.secret_key or "")[:32]
-        if not expected or token != expected:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid WebSocket token",
-            )
     return await verify_runtime_owned_by_user(runtime_id, user_id, db)
 
 

@@ -24,25 +24,34 @@ export function createSharedPoller<T>(
   let value = initial;
   let timer: number | null = null;
   let inFlight = false;
+  let pendingRefresh = false;
+  let generation = 0;
   let lastRun = 0;
   const listeners = new Set<(value: T) => void>();
 
   const run = async () => {
-    if (inFlight) return;
+    if (inFlight || !listeners.size || document.hidden) return;
+    pendingRefresh = false;
     inFlight = true;
+    const myGen = ++generation;
     lastRun = Date.now();
     try {
-      value = await fetcher();
-      listeners.forEach((l) => l(value));
+      const next = await fetcher();
+      // Discard result if a forced refresh invalidated this in-flight poll.
+      if (myGen === generation) {
+        value = next;
+        listeners.forEach((l) => l(value));
+      }
     } catch {
       // fetcher is expected to swallow its own errors and return a fallback
     } finally {
       inFlight = false;
+      if (pendingRefresh) void run();
     }
   };
 
   const onVisibility = () => {
-    if (!document.hidden && listeners.size > 0 && Date.now() - lastRun >= ms) {
+    if (pendingRefresh || Date.now() - lastRun >= ms) {
       void run();
     }
   };
@@ -79,6 +88,8 @@ export function createSharedPoller<T>(
       };
     },
     refresh() {
+      generation += 1;
+      pendingRefresh = true;
       void run();
     },
     getSnapshot: () => value,

@@ -74,9 +74,10 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
   async function save(){
     if(!form || saving)return;
     setSaving(true);
+    setError("");
     try{
       const res=await apiFetch(path+"/team",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(form)});
-      const value=await res.json();
+      const value=await res.json().catch(()=>({}));
       if(!res.ok) {setError(typeof value.detail==="string"?value.detail:"Check model choices and budget.");return;}
       setSaved({...value,instructions:form.instructions.trim()});
       dialog.current?.close();
@@ -151,7 +152,12 @@ export function ProjectInstructions({id,groups,draft,mode,target}:{id:number;gro
             <label className="block">Saved decisions<textarea rows={5} maxLength={3000} className={field+" mt-2"} placeholder="Record decisions the next agent must keep…" value={form.decisions} onChange={e=>setForm({...form,decisions:e.target.value})}/></label>
           </>}
           {tab==="Limits" && <>
-            <label className="block font-medium">Token budget per request<input className={field+" mt-2"} type="number" min={0} max={10000000} step={1} value={form.budget} onChange={e=>setForm({...form,budget:e.target.valueAsNumber})}/></label>
+            <label className="block font-medium">Token budget per request<input className={field+" mt-2"} type="number" min={0} max={10000000} step={1} value={Number.isFinite(form.budget) ? form.budget : ""} onChange={e=>setForm({...form,budget:e.target.valueAsNumber})}/></label>
+            {(!Number.isInteger(form.budget) || form.budget < 0 || form.budget > 10000000) && (
+              <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">
+                Enter a whole number between 0 and 10,000,000.
+              </p>
+            )}
             <p className="text-xs leading-relaxed">Includes cached input. Zero turns off the budget. Estimates are checked between assignments. A call already running can exceed the budget. This cannot limit provider billing.</p>
             <label className="flex items-start gap-2"><input type="checkbox" checked={!!form.inline_small_files} onChange={e=>setForm({...form,inline_small_files:e.target.checked})}/>
               <span>Include small files to save a read

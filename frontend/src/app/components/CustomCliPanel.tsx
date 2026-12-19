@@ -30,6 +30,7 @@ export function CustomCliPanel() {
   const [description, setDescription] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,12 +99,19 @@ export function CustomCliPanel() {
   }
 
   async function handleDelete(target: CustomCli) {
+    if (deletingSlug) return;
+    if (!confirm(`Remove custom CLI "${target.display_name}" (${target.slug})?`)) {
+      return;
+    }
+    setDeletingSlug(target.slug);
     try {
       await deleteCustomCli(target.slug);
       setCustomClis((prev) => prev.filter((p) => p.slug !== target.slug));
       toast.success(`Removed ${target.display_name}.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingSlug(null);
     }
   }
 
@@ -265,12 +273,17 @@ export function CustomCliPanel() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleDelete(item)}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 transition hover:bg-zinc-100 hover:text-red-600 dark:border-white/[0.08] dark:text-zinc-300 dark:hover:bg-white/[0.05] dark:hover:text-red-400"
+                    disabled={deletingSlug !== null}
+                    onClick={() => void handleDelete(item)}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 transition hover:bg-zinc-100 hover:text-red-600 disabled:opacity-50 dark:border-white/[0.08] dark:text-zinc-300 dark:hover:bg-white/[0.05] dark:hover:text-red-400"
                     title={`Remove ${item.display_name}`}
                   >
-                    <Trash2 className="h-3 w-3" />
-                    Remove
+                    {deletingSlug === item.slug ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3 w-3" />
+                    )}
+                    {deletingSlug === item.slug ? "Removing…" : "Remove"}
                   </button>
                 </motion.li>
               ))}

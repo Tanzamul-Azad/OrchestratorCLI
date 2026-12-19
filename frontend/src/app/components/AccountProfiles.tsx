@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "../lib/api";
+import { parseApiError } from "../lib/apiErrors";
 import { InlineLoginTerminal, type ActiveLoginTerm } from "./Onboarding";
 
 type Profile = {slug:string; profile:string; label:string; active:number; account?:string; remaining?:number};
@@ -11,31 +12,44 @@ const button = "rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zin
 
 async function request(path:string, body?:object) {
   const response = await apiFetch("/onboarding/" + path, {
-    method: body ? "POST" : "GET", timeoutMs: 25000,
-    headers: {"Content-Type":"application/json"}, body: body && JSON.stringify(body),
+    method: body ? "POST" : "GET",
+    timeoutMs: 25000,
+    headers: body ? {"Content-Type":"application/json"} : undefined,
+    body: body ? JSON.stringify(body) : undefined,
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.detail || "Account request failed.");
-  return result;
+  if (!response.ok) {
+    throw new Error((await parseApiError(response)) || "Account request failed.");
+  }
+  return response.json();
 }
 
 export function AccountProfiles() {
   const [data,setData] = useState<{profiles:Profile[]; usage:Usage[]}>({profiles:[],usage:[]});
   const [login,setLogin] = useState<Login>();
   const [busy,setBusy] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
   const [adding,setAdding] = useState("");
   const [label,setLabel] = useState("");
   const [feedback,setFeedback] = useState("");
   const active = useRef<Login>();
+  const mounted = useRef(false);
+  const running = useRef(false);
+  const refreshId = useRef(0);
   const checking = useRef(false);
 
   async function refresh(verify=false) {
+    const id = ++refreshId.current;
     const snapshot = await request("accounts");
+    if (!mounted.current || id !== refreshId.current) return;
     setData(snapshot);
     if (verify) {
-      await Promise.all(snapshot.profiles.filter((p:Profile) => p.active).map((p:Profile) =>
-        request("accounts/" + p.slug + "/" + p.profile + "/verify", {})));
-      setData(await request("accounts"));
+      await Promise.allSettled(
+        snapshot.profiles
+          .filter((p: Profile) => p.active)
+          .map((p: Profile) => request("accounts/" + p.slug + "/" + p.profile + "/verify", {})),
+      );
+      const verified = await request("accounts");
+      if (mounted.current && id === refreshId.current) setData(verified);
     }
   }
   function close() {
@@ -44,46 +58,68 @@ export function AccountProfiles() {
     if (session) void apiFetch("/runtimes/" + session.runtimeId,{method:"DELETE"}).catch(() => {});
     setLogin(undefined);
     setFeedback("");
+    setIsChecking(false);
   }
   useEffect(() => {
+    mounted.current = true;
     void run(() => refresh(true));
-    return () => {close();};
+    return () => {
+      mounted.current = false;
+      close();
+    };
   }, []);
 
   async function run(action:()=>Promise<void>) {
-    if (busy) return;
+    if (running.current || !mounted.current) return;
+    running.current = true;
     setBusy(true);
     try {await action();}
-    catch (err) {toast.error(err instanceof Error ? err.message : "Account check failed.");}
-    finally {setBusy(false);}
+    catch (err) {if (mounted.current) toast.error(err instanceof Error ? err.message : "Account check failed.");}
+    finally {running.current = false; if (mounted.current) setBusy(false);}
   }
 
   async function signIn(slug:string,profile:string,previous?:string) {
+    if (!mounted.current) return;
     const result = await request("cli-login/" + slug + "?profile=" + profile, {});
+    if (!mounted.current) {
+      await apiFetch("/runtimes/" + result.runtime_id, {method:"DELETE"}).catch(() => {});
+      return;
+    }
     const session = {slug, profile, previous, runtimeId:result.runtime_id, wsUrl:result.ws_url,
       name:result.name, authHint:result.auth_hint};
     active.current = session;
     setLogin(session);
   }
 
-  async function verify() {
+  async function verify(manual = false) {
     const session = active.current;
     if (!session || checking.current) return;
     checking.current = true;
+    if (manual) setIsChecking(true);
     try {
       const result = await request("accounts/" + session.slug + "/" + session.profile + "/verify",{});
       if (session !== active.current) return;
-      if (!result.account) return setFeedback("Finish signing in, then check again.");
-      if (session.previous === result.account) return setFeedback("The original account is still active. Choose another account in the provider sign-in.");
+      if (!result.account) {
+        if (manual) setFeedback("Finish signing in, then check again.");
+        return;
+      }
+      if (session.previous === result.account) {
+        if (manual) setFeedback("The original account is still active. Choose another account in the provider sign-in.");
+        return;
+      }
       close();
       await refresh();
       toast.success(result.active ? "Account verified." : "Account verified. Choose Use account to switch.");
-    } catch {if (session === active.current) setFeedback("Unable to verify yet. Check again.");}
-    finally {checking.current=false;}
+    } catch {
+      if (manual && session === active.current) setFeedback("Unable to verify yet. Check again.");
+    } finally {
+      checking.current = false;
+      setIsChecking(false);
+    }
   }
   useEffect(() => {
     if (!login) return;
-    const handle=window.setInterval(() => void verify(),5000);
+    const handle=window.setInterval(() => void verify(false),5000);
     return () => window.clearInterval(handle);
   },[login]);
 
@@ -98,7 +134,7 @@ export function AccountProfiles() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <strong>{names[p.slug]} · {p.label}</strong>
-            {!!p.active && <span className="ml-2 text-violet-500">Selected</span>}
+            {!!p.active && <span className="ml-2 font-medium text-accent-fg">Selected</span>}
             <div className="mt-1 text-fg-subtle">{p.account || (busy ? "Checking account…" : "Identity unverified")}
               {p.account && p.remaining != null && " · " + Math.round(p.remaining*100) + "% remaining"}
             </div>
@@ -128,8 +164,20 @@ export function AccountProfiles() {
           <button className={button} disabled={!label.trim() || busy || !!login}>Start sign-in</button>
           <button type="button" onClick={()=>setAdding("")}>Cancel</button>
         </form>}
-        {login?.slug === p.slug && login.profile === p.profile && <InlineLoginTerminal session={login}
-          onClose={close} onVerified={() => void verify()} verification={feedback} checking={false}/>}
+        {login?.slug === p.slug && login.profile === p.profile && <InlineLoginTerminal
+          key={login.runtimeId}
+          session={login}
+          onClose={close}
+          onVerified={() => void verify(true)}
+          onRetry={() => {
+            const current = active.current;
+            if (!current) return;
+            close();
+            void run(() => signIn(current.slug, current.profile, current.previous));
+          }}
+          verification={feedback}
+          checking={isChecking}
+        />}
         {rows.length > 0 && <details className="mt-2 text-fg-subtle">
           <summary className="cursor-pointer">Usage by account and model · {rows.reduce((s,r)=>s+r.calls,0)} {rows.reduce((s,r)=>s+r.calls,0)===1?"call":"calls"}
             {rows.every(r=>r.tokens!=null) && " · "+rows.reduce((s,r)=>s+(r.tokens||0),0).toLocaleString()+" CLI tokens"}</summary>

@@ -12,8 +12,10 @@ All npm installs use --prefix so no admin/root is required.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import tempfile
+import weakref
 import zipfile
 import json
 import logging
@@ -136,13 +138,14 @@ def detect_node() -> NodeStatus:
         if not node_cmd or not npm_cmd:
             return NodeStatus(installed=False, error="node or npm not found in PATH")
 
+        _cflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         node_result = subprocess.run(
             [node_cmd, "--version"],
-            capture_output=True, text=True, timeout=8, env=env
+            capture_output=True, text=True, timeout=8, env=env, creationflags=_cflags
         )
         npm_result = subprocess.run(
             [npm_cmd, "--version"],
-            capture_output=True, text=True, timeout=8, env=env
+            capture_output=True, text=True, timeout=8, env=env, creationflags=_cflags
         )
         if node_result.returncode != 0 or npm_result.returncode != 0:
             return NodeStatus(installed=False, error="node or npm returned non-zero")
@@ -178,9 +181,20 @@ def _install_portable_node() -> None:
                 stream.write(block)
         if digest.hexdigest() != _NODE_SHA256:
             raise ValueError("Node.js checksum mismatch")
+        scratch_root = Path(scratch).resolve()
         with zipfile.ZipFile(archive) as bundle:
-            bundle.extractall(scratch)
-        unpacked = Path(scratch) / _NODE_DIST
+            for member in bundle.infolist():
+                member_name = member.filename
+                if member_name.startswith(("/", "\\")) or "\x00" in member_name:
+                    raise ValueError(f"Unsafe archive entry path: {member_name}")
+                dest_path = (scratch_root / member_name).resolve()
+                if not dest_path.is_relative_to(scratch_root):
+                    raise ValueError(f"Zip Slip path traversal detected: {member_name}")
+                # Reject symlinks inside zip archives (Unix S_IFLNK = 0o120000)
+                if (member.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise ValueError(f"Symlink entry not allowed in archive: {member_name}")
+            bundle.extractall(scratch_root)
+        unpacked = scratch_root / _NODE_DIST
         if not all((unpacked / file).is_file() for file in ("node.exe", "npm.cmd", "node_modules/npm/bin/npm-cli.js")):
             raise ValueError("Incomplete Node.js bundle")
         try:
@@ -204,6 +218,21 @@ async def install_node_windows(emit) -> bool:
     return True
 
 
+async def _terminate_proc(proc: asyncio.subprocess.Process) -> None:
+    """Terminate a running subprocess cleanly on cancellation."""
+    if proc.returncode is not None:
+        return
+    try:
+        proc.terminate()
+        await asyncio.wait_for(proc.wait(), timeout=3.0)
+    except Exception:
+        try:
+            proc.kill()
+            await proc.wait()
+        except Exception:
+            pass
+
+
 async def install_node_macos(emit) -> bool:
     """
     Install Node.js LTS on macOS via Homebrew, falling back to the .pkg installer.
@@ -214,6 +243,7 @@ async def install_node_macos(emit) -> bool:
     if brew:
         await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
                                    "Installing Node.js via brew...", 15))
+        proc: Optional[asyncio.subprocess.Process] = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 "brew", "install", "node@lts",
@@ -227,32 +257,41 @@ async def install_node_macos(emit) -> bool:
                 await emit(CLIInstallEvent("node", InstallStatus.DONE,
                                            "Node.js installed via Homebrew.", 100))
                 return True
+        except asyncio.CancelledError:
+            if proc is not None:
+                await _terminate_proc(proc)
+            raise
         except Exception as exc:
             logger.warning("brew install failed: %s", exc)
 
-    # Fallback: download .pkg
+    # Fallback: download .pkg into a private temporary directory
     await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
                                "Downloading Node.js LTS .pkg...", 20))
+    proc = None
     try:
         pkg_url = _get_node_pkg_url()
-        tmp = Path("/tmp/node_lts_installer.pkg")
-        await asyncio.to_thread(_download_file, pkg_url, tmp)
-        await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
-                                   "Running .pkg installer (needs password if asked)...", 60))
-        proc = await asyncio.create_subprocess_exec(
-            "installer", "-pkg", str(tmp), "-target", "/",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        await proc.wait()
-        tmp.unlink(missing_ok=True)
-        if proc.returncode == 0:
-            await emit(CLIInstallEvent("node", InstallStatus.DONE,
-                                       "Node.js installed via .pkg.", 100))
-            return True
-        await emit(CLIInstallEvent("node", InstallStatus.ERROR,
-                                   f".pkg installer failed (code {proc.returncode})", 100))
-        return False
+        with tempfile.TemporaryDirectory(prefix="orchestrator-node-") as tmp_dir:
+            tmp = Path(tmp_dir) / "node_lts_installer.pkg"
+            await asyncio.to_thread(_download_file, pkg_url, tmp)
+            await emit(CLIInstallEvent("node", InstallStatus.RUNNING,
+                                       "Running .pkg installer (needs password if asked)...", 60))
+            proc = await asyncio.create_subprocess_exec(
+                "installer", "-pkg", str(tmp), "-target", "/",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            await proc.wait()
+            if proc.returncode == 0:
+                await emit(CLIInstallEvent("node", InstallStatus.DONE,
+                                           "Node.js installed via .pkg.", 100))
+                return True
+            await emit(CLIInstallEvent("node", InstallStatus.ERROR,
+                                       f".pkg installer failed (code {proc.returncode})", 100))
+            return False
+    except asyncio.CancelledError:
+        if proc is not None:
+            await _terminate_proc(proc)
+        raise
     except Exception as exc:
         await emit(CLIInstallEvent("node", InstallStatus.ERROR, str(exc), 100))
         return False
@@ -320,8 +359,15 @@ def detect_cli(slug: str, bin_name: str) -> CLIStatus:
     binary = shutil.which(bin_name, path=search)
     if binary:
         try:
-            result = subprocess.run([binary, "--version"], env=env,
-                capture_output=True, text=True, timeout=20, errors="replace")
+            result = subprocess.run(
+                [binary, "--version"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                errors="replace",
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
             version = (result.stdout or result.stderr).strip()
             if result.returncode == 0 and version:
                 return CLIStatus(slug=slug, name=bin_name, installed=True,
@@ -348,6 +394,7 @@ async def install_cli(
 
     env = _node_env()
     npm_cmd = shutil.which("npm", path=env.get("PATH")) or "npm"
+    proc: Optional[asyncio.subprocess.Process] = None
     try:
         prefix.mkdir(parents=True, exist_ok=True)
         proc = await asyncio.create_subprocess_exec(
@@ -380,6 +427,10 @@ async def install_cli(
             await emit(CLIInstallEvent(slug, InstallStatus.ERROR,
                                        f"npm install exited with code {proc.returncode}", 100))
             return False
+    except asyncio.CancelledError:
+        if proc is not None:
+            await _terminate_proc(proc)
+        raise
     except FileNotFoundError:
         await emit(CLIInstallEvent(slug, InstallStatus.ERROR,
                                    "npm not found. Please install Node.js first.", 100))
@@ -397,6 +448,8 @@ async def _drive_install(run, queue, slug: str):
     """Deliver a final event even when a platform installer raises unexpectedly."""
     try:
         await run()
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:
         logger.warning("CLI installation failed for %s: %s", slug, exc)
         await queue.put(CLIInstallEvent(slug, InstallStatus.ERROR,
@@ -419,7 +472,16 @@ class CLIInstallerService:
             )
         self._registry_path = registry_path
         self._registry: List[Dict[str, Any]] = []
+        self._install_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
         self._load_registry()
+
+    def _get_install_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._install_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._install_locks[loop] = lock
+        return lock
 
     def _load_registry(self) -> None:
         try:
@@ -438,40 +500,41 @@ class CLIInstallerService:
                 return entry
         return None
 
-    def status_all(self) -> Dict[str, Any]:
-        """Return current install status for Node.js and all CLIs."""
-        node = detect_node()
-        cli_statuses = []
-        for entry in self._registry:
-            slug = entry.get("slug", "")
-            bin_name = entry.get("bin_name", slug)
-            node_required = entry.get("node_required", True)
-            if not node_required:
-                # API-only entries (grok, deepseek) — no binary to check
-                cli_statuses.append({
-                    "slug": slug,
-                    "name": entry.get("name", slug),
-                    "installed": True,  # configured via API key, not binary
-                    "node_required": False,
-                    "api_only": True,
-                    "description": entry.get("description", ""),
-                    "specialties": entry.get("specialties", []),
-                })
-                continue
-            s = detect_cli(slug, bin_name)
-            cli_statuses.append({
+    @staticmethod
+    def entry_status(entry: Dict[str, Any], detected: Optional[CLIStatus]) -> Dict[str, Any]:
+        slug = entry.get("slug", "")
+        bin_name = entry.get("bin_name")
+        node_required = entry.get("node_required", True)
+        if not node_required and not bin_name:
+            return {
                 "slug": slug,
                 "name": entry.get("name", slug),
-                "installed": s.installed,
-                "version": s.version,
-                "bin_path": s.bin_path,
-                "node_required": node_required,
-                "api_only": False,
+                "installed": True,
+                "node_required": False,
+                "api_only": True,
                 "description": entry.get("description", ""),
                 "specialties": entry.get("specialties", []),
-                "npm_package": entry.get("npm_package") or entry.get("package"),
                 "fallback_doc_url": entry.get("fallback_doc_url", ""),
-            })
+            }
+        s = detected or CLIStatus(slug=slug, name=bin_name or slug, installed=False)
+        npm_pkg = entry.get("npm_package") or entry.get("package")
+        if npm_pkg == "n/a":
+            npm_pkg = None
+        return {
+            "slug": slug,
+            "name": entry.get("name", slug),
+            "installed": s.installed,
+            "version": s.version,
+            "bin_path": s.bin_path,
+            "node_required": node_required,
+            "api_only": False,
+            "description": entry.get("description", ""),
+            "specialties": entry.get("specialties", []),
+            "npm_package": npm_pkg,
+            "fallback_doc_url": entry.get("fallback_doc_url", ""),
+        }
+
+    def _format_status_payload(self, node: NodeStatus, cli_statuses: List[Dict[str, Any]]) -> Dict[str, Any]:
         return {
             "node": {
                 "installed": node.installed,
@@ -485,6 +548,43 @@ class CLIInstallerService:
             "clis": cli_statuses,
         }
 
+    def status_all(self) -> Dict[str, Any]:
+        """Return current install status for Node.js and all CLIs (probed in parallel)."""
+        def _probe_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+            slug = entry.get("slug", "")
+            bin_name = entry.get("bin_name")
+            node_required = entry.get("node_required", True)
+            if not node_required and not bin_name:
+                return self.entry_status(entry, None)
+            detected = detect_cli(slug, bin_name or slug)
+            return self.entry_status(entry, detected)
+
+        max_workers = max(2, min(8, len(self._registry) + 1))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            node_fut = pool.submit(detect_node)
+            cli_futs = [pool.submit(_probe_entry, entry) for entry in self._registry]
+            node = node_fut.result()
+            cli_statuses = [f.result() for f in cli_futs]
+        return self._format_status_payload(node, cli_statuses)
+
+    async def status_all_async(self) -> Dict[str, Any]:
+        """Non-blocking async variant of status_all() parallelizing probes via asyncio.to_thread."""
+        async def _probe_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+            slug = entry.get("slug", "")
+            bin_name = entry.get("bin_name")
+            node_required = entry.get("node_required", True)
+            if not node_required and not bin_name:
+                return self.entry_status(entry, None)
+            detected = await asyncio.to_thread(detect_cli, slug, bin_name or slug)
+            return self.entry_status(entry, detected)
+
+        node_task = asyncio.to_thread(detect_node)
+        cli_tasks = [_probe_entry(entry) for entry in self._registry]
+        results = await asyncio.gather(node_task, *cli_tasks)
+        node = results[0]
+        cli_statuses = list(results[1:])
+        return self._format_status_payload(node, cli_statuses)
+
     async def install_node_stream(self) -> AsyncIterator[CLIInstallEvent]:
         """Stream Node.js installation events."""
         queue: asyncio.Queue[Optional[CLIInstallEvent]] = asyncio.Queue()
@@ -495,12 +595,21 @@ class CLIInstallerService:
         async def _run():
             await ensure_node(emit)
 
-        asyncio.create_task(_drive_install(_run, queue, "node"))
-        while True:
-            event = await queue.get()
-            if event is None:
-                break
-            yield event
+        async with self._get_install_lock():
+            task = asyncio.create_task(_drive_install(_run, queue, "node"))
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield event
+            finally:
+                if not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
 
     async def install_cli_stream(self, slug: str) -> AsyncIterator[CLIInstallEvent]:
         """Stream installation events for a single CLI."""
@@ -510,18 +619,24 @@ class CLIInstallerService:
                                   f"Unknown CLI slug: {slug}", 100)
             return
 
-        if not entry.get("node_required", True):
+        bin_name = entry.get("bin_name")
+        if not entry.get("node_required", True) and not bin_name:
             yield CLIInstallEvent(slug, InstallStatus.DONE,
                                   "This provider is API-key only — no binary to install.", 100)
             return
 
         npm_package = entry.get("npm_package") or entry.get("package")
-        bin_name = entry.get("bin_name", slug)
         if not npm_package or npm_package == "n/a":
-            yield CLIInstallEvent(slug, InstallStatus.ERROR,
-                                  "No npm package defined for this CLI.", 100)
+            doc_url = entry.get("fallback_doc_url", "")
+            msg = (
+                f"Install {entry.get('name', slug)} using its official installer: {doc_url}"
+                if doc_url
+                else "No npm package defined for this CLI."
+            )
+            yield CLIInstallEvent(slug, InstallStatus.ERROR, msg, 100)
             return
 
+        resolved_bin = bin_name or slug
         queue: asyncio.Queue[Optional[CLIInstallEvent]] = asyncio.Queue()
 
         async def emit(event: CLIInstallEvent) -> None:
@@ -538,7 +653,7 @@ class CLIInstallerService:
                 return
 
             # 2. Check if already installed
-            existing = await asyncio.to_thread(detect_cli, slug, bin_name)
+            existing = await asyncio.to_thread(detect_cli, slug, resolved_bin)
             if existing.installed:
                 await queue.put(CLIInstallEvent(
                     slug, InstallStatus.ALREADY_INSTALLED,
@@ -547,14 +662,23 @@ class CLIInstallerService:
                 return
 
             # 3. Install
-            await install_cli(slug, npm_package, emit, bin_name)
+            await install_cli(slug, npm_package, emit, resolved_bin)
 
-        asyncio.create_task(_drive_install(_run, queue, slug))
-        while True:
-            event = await queue.get()
-            if event is None:
-                break
-            yield event
+        async with self._get_install_lock():
+            task = asyncio.create_task(_drive_install(_run, queue, slug))
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield event
+            finally:
+                if not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
 
     async def install_all_stream(
         self, slugs: Optional[List[str]] = None
@@ -569,8 +693,12 @@ class CLIInstallerService:
             e for e in self._registry
             if (slugs is None or e.get("slug") in slugs)
             and e.get("node_required", True)
-            and e.get("npm_package") not in (None, "n/a")
+            and (e.get("npm_package") or e.get("package")) not in (None, "n/a")
         ]
+
+        if not entries:
+            yield CLIInstallEvent("all", InstallStatus.ERROR, "No installable CLIs selected.", 100)
+            return
 
         async def _run():
             node_ok = await ensure_node(emit)
@@ -583,7 +711,7 @@ class CLIInstallerService:
 
             for entry in entries:
                 slug = entry["slug"]
-                bin_name = entry.get("bin_name", slug)
+                bin_name = entry.get("bin_name") or slug
                 npm_package = entry.get("npm_package") or entry.get("package")
                 existing = await asyncio.to_thread(detect_cli, slug, bin_name)
                 if existing.installed:
@@ -594,20 +722,33 @@ class CLIInstallerService:
                     continue
                 await install_cli(slug, npm_package, emit, bin_name)
 
-        asyncio.create_task(_drive_install(_run, queue, "all"))
-        while True:
-            event = await queue.get()
-            if event is None:
-                break
-            yield event
+        async with self._get_install_lock():
+            task = asyncio.create_task(_drive_install(_run, queue, "all"))
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield event
+            finally:
+                if not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
 
     def verify(self, slug: str) -> CLIStatus:
         entry = self._find_entry(slug)
         if not entry:
             return CLIStatus(slug=slug, name=slug, installed=False,
                              error="Unknown slug")
-        bin_name = entry.get("bin_name", slug)
+        bin_name = entry.get("bin_name") or slug
         return detect_cli(slug, bin_name)
+
+    async def verify_async(self, slug: str) -> CLIStatus:
+        """Non-blocking async variant of verify() using asyncio.to_thread."""
+        return await asyncio.to_thread(self.verify, slug)
 
 
 # ---------------------------------------------------------------------------

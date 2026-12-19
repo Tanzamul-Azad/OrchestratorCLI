@@ -59,6 +59,7 @@ class DatabaseInitializer:
         try:
             conn = sqlite3.connect(self.db_path)
             conn.row_factory = sqlite3.Row  # Enable column access by name
+            conn.execute("PRAGMA foreign_keys=ON")
             yield conn
             conn.commit()
         except Exception as e:
@@ -97,6 +98,11 @@ class DatabaseInitializer:
                 schema_sql = f.read()
             
             with self.get_connection() as conn:
+                # On legacy databases schema.sql creates the provider index before
+                # apply_migrations() runs. Add its missing column first.
+                columns = {r[1] for r in conn.execute("PRAGMA table_info(cli_runtimes)")}
+                if columns and "provider_id" not in columns:
+                    conn.execute("ALTER TABLE cli_runtimes ADD COLUMN provider_id INTEGER REFERENCES providers(id) ON DELETE SET NULL")
                 conn.executescript(schema_sql)
                 logger.info("Database tables created successfully")
         except Exception as e:

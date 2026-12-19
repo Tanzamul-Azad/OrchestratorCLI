@@ -224,6 +224,7 @@ CREATE TABLE IF NOT EXISTS cli_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cli_logs_runtime_id ON cli_logs(runtime_id);
+CREATE INDEX IF NOT EXISTS idx_cli_logs_runtime_order ON cli_logs(runtime_id, timestamp, id);
 CREATE INDEX IF NOT EXISTS idx_cli_logs_log_type ON cli_logs(log_type);
 CREATE INDEX IF NOT EXISTS idx_cli_logs_timestamp ON cli_logs(timestamp);
 

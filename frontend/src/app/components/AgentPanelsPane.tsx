@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useStore } from "./store";
 import {
   FolderOpen,
   LayoutGrid,
@@ -27,6 +28,7 @@ export function AgentPanelsPane({
   setFiles,
   onResyncShared,
   onOpenSettings,
+  paneVisible = true,
 }: {
   clis: CliRuntime[];
   workingAgents: ReadonlySet<string>;
@@ -41,7 +43,9 @@ export function AgentPanelsPane({
   setFiles?: React.Dispatch<React.SetStateAction<CtxFile[]>>;
   onResyncShared?: () => void;
   onOpenSettings?: () => void;
+  paneVisible?: boolean;
 }) {
+  const { workspace } = useStore();
   const [layout, setLayout] = useState<"tabs" | "grid">("tabs");
   const [showContext, setShowContext] = useState(false);
   const [signals, setSignals] = useState<Record<string, number>>({});
@@ -64,8 +68,8 @@ export function AgentPanelsPane({
   };
 
   const handleDeleteShared = async (file: CtxFile) => {
-    if (!file.id) return false;
-    const res = await apiFetch(`/workspace/shared?path=${encodeURIComponent(file.id)}`, {
+    if (!file.id || !workspace?.path) return false;
+    const res = await apiFetch(`/workspace/shared?path=${encodeURIComponent(file.id)}&workspace_path=${encodeURIComponent(workspace.path)}`, {
       method: "DELETE",
     });
     if (!res.ok) return false;
@@ -79,7 +83,7 @@ export function AgentPanelsPane({
         {clis.length > 0 && (
           <div className="console-tabs" role="group" aria-label="Agent terminals">
             {clis.map((c, index) => {
-              const busy = workingAgents.has(c.id);
+              const busy = workingAgents.has(c.id) || workingAgents.has(c.id.toLowerCase());
               const open = c.runtimeId != null;
               const selected = layout === "tabs" && effectiveFocus === c.id;
               const state = busy ? "Agent working" : open ? "Shell open" : "Shell closed";
@@ -188,7 +192,7 @@ export function AgentPanelsPane({
                     onRuntime={onRuntime}
                     lazyConnect
                     compact
-                    visible={!hiddenInTabs}
+                    visible={paneVisible && !hiddenInTabs}
                     connectSignal={signals[c.id] ?? 0}
                     sessionId={activeSessionId}
                     spawnAllowed={activeRuntimes < parallelism || c.runtimeId != null}

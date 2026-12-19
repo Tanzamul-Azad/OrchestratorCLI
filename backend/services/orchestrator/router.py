@@ -22,7 +22,7 @@ from ..providers.registry import ProviderRegistry, get_provider_registry
 from ..providers.cli_llm import ProviderLimitError
 from ..providers import accounts
 from . import switching
-from .capacity import observe_worker_capacity, record_limit
+from .capacity import clear_limit, observe_worker_capacity, record_limit
 from .native_sessions import clear_native_session, get_native_session, save_native_session
 
 logger = logging.getLogger(__name__)
@@ -30,8 +30,31 @@ logger = logging.getLogger(__name__)
 # Per-user round-robin cursor for ROUTING_STRATEGY=round_robin
 _rr_index: Dict[int, int] = {}
 
-# In-memory cache for provider health statuses (A-MED-01)
-_provider_health_cache: Dict[str, ProviderHealthStatus] = {}
+# In-memory cache for provider health statuses: (monotonic_ts, status) (A-MED-01).
+# Non-healthy statuses expire after 45s so a transient failure never permanently poisons a provider.
+_HEALTH_NEGATIVE_TTL_S = 45.0
+_provider_health_cache: Dict[str, Tuple[float, ProviderHealthStatus]] = {}
+
+
+def _cached_health(provider_id: str) -> Optional[ProviderHealthStatus]:
+    entry = _provider_health_cache.get(provider_id)
+    if entry is None:
+        return None
+    if isinstance(entry, tuple):
+        ts, status = entry
+        if status != ProviderHealthStatus.HEALTHY and (time.monotonic() - ts) >= _HEALTH_NEGATIVE_TTL_S:
+            _provider_health_cache.pop(provider_id, None)
+            return None
+        return status
+    return entry
+
+
+def invalidate_health_cache(provider_id: Optional[str] = None) -> None:
+    """Clear cached health status for one provider or all providers."""
+    if provider_id is None:
+        _provider_health_cache.clear()
+    else:
+        _provider_health_cache.pop(provider_id, None)
 # Moving average per (provider, lane). A 30 s planner call must not make the same
 # provider look slow for a 2 s quick answer.
 _response_times: Dict[Tuple[str, str], float] = {}
@@ -76,16 +99,29 @@ class ProviderRouter:
     async def health_check_all(
         self, configs: List[ProviderConfig]
     ) -> List[ProviderHealth]:
+        async def probe(impl, cfg):
+            try:
+                return await impl.health_check(cfg)
+            except Exception:
+                # A failed launcher must not hide the other available CLIs.
+                logger.warning("Provider health check failed for %s", cfg.provider_id)
+                return ProviderHealth(cfg.provider_id, ProviderHealthStatus.UNAVAILABLE,
+                                      message="Provider health check failed.")
+
         tasks = []
         for cfg in configs:
             impl = self.registry.get(cfg.provider_id)
             if impl:
-                tasks.append(impl.health_check(cfg))
+                tasks.append(probe(impl, cfg))
         if not tasks:
             return []
+        selected = accounts.active.copy()
         results = await asyncio.gather(*tasks)
+        now = time.monotonic()
         for h in results:
-            _provider_health_cache[h.provider_id] = h.status
+            slug = h.provider_id.removesuffix("-cli")
+            if selected.get(slug, "default") == accounts.active.get(slug, "default"):
+                _provider_health_cache[h.provider_id] = (now, h.status)
         return results
 
     def order_configs(
@@ -117,11 +153,11 @@ class ProviderRouter:
 
         available = [
             c for c in valid_configs
-            if _provider_health_cache.get(c.provider_id) not in (ProviderHealthStatus.UNAVAILABLE, ProviderHealthStatus.DEGRADED)
+            if _cached_health(c.provider_id) not in (ProviderHealthStatus.UNAVAILABLE, ProviderHealthStatus.DEGRADED)
         ]
         unavailable = [
             c for c in valid_configs
-            if _provider_health_cache.get(c.provider_id) in (ProviderHealthStatus.UNAVAILABLE, ProviderHealthStatus.DEGRADED)
+            if _cached_health(c.provider_id) in (ProviderHealthStatus.UNAVAILABLE, ProviderHealthStatus.DEGRADED)
         ]
 
         is_warn = lambda c: 1 if (c.extra or {}).get("quota_status") == "warn" else 0
@@ -188,6 +224,7 @@ class ProviderRouter:
         resume_prompt: Optional[Union[str, Dict[str, str]]] = None,
         lead: bool = False,
         mcp_servers: Optional[Dict[str, Any]] = None,
+        system_prompt_for: Optional[Callable[[str], str]] = None,
     ) -> Tuple[CompletionResult, RoutingDecision]:
         lane = call_lane(quick, read_workspace, tier)
         ordered = self.order_configs(
@@ -252,11 +289,11 @@ class ProviderRouter:
                     allowance["remaining"] -= allowance["estimate"]
                     allowance["reserved"] += allowance["estimate"]
                 attempt += 1
+                active_profile = (choice or {}).get("profile") or accounts.profile_for(slug)
                 try:
                     started = time.monotonic()
                     if on_activity:
                         on_activity(f"Contacting {cfg.display_name}")
-                    active_profile = (choice or {}).get("profile") or accounts.profile_for(slug)
                     native_resume_id = (
                         await get_native_session(
                             db,
@@ -296,10 +333,17 @@ class ProviderRouter:
                             )
                             if provider_resume:
                                 req_meta["resume_prompt"] = provider_resume
+                    call_messages = messages
+                    if system_prompt_for is not None:
+                        sys_prompt = system_prompt_for(cfg.provider_id)
+                        if messages and messages[0].role == "system":
+                            call_messages = [ChatMessage(role="system", content=sys_prompt), *messages[1:]]
+                        else:
+                            call_messages = [ChatMessage(role="system", content=sys_prompt), *messages]
                     completion = impl.complete(
                         cfg,
                         CompletionRequest(
-                            messages=messages,
+                            messages=call_messages,
                             model=(
                                 model if preferred_provider_id in (None, cfg.provider_id)
                                 and model not in (cfg.provider_id, "auto", "default")
@@ -311,7 +355,9 @@ class ProviderRouter:
                         ),
                     )
                     quick_timeout = (90 if len(ordered) == 1 else 48) if read_workspace else (28 if len(ordered) == 1 else 17)
-                    with accounts.for_request(slug, choice):
+                    # The selected login may change while looking up native
+                    # session state. Execute and save under that same profile.
+                    with accounts.for_request(slug, choice, profile=active_profile):
                         result = await asyncio.wait_for(completion, timeout=quick_timeout) if quick else await completion
                     if persist_session and cfg.extra.get("cli_subscription") and read_workspace and db is not None:
                         new_native_id = (result.raw or {}).get("native_session_id")
@@ -337,8 +383,11 @@ class ProviderRouter:
                     elapsed = (time.monotonic() - started) * 1000
                     old_time = _response_times.get((cfg.provider_id, lane), elapsed)
                     _response_times[(cfg.provider_id, lane)] = old_time * 0.7 + elapsed * 0.3
-                    _provider_health_cache[cfg.provider_id] = ProviderHealthStatus.HEALTHY
+                    if active_profile == accounts.active.get(slug, "default"):
+                        _provider_health_cache[cfg.provider_id] = (time.monotonic(), ProviderHealthStatus.HEALTHY)
                     observe_worker_capacity(cfg.provider_id.removesuffix("-cli"), result.raw)
+                    if db is not None and user_id and cfg.extra.get("cli_subscription"):
+                        await clear_limit(db, user_id, slug, active_profile)
                     
                     if db and user_id:
                         provider_db_id = cfg.extra.get("provider_db_id")
@@ -395,6 +444,7 @@ class ProviderRouter:
                             "executable not found",
                             "401",
                             "403",
+                            "429",
                         )
                     )
                     logger.warning(
@@ -405,7 +455,8 @@ class ProviderRouter:
                         e,
                     )
                     if non_retryable or attempt >= max_attempts:
-                        _provider_health_cache[cfg.provider_id] = ProviderHealthStatus.UNAVAILABLE
+                        if active_profile == accounts.active.get(slug, "default"):
+                            _provider_health_cache[cfg.provider_id] = (time.monotonic(), ProviderHealthStatus.UNAVAILABLE)
                         break
                     await asyncio.sleep(self.retry_base_delay * attempt)
 

@@ -1,7 +1,7 @@
 import http from "http";
 import fs from "fs";
 import path from "path";
-import httpProxy from "http-proxy";
+import { createProxyServer } from "http-proxy-3";
 import { getFrontendDistDir } from "./paths";
 
 const MIME: Record<string, string> = {
@@ -48,7 +48,7 @@ export function startStaticServer(
 }
 
 function createStaticServer(distDir: string, backendBaseUrl: string): http.Server {
-  const proxy = httpProxy.createProxyServer({ ws: true, xfwd: true });
+  const proxy = createProxyServer({ ws: true, xfwd: true });
   const backendWs = backendBaseUrl.replace(/^http/, "ws");
 
   function sameOrigin(req: http.IncomingMessage) {

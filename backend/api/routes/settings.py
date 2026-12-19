@@ -48,6 +48,11 @@ class BulkPreferenceUpdate(BaseModel):
     preferences: Dict[str, Any]
 
 
+class PreferenceValueBody(BaseModel):
+    """Request model for updating a single preference value."""
+    value: Any
+
+
 class CliRegistryResponse(BaseModel):
     """Response model for installer CLI registry."""
     version: Optional[str] = None
@@ -229,6 +234,7 @@ async def get_cli_registry(
             {
                 "slug": r.slug,
                 "name": r.display_name,
+                "display_name": r.display_name,
                 "command": r.command,
                 "args_template": r.args_template,
                 "description": r.description,
@@ -245,23 +251,31 @@ async def get_cli_registry(
         logger.warning("Failed to load custom CLIs for cli-registry: %s", exc)
         custom_payload = []
 
-    if not registry_path.exists():
+    def _read_registry_file() -> Optional[str]:
+        if not registry_path.exists():
+            return None
+        return registry_path.read_text(encoding="utf-8")
+
+    try:
+        raw = await asyncio.to_thread(_read_registry_file)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to read CLI registry: {exc}"
+        ) from exc
+
+    if raw is None:
         default_clis = [
             {"slug": "claude-code", "name": "Claude Code", "required": False},
-            {"slug": "gemini-cli", "name": "Gemini CLI", "required": False},
+            {"slug": "antigravity-cli", "name": "Antigravity CLI", "required": False},
+            {"slug": "gemini-cli", "name": "Gemini CLI (Legacy)", "required": False},
             {"slug": "codex-cli", "name": "Codex CLI", "required": False},
             {"slug": "copilot-cli", "name": "Copilot CLI", "required": False},
         ]
         return CliRegistryResponse(clis=default_clis, custom_clis=custom_payload)
 
     try:
-        raw = registry_path.read_text(encoding="utf-8")
         payload = json.loads(raw)
-    except OSError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to read CLI registry: {exc}"
-        ) from exc
     except json.JSONDecodeError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -529,7 +543,7 @@ async def update_settings(
 @router.put("/{preference_key}", response_model=PreferenceResponse)
 async def update_preference(
     preference_key: str,
-    value: Any,
+    body: PreferenceValueBody,
     db: aiosqlite.Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id)
 ) -> PreferenceResponse:
@@ -538,13 +552,14 @@ async def update_preference(
 
     Args:
         preference_key: Preference key
-        value: New value
+        body: Preference value payload
         db: Database connection
         user_id: Current user ID
 
     Returns:
         Updated preference
     """
+    value = body.value
     now = utc_now()
 
     # Determine category from key
@@ -603,7 +618,7 @@ async def reset_settings(
     user_id: int = Depends(get_current_user_id)
 ) -> SettingsResponse:
     """
-    Reset all settings to defaults.
+    Reset app preferences while keeping project instructions and team policies.
 
     Args:
         db: Database connection
@@ -612,9 +627,8 @@ async def reset_settings(
     Returns:
         Default settings
     """
-    # Delete all user preferences
     await db.execute(
-        "DELETE FROM user_preferences WHERE user_id = ?",
+        "DELETE FROM user_preferences WHERE user_id = ? AND preference_key NOT LIKE 'project.%'",
         (user_id,)
     )
 
