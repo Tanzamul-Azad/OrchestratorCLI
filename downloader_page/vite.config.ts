@@ -22,12 +22,12 @@ export default defineConfig(({ mode }) => ({
     {
       name: 'windows-download',
       transformIndexHtml(html) {
-        // Keep the public page on the last published installer during candidate builds.
+        // The production page shows the published installer even during local candidate builds.
         const local = mode === 'windows-beta'
         const project = 'https://github.com/Tanzamul-Azad/OrchestratorCLI'
-        const version = local ? process.env.BETA_VERSION : '1.0.0-rc.3'
-        const hash = local ? process.env.BETA_SHA256 : '6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64'
-        const bytes = local ? Number(process.env.BETA_BYTES) : 169592338
+        const version = local ? process.env.BETA_VERSION : '1.0.0-rc.4'
+        const hash = local ? process.env.BETA_SHA256 : '84ba99442309146778c5c2e98eb9642bcd93af8a0bf73ae0dcdee679d6a69cda'
+        const bytes = local ? Number(process.env.BETA_BYTES) : 169834266
         if (!version || !/^\d+\.\d+\.\d+-(beta|rc)\.\d+$/.test(version) ||
             !hash || !/^[0-9a-f]{64}$/.test(hash) || !Number.isSafeInteger(bytes) || bytes <= 0) {
           throw new Error('Invalid installer version, SHA-256 or size')

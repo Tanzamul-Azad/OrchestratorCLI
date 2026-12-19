@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## 1.0.0-rc.4 · 19 December 2026
 
-Windows x64 pre-release for manual testing. Download the unsigned installer from [GitHub Releases](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.4). This candidate is excluded from automatic updates.
+Windows x64 pre-release. RC.3 can update to RC.4 from Settings → About. The unsigned installer is also available from [GitHub Releases](https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.4).
 
 - Review an interrupted task before resuming on another account. The worker receives the earlier checkpoint and chat history.
 - See how much text was read from a PDF or DOCX attachment, including when extraction stopped early.

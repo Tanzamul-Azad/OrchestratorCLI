@@ -3,8 +3,10 @@ param([switch]$Candidate, [switch]$Upgrade)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows) { throw 'Requires a disposable GitHub-hosted Windows runner' }
 if ($Upgrade -and !$Candidate) { throw 'Upgrade requires the candidate build' }
-$publicVersion = '1.0.0-rc.3'
-$publicHash = '6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64'
+$publicVersion = '1.0.0-rc.4'
+$publicHash = '84ba99442309146778c5c2e98eb9642bcd93af8a0bf73ae0dcdee679d6a69cda'
+$previousVersion = '1.0.0-rc.3'
+$previousHash = '6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64'
 $root = Join-Path $env:RUNNER_TEMP ("Windows Beta Check " + [Guid]::NewGuid().ToString("N"))
 New-Item -Type Directory $root | Out-Null
 $setup = Join-Path $root 'Setup.exe'
@@ -46,10 +48,10 @@ function Install-Beta([string]$File, [string]$ExpectedVersion) {
 }
 if ($Upgrade) {
   $previous = Join-Path $root 'Previous.exe'
-  $url = "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$publicVersion/AI-Orchestrator-Setup-$publicVersion.exe"
+  $url = "https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v$previousVersion/AI-Orchestrator-Setup-$previousVersion.exe"
   curl.exe -fsSL --retry 2 --max-time 150 -o $previous $url
-  if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $publicHash) { throw 'Unverified previous installer' }
-  Install-Beta $previous $publicVersion
+  if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $previousHash) { throw 'Unverified previous installer' }
+  Install-Beta $previous $previousVersion
 } else {
   Install-Beta $setup $version
 }
@@ -132,7 +134,7 @@ try {
     if ((Get-FileHash -LiteralPath $installedArchive).Hash -ne (Get-FileHash -LiteralPath $candidateArchive).Hash) {
       throw 'The upgrade did not install the candidate archive'
     }
-    Write-Host "PASS installation upgraded from $publicVersion to $version"
+    Write-Host "PASS installation upgraded from $previousVersion to $version"
   }
   Start-Beta
   $restored = Invoke-RestMethod -Headers $auth -Uri "$url/api/sessions/$($chat.id)"

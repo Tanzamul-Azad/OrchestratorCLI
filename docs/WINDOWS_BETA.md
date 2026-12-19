@@ -1,6 +1,6 @@
 AI Orchestrator for Windows | 1.0.0-rc.4 | Test release · Tanzamul-Azad/OrchestratorCLI
 
-Install RC.4 manually from https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.4. RC.3 will skip this candidate during update checks.
+Download RC.4 from https://getorchestrator.tech/. In RC.3, open Settings → About and select Check for updates.
 
 1. Check that Windows is x64. Compare the installer SHA-256 with the checksum from the distributor. This build is unsigned, so SmartScreen may say "Windows protected your PC". Use a disposable test environment. A matching checksum confirms file integrity only. Stop if the checksum differs or the source is unknown.
 2. Run Setup, select a folder, then open AI Orchestrator Beta. Start with a disposable copy of a project.

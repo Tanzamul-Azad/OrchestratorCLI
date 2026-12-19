@@ -1,12 +1,12 @@
 # OrchestratorCLI RC.3 audit and RC.4 verification
 
-**Release decision** — RC.4 is a Windows x64 pre-release for manual testing through GitHub Releases. The main download site stays on RC.3. RC.4 has no public auto-update manifest. Hold stable release until signed installs and upgrades, live account handoff and target-platform checks pass.
+**Release decision** — RC.4 is a Windows x64 pre-release available from the public download site and the RC update channel. Hold stable release until signed installs and upgrades, live account handoff and target-platform checks pass.
 
 ### RC.4 candidate
 
 - The Windows x64 NSIS package is unsigned and contains 169,834,266 bytes. Its SHA-256 is `84ba99442309146778c5c2e98eb9642bcd93af8a0bf73ae0dcdee679d6a69cda`.
 - The RC.3 updater downloaded this candidate using the original RC.4 manifest on loopback. The download matched the SHA-512 digest. Running RC.4 against the RC.3 profile preserved the session, preferences and encrypted test credential. The test did not run Setup.
-- All eight local links in the staged download page resolved. The public build continued to reference the published RC.3 installer and its checksum, even with candidate environment variables present.
+- All eight local links in the staged download page resolved. The public download page was promoted to RC.4 after its installer and checksum were verified on GitHub.
 - An unsigned MSIX preview built with a test identity. All 5,963 ZIP entries passed the integrity check. The preview has not been installed or submitted to Microsoft.
 - The new hosted installation and upgrade jobs were syntax-checked locally. Execution on hosted runners is outstanding.
 
