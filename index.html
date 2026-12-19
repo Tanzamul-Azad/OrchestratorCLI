@@ -25,21 +25,21 @@
     <nav aria-label="Main">
       <a href="#how">How it works</a>
       <a href="#install">Install</a>
-      <a class="notes" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.3">Release notes</a>
+      <a class="notes" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/tag/v1.0.0-rc.4">Release notes</a>
       <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
   <main class="wrap" id="download">
     <section class="hero" aria-labelledby="headline">
       <div class="copy">
-        <p class="edition">Windows release candidate <span class="mono">1.0.0-rc.3</span></p>
+        <p class="edition">Windows release candidate <span class="mono">1.0.0-rc.4</span></p>
         <h1 id="headline">One project.<br>Your team of agents.</h1>
         <p class="lede">Choose a model for each role. Give Claude Code, Codex and Antigravity one brief, then follow the work from the first plan to the final check.</p>
-        <a class="cta" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v1.0.0-rc.3/AI-Orchestrator-Setup-1.0.0-rc.3.exe" download>
+        <a class="cta" href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v1.0.0-rc.4/AI-Orchestrator-Setup-1.0.0-rc.4.exe" download>
           <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M0 0h9.3v9.3H0zm10.7 0H20v9.3h-9.3zM0 10.7h9.3V20H0zm10.7 0H20V20h-9.3z"/></svg>
           Download for Windows
         </a>
-        <p class="specs">Windows 10 or 11, x64. Installer: 169.6 MB.</p>
+        <p class="specs">Windows 10 or 11, x64. Installer: 169.8 MB.</p>
         <p class="specs">This build is unsigned. <a href="#verify">Verify the SHA-256 checksum</a> before you run it.</p>
       </div>
       <div class="art" aria-hidden="true">
@@ -85,7 +85,7 @@
     <section id="install" class="guide">
       <div><h2>First launch</h2><p class="section-lede">Three steps from download to your first plan.</p></div>
       <ol>
-        <li><h3>Check the installer</h3><p>Compare the <a href="#verify">file checksum</a> before opening Setup. This build is unsigned, so Windows may say <em>Windows protected your PC</em>. If the checksum matches, select <strong>More info</strong>, then <strong>Run anyway</strong>. If it does not match, delete the file and download it again.</p></li>
+        <li><h3>Check the installer</h3><p>Compare the <a href="#verify">file checksum</a> before opening Setup. This build is unsigned, so Windows may say <em>Windows protected your PC</em>. A matching checksum verifies the download. Only run software from a source you trust.</p></li>
         <li><h3>Sign in once</h3><p>Open AI Orchestrator Beta. Choose ChatGPT or Claude and select <strong>Install &amp; sign in</strong> if prompted. Finish in your browser. You only need one account.</p></li>
         <li><h3>Try a plan</h3><p>Use Browse to pick a copy of your project. Leave Automatic selected. Try <strong>Plan only</strong> first, then review the steps before allowing file changes.</p></li>
       </ol>
@@ -96,10 +96,10 @@
         <details><summary>How do I track a task?</summary><p>Open the progress row in chat for each agent’s status, time and reported tokens. Checks and attempts shows recorded file edits, test results and retries. Cached input is included in Codex totals. Check your provider for billing.</p></details>
         <details id="verify"><summary>How do I verify the download?</summary>
           <p>In your Downloads folder, open PowerShell and run</p>
-          <code>Get-FileHash .&#92;AI-Orchestrator-Setup-1.0.0-rc.3.exe -Algorithm SHA256 | Select-Object -ExpandProperty Hash</code>
+          <code>Get-FileHash .&#92;AI-Orchestrator-Setup-1.0.0-rc.4.exe -Algorithm SHA256 | Select-Object -ExpandProperty Hash</code>
           <p>Check that every character matches this SHA-256 value. Letter case can differ. A matching file hash does not verify the publisher.</p>
-          <code>6fb79345411bd3bbc054d35c27e82291e7bb6f26d54d46adb0b8697a68065c64</code>
-          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v1.0.0-rc.3/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
+          <code>84ba99442309146778c5c2e98eb9642bcd93af8a0bf73ae0dcdee679d6a69cda</code>
+          <a href="https://github.com/Tanzamul-Azad/OrchestratorCLI/releases/download/v1.0.0-rc.4/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
         </details>
         <details><summary>What if sign-in does not open?</summary><p>Select Restart sign-in, choose your provider account in the browser and return to Orchestrator. If you forgot your password, recover it with your provider. You can also finish setup without an account and connect one later in Settings → Providers.</p></details>
         <details><summary>Do I need to install developer tools first?</summary><p>The desktop app includes Python. Codex and Claude setup can install a private Node.js runtime if needed. You need an internet connection for downloads and sign-in. Antigravity uses Google's separate installer. Some projects require additional tools such as Git.</p></details>
