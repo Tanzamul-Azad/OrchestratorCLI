@@ -1,24 +1,25 @@
 .console-pane {
   --ink: #272630; --quiet: #615f70; --line: #e3e2e9; --accent: #6742b7;
-  --raised: #f2eefb; color: var(--ink); background:#faf9fc;
+  --raised: #f2eefb; color: var(--ink); background:var(--surface-panel); container-type:inline-size;
 }
 .dark .console-pane {
   --ink: #eeedf5; --quiet:#aba9bb; --line:#2b2a35; --accent:#c9b7ff;
-  --raised:#242131; background:#101016;
+  --raised:#242131;
 }
 .console-tools,.console-actions,.console-count,.console-tabs,.console-pane .console-actions button,.console-tabs button {
   display:flex; align-items:center; gap:7px;
 }
-.console-tools { flex-wrap:wrap; justify-content:space-between; padding:10px 14px 5px; font-size:13px }
-.console-count svg,.console-tabs small { color:var(--accent) }
-.console-count span { color:var(--quiet); font-size:11px; margin-left:4px }
-.console-actions { gap:2px; flex-wrap:wrap }
+.console-tools { flex:none; justify-content:space-between; gap:8px; min-height:42px; padding:0 8px 0 4px; font-size:13px; border-bottom:1px solid var(--line) }
+.console-tabs small { color:var(--accent) }
+.console-actions small { font-size:10px; font-weight:650; color:var(--accent) }
+@container (max-width:640px) { .console-label { display:none } }
+.console-actions { flex:none; gap:2px }
 .console-pane .console-actions button { padding:6px 8px; gap:5px; font-size:12px; border-radius:6px; color:var(--quiet) }
 .console-actions button:hover:not(:disabled),.console-actions button:is([aria-expanded=true],[aria-pressed=true]) { background:var(--raised); color:var(--accent) }
 .console-pane button:disabled { opacity:.42; cursor:default }
 .console-pane button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
-.console-tabs { flex:none; overflow:auto; padding:0 10px; gap:4px; border-bottom:1px solid var(--line); scrollbar-width:thin }
-.console-tabs button { white-space:nowrap; color:var(--quiet); border-bottom:2px solid transparent; padding:10px; font-size:12px; font-weight:600 }
+.console-tabs { flex:1 1 auto; min-width:0; align-self:stretch; overflow-x:auto; gap:2px; scrollbar-width:none }
+.console-tabs button { white-space:nowrap; color:var(--quiet); border-bottom:2px solid transparent; padding:0 10px; height:100%; font-size:12px; font-weight:600 }
 .console-tabs button:hover { color:var(--ink) }
 .console-tabs button[aria-pressed=true] { color:var(--accent); border-color:var(--accent) }
 .console-tabs span { width:7px; height:7px; border-radius:50%; box-shadow:inset 0 0 0 1px currentColor }

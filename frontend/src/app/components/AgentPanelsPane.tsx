@@ -76,25 +76,47 @@ export function AgentPanelsPane({
   return (
     <div className="console-pane flex h-full min-h-0 flex-col">
       <div className="console-tools">
-        <div className="console-count">
-          <TerminalIcon size={16} aria-hidden="true" />
-          <strong>Terminals</strong>
-          <span>{activeRuntimes} open</span>
-        </div>
+        {clis.length > 0 && (
+          <div className="console-tabs" role="group" aria-label="Agent terminals">
+            {clis.map((c, index) => {
+              const busy = workingAgents.has(c.id);
+              const open = c.runtimeId != null;
+              const selected = layout === "tabs" && effectiveFocus === c.id;
+              const state = busy ? "Agent working" : open ? "Shell open" : "Shell closed";
+              return (
+                <button key={c.id} type="button" aria-pressed={selected}
+                  aria-label={c.name + " · " + state} title={state}
+                  onKeyDown={event => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    const offset = event.key === "ArrowRight" ? 1 : -1;
+                    const target = (index + offset + clis.length) % clis.length;
+                    const button = event.currentTarget.parentElement?.querySelectorAll("button")[target];
+                    button?.focus();
+                    button?.click();
+                  }}
+                  onClick={() => { onSelectAgent?.(c.id); setLayout("tabs"); }}>
+                  <span className={busy ? "busy" : open ? "connected" : ""} />
+                  {c.name}{busy && <small>Working</small>}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="console-actions">
           {clis.length > 1 && activeRuntimes < clis.length && slots > 0 && (
-            <button type="button" onClick={startShells} title="Open local shells up to your parallel limit">
-              <Play size={13} /> Open {slots >= clis.length - activeRuntimes ? "all" : slots}
+            <button type="button" onClick={startShells} title="Open local shells up to your parallel limit" aria-label="Open shells">
+              <Play size={13} /> <span className="console-label">Open {slots >= clis.length - activeRuntimes ? "all" : slots}</span>
             </button>
           )}
           {onReviewOutputs && (
             <button type="button" onClick={() => onReviewOutputs()} disabled={reviewing || activeSessionId == null}
-              title="Review agent output and the Git diff in chat">
-              <ListChecks size={15} /> {reviewing ? "Reviewing…" : "Review"}
+              title="Review agent output and the Git diff in chat" aria-label="Review">
+              <ListChecks size={15} /> <span className="console-label">{reviewing ? "Reviewing…" : "Review"}</span>
             </button>
           )}
-          <button type="button" onClick={() => setShowContext(s => !s)} aria-expanded={showContext} title="Shared project files">
-            <FolderOpen size={14} /> Context{files.length > 0 && " (" + files.length + ")"}
+          <button type="button" onClick={() => setShowContext(s => !s)} aria-expanded={showContext} title="Shared project files" aria-label="Shared context">
+            <FolderOpen size={14} /> <span className="console-label">Context</span>{files.length > 0 && <small>{files.length}</small>}
           </button>
           {clis.length > 1 && (
             <button type="button" aria-pressed={layout === "grid"}
@@ -105,33 +127,6 @@ export function AgentPanelsPane({
           )}
         </div>
       </div>
-      {clis.length > 0 && (
-        <div className="console-tabs" role="group" aria-label="Agent terminals">
-          {clis.map((c, index) => {
-            const busy = workingAgents.has(c.id);
-            const open = c.runtimeId != null;
-            const selected = layout === "tabs" && effectiveFocus === c.id;
-            const state = busy ? "Agent working" : open ? "Shell open" : "Shell closed";
-            return (
-              <button key={c.id} type="button" aria-pressed={selected}
-                aria-label={c.name + " · " + state} title={state}
-                onKeyDown={event => {
-                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                  event.preventDefault();
-                  const offset = event.key === "ArrowRight" ? 1 : -1;
-                  const target = (index + offset + clis.length) % clis.length;
-                  const button = event.currentTarget.parentElement?.querySelectorAll("button")[target];
-                  button?.focus();
-                  button?.click();
-                }}
-                onClick={() => { onSelectAgent?.(c.id); setLayout("tabs"); }}>
-                <span className={busy ? "busy" : open ? "connected" : ""} />
-                {c.name}{busy && <small>Working</small>}
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {/* Optional collapsible shared context drawer */}
       {showContext && setFiles && (

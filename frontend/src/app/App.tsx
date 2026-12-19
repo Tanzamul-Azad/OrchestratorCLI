@@ -18,6 +18,7 @@ import { Badge } from "./components/ui/badge";
 import { EmptyState, Segmented, Spinner } from "./components/ui/surface";
 import { Loader } from "./components/Loader";
 import { Sidebar } from "./components/Sidebar";
+import { ResizeHandle, useStoredState } from "./components/ui/resize";
 import { TopBar, type View } from "./components/TopBar";
 import { ChatView, INITIAL_MSGS, type Division, type Msg } from "./components/ChatView";
 import { AgentPanelsPane } from "./components/AgentPanelsPane";
@@ -150,6 +151,12 @@ function Shell() {
   const [effortSelections, setEffortSelections] = useState<Record<string, string>>({});
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Pane layout, kept across restarts: sidebar rail or full, its width, the chat width
+  // in the workspace view, and whether the workspace pane is shown.
+  const [sidebarCollapsed, setSidebarCollapsed] = useStoredState("layout.sidebarCollapsed", false);
+  const [sidebarWidth, setSidebarWidth] = useStoredState("layout.sidebarWidth", 260);
+  const [chatWidth, setChatWidth] = useStoredState("layout.chatWidth", 520);
+  const [workspaceOpen, setWorkspaceOpen] = useStoredState("layout.workspaceOpen", true);
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [ctxFiles, setCtxFiles] = useState<CtxFile[]>([]);
   const [contextFilePaths, setContextFilePaths] = useState<string[]>([]);
@@ -898,7 +905,15 @@ function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[data-guide][open]")) return;
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "k") {
+      // Terminals keep their own Ctrl shortcuts.
+      const inTerminal = e.target instanceof Element && Boolean(e.target.closest(".xterm"));
+      if (mod && !e.shiftKey && !inTerminal && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((c) => !c);
+      } else if (mod && !e.shiftKey && !inTerminal && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setWorkspaceOpen((o) => !o);
+      } else if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
       } else if (mod && e.key === ",") {
@@ -1192,6 +1207,9 @@ function Shell() {
           onNewSession={() => void handleNewSession()}
           mobileOpen={sidebarOpen}
           onCloseMobile={() => setSidebarOpen(false)}
+          collapsed={sidebarCollapsed}
+          onCollapsedChange={setSidebarCollapsed}
+          width={sidebarWidth}
           activeSessionId={activeSessionId}
           onProject={openProject}
           projectId={project?.id}
@@ -1203,6 +1221,11 @@ function Shell() {
           }))}
           onFocusAgent={handleFocusAgent}
         />
+
+        {!sidebarCollapsed && (
+          <ResizeHandle label="Resize sidebar" size={sidebarWidth} onSize={setSidebarWidth}
+            min={200} max={420} defaultSize={260} className="-mx-[3px] hidden md:block" />
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col">
           <TopBar
@@ -1219,6 +1242,8 @@ function Shell() {
             }}
             onOpenPalette={() => setPaletteOpen(true)}
             onToggleSidebar={() => setSidebarOpen((o) => !o)}
+            workspaceOpen={workspaceOpen}
+            onToggleWorkspace={view === "split" || view === "processes" ? () => setWorkspaceOpen((o) => !o) : undefined}
             onOpenChanges={handleOpenChanges}
           />
 
@@ -1233,14 +1258,21 @@ function Shell() {
               </Button>
             </div>
           )}
-          <div key={project?.id} className="relative min-h-0 flex-1 overflow-hidden">
+          <div key={project?.id} className="relative min-h-0 flex-1 overflow-hidden bg-surface-app">
             {(view === "split" || view === "processes") && (
               <ViewErrorBoundary label="workspace">
-                <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-12 lg:grid-rows-1">
-                  <div className="flex min-h-0 flex-col border-b border-line bg-surface-panel lg:col-span-6 lg:border-b-0 lg:border-r xl:col-span-5">
+                {/* Two panes on the app background, each a bordered card, so they read as separate
+                    areas. On wide screens the divider between them drags; narrow screens stack them. */}
+                <div
+                  className={`flex h-full min-h-0 flex-col gap-1.5 p-1.5 lg:flex-row lg:gap-0 ${workspaceOpen ? "" : "[&>*:nth-child(n+2)]:hidden"}`}
+                  style={{ ["--chat-w" as string]: `${chatWidth}px` }}
+                >
+                  <div className={`${paneCard} min-h-0 flex-1 ${workspaceOpen ? "lg:w-[min(var(--chat-w),calc(100%-380px))] lg:flex-none" : ""}`}>
                     {chatPane}
                   </div>
-                  <div className="min-h-0 lg:col-span-6 xl:col-span-7">
+                  <ResizeHandle label="Resize chat" size={chatWidth} onSize={setChatWidth}
+                    min={360} max={1100} defaultSize={520} className="hidden lg:block" />
+                  <div className={`${paneCard} min-h-0 flex-1 lg:min-w-[380px]`}>
                     {view === "processes" ? (
                     <Suspense fallback={<ViewFallback />}>
                       <ProcessesView
@@ -1321,7 +1353,9 @@ function Shell() {
             )}
 
             {view === "chat" && (
-              <ViewErrorBoundary label="chat">{chatPane}</ViewErrorBoundary>
+              <ViewErrorBoundary label="chat">
+                <div className="h-full p-1.5"><div className={`${paneCard} h-full`}>{chatPane}</div></div>
+              </ViewErrorBoundary>
             )}
 
             {view === "settings" && (
@@ -1351,6 +1385,8 @@ function Shell() {
     </div>
   );
 }
+
+const paneCard = "flex flex-col overflow-hidden rounded-lg border border-line-strong/70 bg-surface-panel shadow-xs";
 
 function ViewFallback() {
   return (

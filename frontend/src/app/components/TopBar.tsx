@@ -8,6 +8,8 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   Search,
   Settings as SettingsIcon,
@@ -24,7 +26,7 @@ import { useSharedPoller } from "../lib/sharedPoller";
 import { usePolling } from "../lib/usePolling";
 import { formatShortcut } from "../lib/shortcuts";
 import { Button, buttonClass } from "./ui/button";
-import { Badge, Kbd, badgeClass } from "./ui/badge";
+import { Kbd, badgeClass } from "./ui/badge";
 import { Segmented } from "./ui/surface";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "./ui/utils";
@@ -72,7 +74,11 @@ export function TopBar({
   onDraft,
   canDraft,
   onOpenChanges,
+  workspaceOpen = true,
+  onToggleWorkspace,
 }: {
+  workspaceOpen?: boolean;
+  onToggleWorkspace?: () => void;
   onDraft: (prompt: string) => void;
   canDraft: boolean;
   view: View;
@@ -235,13 +241,21 @@ export function TopBar({
             </Kbd>
           </button>
 
-          <Badge
-            className="hidden h-7 gap-1.5 rounded-md px-2 tabular-nums xl:inline-flex"
-            title="Live terminal processes"
-          >
-            <span className={cn("size-1.5 rounded-full", activeAgents > 0 ? "bg-emerald-500" : "bg-fg-subtle/60")} />
-            {activeAgents} {activeAgents === 1 ? "terminal" : "terminals"}
-          </Badge>
+          {onToggleWorkspace && (
+            <button
+              type="button"
+              onClick={onToggleWorkspace}
+              aria-pressed={workspaceOpen}
+              aria-label={workspaceOpen ? "Hide workspace pane" : "Show workspace pane"}
+              title={`${workspaceOpen ? "Hide" : "Show"} workspace pane (Ctrl+J)${activeAgents > 0 ? ` · ${activeAgents} running` : ""}`}
+              className={cn(iconBtn, "relative hidden lg:inline-flex")}
+            >
+              {workspaceOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
+              {activeAgents > 0 && (
+                <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-500 ring-2 ring-surface-panel" />
+              )}
+            </button>
+          )}
 
           <span aria-hidden className="mx-0.5 hidden h-5 w-px bg-line sm:block" />
 

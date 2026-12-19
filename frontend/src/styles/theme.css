@@ -17,7 +17,7 @@
   --app-accent-soft: #6366f11a;
   --app-accent-ring: #6366f166;
 
-  --surface-app: #f6f6f8;
+  --surface-app: #ececf0;
   --surface-panel: #ffffff;
   --surface-raised: #ffffff;
   --surface-sunken: #f2f2f5;
@@ -76,8 +76,8 @@
 }
 
 .dark {
-  --surface-app: #0b0c0f;
-  --surface-panel: #0f1014;
+  --surface-app: #060709;
+  --surface-panel: #111317;
   --surface-raised: #15171c;
   --surface-sunken: #0d0e12;
   --surface-hover: rgba(255, 255, 255, 0.05);

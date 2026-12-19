@@ -7,7 +7,8 @@ import {
   Pencil,
   GitBranch,
   Loader2,
-  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
   Settings as SettingsIcon,
@@ -51,6 +52,9 @@ export function Sidebar({
   projectId,
   activeAgents = [],
   onFocusAgent,
+  collapsed = false,
+  onCollapsedChange,
+  width = 260,
 }: {
   view?: View;
   onView?: (v: View) => void;
@@ -63,8 +67,11 @@ export function Sidebar({
   projectId?: number;
   activeAgents?: { id: string; name: string; live: boolean; executing: boolean }[];
   onFocusAgent?: (slug: string) => void;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  width?: number;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const setCollapsed = (value: boolean) => onCollapsedChange?.(value);
   const [folded, setFolded] = useState<Record<number, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [folderPath, setFolderPath] = useState("");
@@ -203,11 +210,11 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => (mobileOpen ? onCloseMobile?.() : setCollapsed(true))}
-          title={mobileOpen ? "Close sidebar" : "Collapse sidebar"}
+          title={mobileOpen ? "Close sidebar" : "Collapse sidebar (Ctrl+B)"}
           aria-label={mobileOpen ? "Close sidebar" : "Collapse sidebar"}
           className={buttonClass("ghost", "icon-sm")}
         >
-          {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+          {mobileOpen ? <X className="size-4" /> : <PanelLeftClose className="size-4" />}
         </button>
       </div>
 
@@ -478,10 +485,10 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => setCollapsed(false)}
-            title="Expand sidebar"
+            title="Expand sidebar (Ctrl+B)"
             aria-label="Expand sidebar" className={buttonClass("ghost", "icon")}
           >
-            <Menu className="size-4" />
+            <PanelLeftOpen className="size-4" />
           </button>
           <button
             type="button"
@@ -530,7 +537,7 @@ export function Sidebar({
           )}
         </aside>
       ) : (
-        <aside className="hidden h-full w-[260px] shrink-0 flex-col border-r border-line bg-surface-panel md:flex">
+        <aside style={{ width }} className="hidden h-full shrink-0 flex-col border-r border-line bg-surface-panel md:flex">
           {content}
         </aside>
       )}
